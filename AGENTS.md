@@ -237,6 +237,11 @@ tests/integration/test_accuracy_assets_api.py -q`；功能资产层 →
   `waitForApi`，再用 `elementFromPoint` 查遮挡。截图单独放一个 js 调用（偶发 30s 超时会
   拖垮同一调用里的整串操作）。完整 runbook 固化为 workspace skill `mockup-verify`
   （.agents/skills/）：门禁 → 起实例 → waitForApi → 输入方式选择 → 断言 → 收尾。
+- **IAB 灌 mock 数据冒烟**（2026-11-18）：往页面灌假数据（RUNS.splice 等）与后续交互
+  断言必须放进**同一个 evaluate**——跨调用间隙 live 模式 5s 轮询会用后端真数据覆盖
+  （先 `clearInterval(startLivePolling?.timer)`，accuracy2 的轮询函数名不同、try/catch
+  兜住）；截图前先 `scrollIntoView` 目标区——15 行表格已撑出视口，首截图目标在视口外
+  会被误判「组件缺失」（截图+视觉判读白费一轮）。
 - **IAB 已知坑**（2026-11-10）：`locator(sel, { hasText })` 不按文本过滤（两行都命中），
   表格行内按钮改用属性选择器（如 `button[onclick^="fapiTaskAction('copy', 1,"]`）+
   `domClick`；Node 侧 js 没有全局 `fetch`，查后端放进 `tab.playwright.evaluate` 里走页面
