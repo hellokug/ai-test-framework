@@ -1696,3 +1696,11 @@ REST/CLI/测试主提交 119c9d9）。静态稿侧本条目范围：
   发丝刻度顶带、入场分层动画）。字体走 jsdelivr fontsource（与 echarts 同 CDN，国内可达），
   弃 fonts.googleapis.com。仅设计样板未接线，v1 页面零改动；满意后按此 token 体系铺开。
   mockup_symbols --check 过（5 页面不受影响）。
+- Vue 3 + Vite + TS 对照实现（owner 要求保留 HTML 另出一版评估维护成本）：
+  新目录 `web-ui/vue-app/`（22 文件，v1 静态稿零改动）。与 design-samples 样板同观感，
+  组件化拆分（TopNav/StatStrip/FilterChips/TaskTable/PaginationBar/TaskDrawer/
+  StatusLamp/ScoreBar）；主题系统 = themes.css 一组 CSS 变量一套主题（内置
+  ember/violet/paper，顶栏色板即切，localStorage 持久化）；api.ts 接缝层 mock→fetch
+  只改一处。vue-tsc + vite build 过（gzip 32KB）；IAB 验证：渲染/主题切换（--ac
+  #ff5c1f→#8b7cf6）/详情抽屉交互全过，视觉评审 9/10。部署故事：dist/ 静态产物可挂
+  aite serve（未接线，定路线后再做）。

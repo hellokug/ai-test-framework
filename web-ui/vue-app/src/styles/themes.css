@@ -1,0 +1,45 @@
+/* 主题系统：一套主题 = 一组 CSS 变量。换主题/微调配色只改这个文件，组件零改动。
+   新增主题：复制一段 [data-theme="..."] 改值即可，TopNav 的主题数组加一项。 */
+
+:root,
+[data-theme="ember"] {
+  /* 精密仪器控制台（默认）：墨黑 + 信号橙 */
+  --bg0: #0a0b0e; --bg1: #0e1014;
+  --panel: #12141a; --panel2: #171a22;
+  --line: #1e222b; --line2: #2a2f3b; --line-soft: #171a22;
+  --tx: #eceef4; --tx2: #adb4c4; --tx3: #747c8e;
+  --ac: #ff5c1f; --ac-dim: #c94514; --ac-glow: rgba(255, 92, 31, 0.42);
+  --ok: #3ddc97; --bad: #ff4d5e; --warn: #ffd166; --run: #4cc2ff;
+  --navbg: rgba(10, 11, 14, 0.86);
+  --inbg: #101318; --track: #1c2029; --hov: rgba(255, 255, 255, 0.045);
+  --scrim: rgba(5, 6, 8, 0.55);
+  --on-ac: #ffffff;
+}
+
+[data-theme="violet"] {
+  /* v1 现行默认观感：近黑 + 紫罗兰/青 */
+  --bg0: #0a0a11; --bg1: #0d0d17;
+  --panel: #11111c; --panel2: #161624;
+  --line: rgba(255, 255, 255, 0.07); --line2: rgba(255, 255, 255, 0.13); --line-soft: rgba(255, 255, 255, 0.05);
+  --tx: #eceef6; --tx2: #a6acc0; --tx3: #767c92;
+  --ac: #8b7cf6; --ac-dim: #6d5ae8; --ac-glow: rgba(139, 124, 246, 0.4);
+  --ok: #4ade80; --bad: #fb7185; --warn: #fbbf24; --run: #38bdf8;
+  --navbg: rgba(12, 12, 20, 0.82);
+  --inbg: rgba(255, 255, 255, 0.04); --track: rgba(255, 255, 255, 0.08); --hov: rgba(255, 255, 255, 0.05);
+  --scrim: rgba(4, 4, 10, 0.55);
+  --on-ac: #ffffff;
+}
+
+[data-theme="paper"] {
+  /* 暖纸浅色：印刷感 */
+  --bg0: #f6f4ef; --bg1: #f1eee7;
+  --panel: #ffffff; --panel2: #f8f6f1;
+  --line: #e3ded4; --line2: #d5cfc2; --line-soft: #ece8df;
+  --tx: #211d16; --tx2: #5c564a; --tx3: #8d8678;
+  --ac: #d4520a; --ac-dim: #b04308; --ac-glow: rgba(212, 82, 10, 0.25);
+  --ok: #1e9e63; --bad: #d63947; --warn: #b98410; --run: #1379b8;
+  --navbg: rgba(255, 255, 255, 0.88);
+  --inbg: #f4f1ea; --track: #e6e1d6; --hov: rgba(33, 29, 22, 0.05);
+  --scrim: rgba(46, 40, 30, 0.35);
+  --on-ac: #ffffff;
+}
