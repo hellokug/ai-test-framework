@@ -1704,3 +1704,21 @@ REST/CLI/测试主提交 119c9d9）。静态稿侧本条目范围：
   只改一处。vue-tsc + vite build 过（gzip 32KB）；IAB 验证：渲染/主题切换（--ac
   #ff5c1f→#8b7cf6）/详情抽屉交互全过，视觉评审 9/10。部署故事：dist/ 静态产物可挂
   aite serve（未接线，定路线后再做）。
+
+## 2026-11-20
+
+- 前端主航道切换 + Vue 版 P1 对齐（owner 11-19 确认「vue 前端与 html 布局功能对齐，
+  后面基于 vue 版迭代」）：roadmap/CLAUDE.md 口径改为 vue-app 主线、v1 冻结只修不增
+  （对齐参照+回退）。vue-app 落地：vue-router hash 路由 + 应用壳（顶栏分组 + 侧栏域
+  切换/计数徽章，五域页面全路由、未对齐页占位）；api/client.ts（FAPI 同款错误形状 +
+  ensureLive 探活门 + LIVE/MOCK 徽标）+ api/functional.ts；任务列表全功能（v1 8 列语义、
+  状态/执行人/模型/关键词筛选、live2 同款分页四能力 usePager、5s 轮询 id:status 签名去抖、
+  旧 result 无 pass_rate 经 /runs/{id} summaries 兜底、run/stop/retry/delete(confirm)/
+  编辑/复制操作）；TaskFormDrawer 新建/编辑/复制三态 + ScenarioPicker 场景→用例两级选择
+  （零用例场景恒选中=v1 语义）；详情页基础版（执行历史轮次 chips/场景汇总/用例表/运行中
+  5s 自刷新；失败留痕 P2）。接线：vite dev proxy /api、serve.py 挂 /vue/、aite serve 挂
+  /ui/（dist 存在才挂）。vitest 13 用例（usePager 对照 render_check 分页断言语义、client
+  错误形状/探活回退）；vue-tsc+build 过（gzip 57.8KB）。IAB 实弹（8311 隔离库灌 40 任务，
+  8777/8778 双代理）全清单过，途中修两真 bug：boot 探活竞态（页面先走 mock，ensureLive
+  收口）与 ScenarioPicker emit↔reset 死循环（主线程假死，改单向 select 事件）。v1 静态稿
+  零改动；详情页执行失败 stat 卡等 P2 待办见 roadmap。

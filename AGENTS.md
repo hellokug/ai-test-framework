@@ -163,6 +163,15 @@ tests/integration/test_accuracy_assets_api.py -q`；功能资产层 →
   测试夹具 `tests/unit/test_functional_cases.py`（fake server env、`_headers` 控制样例）。
 - **功能/精度资产层 CRUD**：`aite/service/functional_assets.py` / `accuracy_assets.py`
   + 对应 router `web/routers/functional.py` / `accuracy.py`；测试文件见上方「选测对照」。
+- **Vue 前端任务列表链路（P1，2026-11-20 起 vue-app 为主线）**：接缝
+  `web-ui/vue-app/src/api/client.ts`（`req` 错误形状 `${status} ${detail}`、`ensureLive`
+  boot 探活门——页面/抽屉取数前必须 await，否则误走 mock 分支）+ `api/functional.ts`
+  端点映射 → 页面 `src/pages/FnTasksPage.vue`（5s 轮询签名去抖/pass_rate 兜底/筛选签名
+  回页）+ `FnTaskDetailPage.vue`（轮次 chips）→ 抽屉 `components/TaskFormDrawer.vue`
+  （new/edit/copy 三态）+ `ScenarioPicker.vue`（单向 `select` 事件；别加 modelValue 反向
+  watch——emit→reset→emit 死循环打满主线程）→ 门禁 `npm run build`（vue-tsc）+
+  `npm test`（vitest）；IAB 入口 serve.py `/vue/` 或 aite serve `/ui/`（dist 存在才挂，
+  改前端要重跑 build）。
 - **数据集管理（目录/文件/设置/在线源）**：设置 `aite/datasets/settings.py`（四键
   datasets_dir/cache_dir/hf_endpoint/remote_url，env > 设置文件 `./data/dataset_settings.json`
   > config 默认；userstore.data_root / functional 摄取 / perf 产物目录都随 datasets_dir 走）→
