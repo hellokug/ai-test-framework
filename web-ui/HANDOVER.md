@@ -1686,3 +1686,13 @@ REST/CLI/测试主提交 119c9d9）。静态稿侧本条目范围：
   任务卡+校准卡)删除按钮对 pending 任务渲染（确认文案不变），CLI rm 同步。
   api32 v=38→39（functional2/common2）、api-acc3 v=25→26（accuracy2）。
   后端行为改动须重启 aite serve；单测+集成 53 过（含 pending 删除/运行中 409）。
+
+## 2026-11-19
+
+- V2 视觉样板（owner 决定 UI 升级路线前先看效果）：新增
+  `web-ui/mockups/design-samples/task-list-v2.html`——功能域任务列表 + 详情抽屉的
+  自包含单文件样板（无数据依赖，file:// 或任意静态服务可开）。方向：精密仪器控制台
+  （墨黑 + 信号橙 #ff5c1f、Chakra Petch 展示字型 + IBM Plex Mono 数据字型、状态信号灯、
+  发丝刻度顶带、入场分层动画）。字体走 jsdelivr fontsource（与 echarts 同 CDN，国内可达），
+  弃 fonts.googleapis.com。仅设计样板未接线，v1 页面零改动；满意后按此 token 体系铺开。
+  mockup_symbols --check 过（5 页面不受影响）。
