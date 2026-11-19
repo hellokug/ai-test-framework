@@ -1,17 +1,18 @@
 <script setup lang="ts">
-import type { TaskStatus } from "../types";
-import { statusLabel } from "../data/mock";
+import { STATUS_LABEL, type TaskStatus } from "../types";
 
 const props = defineProps<{ status: TaskStatus }>();
 const CLASS: Record<TaskStatus, string> = {
+  pending: "warn",
   running: "run",
-  passed: "ok",
+  stopping: "warn",
+  succeeded: "ok",
   failed: "bad",
-  queued: "warn",
-  stopped: "idle",
+  cancelled: "idle",
+  stale: "idle",
 };
 </script>
 
 <template>
-  <span class="lamp" :class="CLASS[props.status]"><i></i>{{ statusLabel(props.status) }}</span>
+  <span class="lamp" :class="CLASS[props.status]"><i></i>{{ STATUS_LABEL[props.status] }}</span>
 </template>

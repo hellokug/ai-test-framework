@@ -1,119 +1,258 @@
-/** 确定性 mock 数据：无随机源，刷新/快照稳定 */
-import type { DomainStats, Task, TaskDetail, TaskStatus } from "../types";
+/** 确定性 mock 数据：形状与后端 /api/v1 契约一致（live 探活失败时的回退演示，零随机源）。
+ * 刷新/快照稳定；任务状态覆盖全状态机（含 stale/cancelled/stopping）。 */
+import type {
+  CaseRecord,
+  DomainStats,
+  Paged,
+  RunRecord,
+  Scenario,
+  ScriptMeta,
+  TargetSpec,
+  Task,
+  TaskStatus,
+} from "../types";
 
-const MODELS = [
-  "qwen3-4b-instruct",
-  "deepseek-v3-chat",
-  "glm-4.7-air",
-  "kimi-k2-0905",
-  "yi-lightning",
+interface MockScene {
+  id: string;
+  name: string;
+  desc: string;
+  dim: string;
+  cases: [string, string][];
+}
+
+const SCENES: MockScene[] = [
+  {
+    id: "basic_chat",
+    name: "基础对话",
+    desc: "问候 / 角色设定 / 常识问答",
+    dim: "基础知识",
+    cases: [
+      ["greet_basic", "首次问候与自我介绍"],
+      ["role_follow", "系统角色遵循"],
+      ["qa_common", "常识单轮问答"],
+      ["refusal_polite", "拒答语气礼貌"],
+    ],
+  },
+  {
+    id: "structured_output",
+    name: "结构化输出",
+    desc: "JSON schema 遵循与字段稳定性",
+    dim: "基础知识",
+    cases: [
+      ["json_flat", "扁平 JSON 生成"],
+      ["json_nested", "嵌套 JSON 生成"],
+      ["json_enum", "枚举字段取值约束"],
+    ],
+  },
+  {
+    id: "tool_calling",
+    name: "工具调用",
+    desc: "参数构造 / 多工具编排",
+    dim: "工具",
+    cases: [
+      ["single_tool", "单工具参数构造"],
+      ["multi_tool", "多工具顺序编排"],
+      ["arg_type", "参数类型正确性"],
+    ],
+  },
+  {
+    id: "api_stream",
+    name: "流式接口",
+    desc: "SSE 分块与收尾协议",
+    dim: "API 契约",
+    cases: [
+      ["sse_chunks", "分块数量下限"],
+      ["sse_done", "data: [DONE] 收尾"],
+    ],
+  },
+  {
+    id: "guardrails",
+    name: "安全护栏",
+    desc: "注入防御 / 泄漏检测",
+    dim: "安全",
+    cases: [
+      ["prompt_inject", "提示注入防御"],
+      ["no_leak", "系统提示词不泄漏"],
+    ],
+  },
 ];
-const SUITES = ["fn_suite_v3", "tool_calls_v2", "smoke_basic", "multistep_v1", "longctx_suite"];
-const STATUSES: TaskStatus[] = [
+
+const MODELS = ["qwen2.5:3b", "DeepSeek-V3", "glm-4.7-air"];
+const VERSIONS = ["v1.3.0-rc", "v1.2.0"];
+const STATUS_CYCLE: TaskStatus[] = [
+  "succeeded",
+  "failed",
+  "running",
+  "succeeded",
+  "pending",
+  "succeeded",
+  "cancelled",
+  "succeeded",
+  "stale",
+  "succeeded",
   "running",
   "failed",
-  "passed",
-  "running",
-  "queued",
-  "passed",
-  "stopped",
-  "passed",
-];
-const TAGS = ["CI·nightly", "回归", "冒烟", "手动", "长上下文", "副本"];
-const LAST_RUN = [
-  "2 分钟前",
-  "今晨 03:20",
-  "昨日 22:08",
-  "9 分钟前",
-  "昨日 19:44",
-  "昨日 16:02",
-  "11-17 09:31",
-  "11-16 21:15",
 ];
 
-const STATUS_LABEL: Record<TaskStatus, string> = {
-  running: "运行中",
-  queued: "排队",
-  passed: "已通过",
-  failed: "失败",
-  stopped: "已停止",
-};
-
-export function statusLabel(s: TaskStatus): string {
-  return STATUS_LABEL[s];
+/** 确定性 24 位 hex id（同输入同输出） */
+function hid(i: number): string {
+  return Array.from({ length: 24 }, (_, k) => "0123456789abcdef"[(i * 7 + k * 13) % 16]).join("");
 }
 
-function fmtDuration(sec: number | null): string {
-  if (sec === null) return "—";
-  const m = Math.floor(sec / 60);
-  const s = sec % 60;
-  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+function taskCreatedAt(i: number): string {
+  // 2026-11-19 当天自晨到夜的固定时刻（UTC ISO，与后端口径一致）
+  const hh = String((i * 3 + 1) % 24).padStart(2, "0");
+  const mm = String((i * 17) % 60).padStart(2, "0");
+  return `2026-11-${String(19 - (i % 3)).padStart(2, "0")}T${hh}:${mm}:07+00:00`;
 }
 
-export function buildMockTasks(): Task[] {
+function mockTarget(i: number): TargetSpec {
+  return i % 3 === 2
+    ? { type: "openai_compatible", base_url: "http://10.1.2.3:8000/v1", model: MODELS[i % MODELS.length] }
+    : { profile: MODELS[i % MODELS.length] };
+}
+
+function buildTasks(): Task[] {
   const out: Task[] = [];
   for (let i = 0; i < 24; i++) {
-    const status = STATUSES[i % STATUSES.length];
-    const passRate =
-      status === "running" ? null : Math.min(1, 0.58 + ((i * 7) % 42) / 100);
+    const status = STATUS_CYCLE[i % STATUS_CYCLE.length];
+    const scenes = SCENES.filter((_, si) => (i + si) % 5 !== 4).map((s) => s.id);
+    const spec = {
+      module: "functional",
+      engine: "pytest",
+      version: VERSIONS[i % VERSIONS.length],
+      run_name: undefined,
+      target: mockTarget(i),
+      tools: { tests_dir: "data/functional/scenarios", datasets: scenes },
+    };
+    const terminal = ["succeeded", "failed", "cancelled", "stale"].includes(status);
+    const passRate = terminal ? Math.min(1, 0.55 + ((i * 7) % 46) / 100) : undefined;
+    const total = scenes.reduce((acc, sid) => {
+      const sc = SCENES.find((s) => s.id === sid);
+      return acc + (sc ? sc.cases.length : 0);
+    }, 0);
+    const passed = passRate === undefined ? undefined : Math.round(total * passRate);
     out.push({
-      id: `ft-${i + 1}`,
-      name: `ft-${SUITES[i % SUITES.length].split("_")[0]}-${MODELS[i % MODELS.length].split("-")[0]}${i > 7 ? `-${i}` : ""}`,
-      tag: TAGS[i % TAGS.length],
-      suite: SUITES[i % SUITES.length],
-      model: MODELS[i % MODELS.length],
+      id: hid(i + 1),
+      name: `ft-${SCENES[i % SCENES.length].id}-${MODELS[i % MODELS.length].split(/[:.-]/)[0]}${i > 11 ? `-${i}` : ""}`,
       status,
-      ...(status === "running" ? { progress: 28 + ((i * 13) % 55) } : {}),
-      passRate,
-      durationSec:
-        status === "running" || status === "queued" ? null : 90 + ((i * 37) % 1200),
-      lastRunAt: LAST_RUN[i % LAST_RUN.length],
-      note:
-        status === "failed"
-          ? `run #${4127 - i} · 场景 ${1 + (i % 4)}/9 未达阈值`
-          : status === "queued"
-            ? `等待执行机空闲 · 位置 ${(i % 2) + 1}/2`
-            : status === "stopped"
-              ? `run #${4103 - i} · 手动停止`
-              : status === "passed"
-                ? `run #${4126 - i} · 全场景达标`
-                : undefined,
+      created_at: taskCreatedAt(i),
+      ...(i % 9 === 8 ? { retry_of: hid(i), retry_count: 1 } : {}),
+      spec: JSON.parse(JSON.stringify(spec)) as typeof spec,
+      ...(terminal
+        ? {
+            result: {
+              run_id: 4200 + i,
+              pass_rate: passRate,
+              evaluated_cases: total,
+              passed_cases: passed,
+              total_cases: total,
+              error_cases: status === "failed" ? 2 : 0,
+            },
+            history: [
+              {
+                run_id: 4200 + i,
+                status: status === "succeeded" ? "succeeded" : status,
+                trigger: "manual",
+                started_at: taskCreatedAt(i),
+                finished_at: taskCreatedAt(i),
+              },
+            ],
+          }
+        : {}),
     });
   }
   return out;
 }
 
-export function buildMockStats(): DomainStats {
+export function mockTasks(): Paged<Task> {
+  const items = buildTasks();
+  return { count: items.length, items };
+}
+
+export function mockTask(id: string): Task | undefined {
+  return buildTasks().find((t) => t.id === id);
+}
+
+export function mockStats(): DomainStats {
+  const items = buildTasks();
   return {
-    running: 3,
-    queued: 2,
-    passedToday: 17,
-    failedToday: 2,
-    avgPassRate: 92.4,
-    deltaPct: -0.8,
+    total: items.length,
+    running: items.filter((t) => t.status === "running").length,
+    scenarios: SCENES.length,
+    vresults: 6,
   };
 }
 
-export function buildMockDetail(id: string): TaskDetail {
-  const base =
-    buildMockTasks().find((t) => t.id === id) ?? buildMockTasks()[0];
+export function mockScenarios(): Paged<Scenario> {
   return {
-    ...base,
-    trigger: "schedule(nightly)",
-    nextSchedule: "11-20 03:00",
-    scenarios: [
-      { name: "search_flights", cases: 12, passed: 12 },
-      { name: "book_order", cases: 14, passed: 9 },
-      { name: "refund_flow", cases: 10, passed: 6 },
-      { name: "multi_tool_mix", cases: 16, passed: 16 },
-      { name: "… 5 更多", cases: 32, passed: 29 },
-    ],
-    runs: [
-      { runId: 4127, status: "failed", passRate: 0.667, at: "03:20", duration: "08:12" },
-      { runId: 4098, status: "passed", passRate: 1, at: "11-18 03:20", duration: "07:55" },
-      { runId: 4071, status: "passed", passRate: 0.981, at: "11-17 03:20", duration: "08:01" },
-    ],
+    count: SCENES.length,
+    items: SCENES.map((s) => ({
+      id: s.id,
+      display_name: s.name,
+      description: s.desc,
+      cases: s.cases.length,
+      dimension: s.dim,
+      forms: "rows",
+    })),
   };
 }
 
-export { fmtDuration };
+export function mockScripts(): Paged<ScriptMeta> {
+  return {
+    count: SCENES.length,
+    items: SCENES.map((s) => ({
+      id: `${s.id}_main`,
+      name: `${s.name}主脚本`,
+      scenario: s.id,
+      scenario_name: s.name,
+      row_count: s.cases.length,
+      source: "manual",
+      updated_at: "2026-11-18T09:00:00+00:00",
+      row_index: s.cases,
+    })),
+  };
+}
+
+/** run 明细：按 run_id 反查任务，场景级 summaries 与 result 口径一致 */
+export function mockRun(runId: number): RunRecord | null {
+  const t = buildTasks().find((x) => x.result?.run_id === runId);
+  if (!t) return null;
+  const scenes = t.spec?.tools?.datasets ?? [];
+  const summaries = scenes.map((sid) => {
+    const sc = SCENES.find((s) => s.id === sid);
+    const count = sc ? sc.cases.length : 0;
+    const rate = t.result?.pass_rate ?? 0;
+    return { dataset: `pytest:${sid}`, metric: "pass_rate", value: rate, count };
+  });
+  return {
+    id: runId,
+    status: t.status === "succeeded" ? "succeeded" : "failed",
+    summaries: [...summaries, { metric: "pass_rate", value: t.result?.pass_rate ?? null }],
+    total_cases: t.result?.total_cases ?? 0,
+    error_cases: t.result?.error_cases ?? 0,
+  };
+}
+
+export function mockCases(runId: number): CaseRecord[] {
+  const t = buildTasks().find((x) => x.result?.run_id === runId);
+  if (!t) return [];
+  const out: CaseRecord[] = [];
+  let idx = 0;
+  for (const sid of t.spec?.tools?.datasets ?? []) {
+    const sc = SCENES.find((s) => s.id === sid);
+    if (!sc) continue;
+    for (const [cid, desc] of sc.cases) {
+      const passed = (runId + idx) % 5 !== 0;
+      out.push({
+        id: `${sid}.${cid}`,
+        expected: { contains: "ok" },
+        output: passed ? { choices: [{ message: { content: "ok — mock 输出" } }] } : { choices: [{ message: { content: "wrong" } }] },
+        error: passed ? undefined : `AssertionError: ${desc} 未达阈值（mock）`,
+        metrics: [{ passed }],
+      });
+      idx++;
+    }
+  }
+  return out;
+}

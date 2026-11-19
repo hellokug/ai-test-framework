@@ -1,51 +1,60 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import { clampPage, pageMarks, totalPages } from "../composables/usePager";
 
-const props = defineProps<{ page: number; total: number; pageSize: number }>();
-const emit = defineEmits<{ "update:page": [p: number] }>();
+const props = defineProps<{ total: number; page: number; pageSize: number }>();
+const emit = defineEmits<{ "update:page": [p: number]; "update:pageSize": [s: number] }>();
 
-const totalPages = computed(() => Math.max(1, Math.ceil(props.total / props.pageSize)));
-const items = computed<(number | "…")[]>(() => {
-  const t = totalPages.value;
-  const c = props.page;
-  const out: (number | "…")[] = [1];
-  for (let p = 2; p <= t; p++) {
-    if (p <= 2 || p > t - 1 || Math.abs(p - c) <= 1) out.push(p);
-    else if (out[out.length - 1] !== "…") out.push("…");
-  }
-  return out;
-});
+const pages = computed(() => totalPages(props.total, props.pageSize));
+const marks = computed(() => pageMarks(props.page, pages.value));
 
-function go(p: number) {
-  const c = Math.min(Math.max(1, p), totalPages.value);
-  if (c !== props.page) emit("update:page", c);
+function go(p: number): void {
+  emit("update:page", clampPage(p, pages.value));
 }
 
+const sizeModel = computed<number>({
+  get: () => props.pageSize,
+  set: (v) => {
+    emit("update:pageSize", v);
+    emit("update:page", 1); // 档位切换重置回第 1 页（对齐 v1 uiPagerBind）
+  },
+});
+
 const jump = ref("");
-function doJump() {
+function doJump(): void {
   const n = parseInt(jump.value, 10);
-  if (!Number.isNaN(n)) go(n);
-  jump.value = "";
+  if (!Number.isFinite(n)) return; // 非数字忽略不跳；越界由 go 收拢
+  go(n);
 }
 </script>
 
 <template>
   <div class="pager">
-    <span>共 {{ total }} 条 · 每页 {{ pageSize }}</span>
-    <div class="gap"></div>
-    <div class="pg" @click="go(page - 1)">‹</div>
-    <div
-      v-for="(it, i) in items"
-      :key="i"
-      class="pg"
-      :class="{ on: it === page }"
-      @click="it !== '…' && go(it)"
-    >
-      {{ it }}
-    </div>
-    <div class="pg" @click="go(page + 1)">›</div>
-    <div class="pg jump">
-      <input v-model="jump" placeholder="跳页" @keyup.enter="doJump" />
-    </div>
+    <span>共 {{ total }} 条</span>
+    <span class="gap"></span>
+    <template v-if="pages > 1 || pageSize === 0">
+      <div class="pg" :class="{ off: page <= 1 }" title="跳至最前页" @click="page > 1 && go(1)">«</div>
+      <div class="pg dis" :class="{ off: page <= 1 }" @click="page > 1 && go(page - 1)">‹ 上一页</div>
+      <div
+        v-for="(m, i) in marks"
+        :key="i"
+        class="pg"
+        :class="{ on: m === page, ell: m === '…', off: m === '…' }"
+        @click="m !== '…' && go(m)"
+      >
+        {{ m }}
+      </div>
+      <div class="pg" :class="{ off: page >= pages }" @click="page < pages && go(page + 1)">下一页 ›</div>
+      <div class="pg" :class="{ off: page >= pages }" title="跳至最后页" @click="page < pages && go(pages)">»</div>
+      <span class="pginfo">第 {{ page }} / {{ pages }} 页 · 跳至</span>
+      <div class="pg jump">
+        <input v-model="jump" inputmode="numeric" aria-label="页码，回车跳转" @keyup.enter="doJump" />
+      </div>
+      <span class="pginfo">页</span>
+    </template>
+    <select v-model.number="sizeModel" class="in pgsel" title="每页行数；「全部」一页铺完不翻页">
+      <option v-for="s in [15, 30, 50]" :key="s" :value="s">{{ s }} 条/页</option>
+      <option :value="0">全部</option>
+    </select>
   </div>
 </template>
