@@ -31,6 +31,8 @@ from aite.web.events import EventBus
 logger = get_logger(__name__)
 
 STATIC_DIR = Path(__file__).parent / "static"
+# Vue 前端构建产物（web-ui/vue-app；dist 不入库，npm run build 后自动可挂载）
+VUE_DIST_DIR = Path(__file__).resolve().parents[2] / "web-ui" / "vue-app" / "dist"
 
 SCHEDULE_TICK_S = 30.0   # 定时执行扫描周期（V1-PLAN §8.5）：触发精度 = 一拍
 
@@ -175,6 +177,9 @@ def create_app(storage_url: str = config.DEFAULT_DB_URL,
         @app.get("/", include_in_schema=False)
         async def index():
             return FileResponse(STATIC_DIR / "index.html")
+
+    if VUE_DIST_DIR.exists():
+        app.mount("/ui", StaticFiles(directory=VUE_DIST_DIR, html=True), name="ui")
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request: Request, exc: RequestValidationError):
