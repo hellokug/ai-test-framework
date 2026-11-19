@@ -284,3 +284,6 @@ tests/integration/test_accuracy_assets_api.py -q`；功能资产层 →
 - **sqlite 直写灌数**（2026-11-16）：ORM 建表的 NOT NULL 列 default（retry_count/cost_usd
   等）是 Python 层填的，sqlite3 直写 INSERT 必须显式给全，否则 IntegrityError 逐个试错
   空转数轮——先 `PRAGMA table_info(<表>)` 看全列再写 INSERT。
+- **vite preview 不认 `--root`**（2026-11-19）：报 `Unknown option --root` 起不来（2026-11-19
+  为此废一轮）；预览构建产物直接 `python -m http.server <端口> --directory <dist 目录>`，
+  别跟 vite CLI 较劲。
