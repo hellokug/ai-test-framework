@@ -1722,3 +1722,18 @@ REST/CLI/测试主提交 119c9d9）。静态稿侧本条目范围：
   8777/8778 双代理）全清单过，途中修两真 bug：boot 探活竞态（页面先走 mock，ensureLive
   收口）与 ScenarioPicker emit↔reset 死循环（主线程假死，改单向 select 事件）。v1 静态稿
   零改动；详情页执行失败 stat 卡等 P2 待办见 roadmap。
+
+- **vue-app P2~P5 全量对接后端收官（2026-11-20，v1 对齐完成）**：五域 + 公共资源全部
+  实装（占位页清空），roadmap 口径 P1~P5 done、v1 可归档（动作待 owner 确认）。分四笔
+  提交（P2 功能域/P3 精度/P4 公共资源/P5 perf+reliability），每笔 build+vitest 全绿。
+  新增关键接缝：`api/domain.ts`（四域任务端点工厂）、`api/accuracy.ts`、`api/datasets.ts`、
+  `api/common.ts`、`api/perf.ts`、`utils/caseTrace.ts`（请求留痕纯函数）、`utils/accTrends.ts`
+  （趋势聚合纯函数）、`utils/chart.ts`+`EChart.vue`（echarts 主题桥）、`DsPicker/DsImportDrawer/
+  ScriptFormDrawer/AccFormDrawer/AccCalDrawer/PerfFormDrawer/PerfGenDrawer` 七大抽屉。
+  已知形状差异（相对 v1 对接层）：①时序 combined 点键为 `ttft_avg/latency_avg/tpot_avg/
+  itl_avg`（v1 预期 `ttft/latency`），前端映射层统一（PerfBoard/PerfTaskDetail 各一份
+  AVG_KEY）；②quality/board 三参（model+target+baseline）必填全传；③`/datasets/online/
+  datasets` 带本机已有/近似标记（≠ /tools/benchmarks）。纯 mock 页（可靠性四页/人工评测/
+  执行机/后台任务/perf 脚本库）按 owner 11-20 决策照 v1 效果，chaos/manual-eval/agents/
+  bg-tasks 真接线为后续任务。vitest 26 用例全绿；依赖 +echarts/+@vue/test-utils/+jsdom。
+  纯前端改动，dist 重 build 即生效（aite serve /ui/ 挂载点不变）。

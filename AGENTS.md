@@ -163,15 +163,23 @@ tests/integration/test_accuracy_assets_api.py -q`；功能资产层 →
   测试夹具 `tests/unit/test_functional_cases.py`（fake server env、`_headers` 控制样例）。
 - **功能/精度资产层 CRUD**：`aite/service/functional_assets.py` / `accuracy_assets.py`
   + 对应 router `web/routers/functional.py` / `accuracy.py`；测试文件见上方「选测对照」。
-- **Vue 前端任务列表链路（P1，2026-11-20 起 vue-app 为主线）**：接缝
+- **Vue 前端任务列表链路（P1~P5 全量实装，2026-11-20 起 vue-app 为主线、v1 冻结）**：接缝
   `web-ui/vue-app/src/api/client.ts`（`req` 错误形状 `${status} ${detail}`、`ensureLive`
-  boot 探活门——页面/抽屉取数前必须 await，否则误走 mock 分支）+ `api/functional.ts`
-  端点映射 → 页面 `src/pages/FnTasksPage.vue`（5s 轮询签名去抖/pass_rate 兜底/筛选签名
-  回页）+ `FnTaskDetailPage.vue`（轮次 chips）→ 抽屉 `components/TaskFormDrawer.vue`
-  （new/edit/copy 三态）+ `ScenarioPicker.vue`（单向 `select` 事件；别加 modelValue 反向
-  watch——emit→reset→emit 死循环打满主线程）→ 门禁 `npm run build`（vue-tsc）+
-  `npm test`（vitest）；IAB 入口 serve.py `/vue/` 或 aite serve `/ui/`（dist 存在才挂，
-  改前端要重跑 build）。
+  boot 探活门——页面/抽屉取数前必须 await，否则误走 mock 分支）+ 四域任务端点工厂
+  `api/domain.ts`（tasks CRUD/run/stop/retry/duplicate 同形，accuracy/perf 域直接复用）
+  + 各域 api 模块（functional/accuracy/datasets/common/perf）→ 页面 `src/pages/`（Fn*/Acc*/
+  Datasets/Models/Rubrics/Versions/Secrets/Perf*/Rel* 全量；纯 mock 页=Rel 四页/AccManual/
+  Agents/BgTasks/PerfScripts，owner 11-20 决策照 v1 效果）→ 抽屉 `components/`（TaskFormDrawer
+  new/edit/copy 三态 + `prefill` 定向执行预填；ScriptFormDrawer 行卡全量；AccFormDrawer
+  六卡；PerfFormDrawer 引擎×模式×负载）+ `ScenarioPicker.vue`（单向 `select` 事件；别加
+  modelValue 反向 watch——emit→reset→emit 死循环打满主线程；`initialSel` 做定向圈选）→
+  门禁 `npm run build`（vue-tsc）+ `npm test`（vitest）；IAB 入口 serve.py `/vue/` 或
+  aite serve `/ui/`（dist 存在才挂，改前端要重跑 build）。**后端形状差异**（前端已适配，
+  改后端形状时同步）：①压测时序 combined 点键 `ttft_avg/latency_avg/tpot_avg/itl_avg`
+  （两处 AVG_KEY 映射：PerfBoardPage/PerfTaskDetailPage）；②quality/board 三参必填全传；
+  ③hash query 变化（如大屏 ?run=）组件复用不重跑 onMounted，必须 watch 参数。echarts
+  已入依赖（EChart.vue 包装 + utils/chart.ts 主题桥，图表 option 的 computed 里引用
+  getChartTheme() 才能随主题切换重绘）。
 - **数据集管理（目录/文件/设置/在线源）**：设置 `aite/datasets/settings.py`（四键
   datasets_dir/cache_dir/hf_endpoint/remote_url，env > 设置文件 `./data/dataset_settings.json`
   > config 默认；userstore.data_root / functional 摄取 / perf 产物目录都随 datasets_dir 走）→
