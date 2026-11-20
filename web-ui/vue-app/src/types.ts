@@ -110,8 +110,16 @@ export interface ScriptMeta {
   row_count?: number;
   source?: string;
   updated_at?: string;
+  case_type?: string;
+  external_ref?: string;
+  /** 行类型分布（类型标签去重清单，列表「类型」列展示） */
+  row_types?: string[];
   /** 行索引 [caseId, 说明]；新建任务的场景用例清单数据源（live 合并进选择器） */
   row_index?: [string, string?][];
+}
+
+export interface ScriptDetail extends ScriptMeta {
+  rows?: ScriptRow[];
 }
 
 export interface VersionEntry {
@@ -168,12 +176,109 @@ export interface CaseMetric {
 
 export interface CaseRecord {
   id?: string;
+  /** 执行记录的行 id（= 脚本行 id，编辑直达的定位键） */
+  external_key?: string;
+  /** 所属场景（pytest:<场景> 前缀，来自 run 指标行同口径） */
+  dataset?: string;
+  /** 脚本行 case_id/type/level 透传（外部用例平台编号等） */
+  metadata?: Record<string, unknown>;
   input?: unknown;
   expected?: unknown;
   output?: unknown;
   raw?: unknown;
   error?: string;
   metrics?: CaseMetric[];
+}
+
+/** 脚本数据行（harness.Case 平铺形状）：messages/tools 独立键，其余请求键进 params */
+export interface ScriptRow {
+  id?: string;
+  case_id?: string;
+  desc?: string;
+  messages?: unknown[];
+  tools?: unknown;
+  params?: Record<string, unknown>;
+  expect?: Record<string, unknown>;
+  vars?: Record<string, Record<string, unknown>>;
+  type?: string;
+  level?: string;
+  [key: string]: unknown;
+}
+
+export interface ScriptSaveBody {
+  scenario_id?: string;
+  script_id?: string;
+  name: string;
+  case_type?: string;
+  external_ref?: string;
+  rows: ScriptRow[];
+}
+
+export interface ScriptSaveResult {
+  id: string;
+  row_count: number;
+}
+
+export interface ScriptImportBody {
+  scenario_id: string;
+  script_id: string;
+  name: string;
+  case_type?: string;
+  external_ref?: string;
+  jsonl?: string;
+  dataset?: string;
+}
+
+/** OpenAI tools 条目（工具库） */
+export interface ToolEntry {
+  name: string;
+  description?: string;
+  schema: {
+    type?: string;
+    function?: {
+      name?: string;
+      description?: string;
+      parameters?: { required?: string[]; properties?: Record<string, unknown> } & Record<string, unknown>;
+    } & Record<string, unknown>;
+  } & Record<string, unknown>;
+  used_by?: string[];
+}
+
+export interface DimTag {
+  name: string;
+}
+
+/** 版本结果归档行（功能域质量大屏/版本结果库数据源） */
+export interface VersionResult {
+  version: string;
+  model: string;
+  updated_at?: string;
+  details?: {
+    run_name?: string;
+    cases?: number;
+    overall?: number | null;
+    dimensions?: Record<string, number | null>;
+  };
+}
+
+export interface QualityBoard {
+  kpi: {
+    target_overall: number | null;
+    delta: number | null;
+    degraded: number;
+    improved: number;
+    dimensions: number;
+    added?: number;
+    missing?: number;
+  };
+  dimensions: {
+    scenario: string;
+    baseline: number | null;
+    target: number | null;
+    delta: number | null;
+    verdict: string;
+    cases?: number;
+  }[];
 }
 
 /** 任务列表统计卡（对齐 v1 fapiRenderRunsStats 口径：累计运行/运行中/评估场景/版本结果） */

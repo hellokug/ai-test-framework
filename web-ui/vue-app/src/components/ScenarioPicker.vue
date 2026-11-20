@@ -15,6 +15,8 @@ export interface PickerSelection {
 const props = defineProps<{
   scenarios: Scenario[];
   caseMap: Record<string, [string, string?][]>;
+  /** 初始选中集（"场景.用例" 全 id）；定向执行等场景用来圈选单一脚本行 */
+  initialSel?: string[] | null;
 }>();
 const emit = defineEmits<{ select: [s: PickerSelection] }>();
 
@@ -139,7 +141,15 @@ const partCount = computed(() => selection.value.cases.length);
 
 watch(
   () => [props.scenarios, props.caseMap],
-  () => resetSelToAll(),
+  () => {
+    // 定向执行预填：只勾指定行；否则默认全选（v1 新用例默认全选语义）
+    if (props.initialSel && props.initialSel.length) {
+      sel.clear();
+      for (const id of props.initialSel) sel.add(id);
+    } else {
+      resetSelToAll();
+    }
+  },
   { immediate: true, deep: false },
 );
 // 对外单向发射选中集；内容不变不重复发（曾因 modelValue 反向 watch 重置 sel

@@ -5,7 +5,7 @@
  *   保存 = PATCH，可「保存并运行」追加执行历史轮次；
  * - 复制：草稿态不建任务，「创建（并运行）」才 POST duplicate + PATCH 表单改动，取消不复制。
  * mock 模式打开可见表单，提交时拒绝（live 模式提示）。 */
-import { onMounted, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref } from "vue";
 import { ensureLive, live } from "../api/client";
 import * as F from "../api/functional";
 import { mockScenarios, mockScripts } from "../data/mock";
@@ -13,7 +13,12 @@ import { toast } from "../stores/toast";
 import type { ModelSource, Scenario, SecretEntry, Task, TaskSpec, TargetSpec } from "../types";
 import ScenarioPicker, { type PickerSelection } from "./ScenarioPicker.vue";
 
-const props = defineProps<{ mode: "new" | "edit" | "copy"; task?: Task | null }>();
+const props = defineProps<{
+  mode: "new" | "edit" | "copy";
+  task?: Task | null;
+  /** 新建态预填（脚本库「定向执行」）：圈选单一场景 + 该脚本行 id 全集 */
+  prefill?: { scenario?: string; cases?: string[] } | null;
+}>();
 const emit = defineEmits<{ close: []; saved: [] }>();
 
 const busy = ref(false);
@@ -33,6 +38,11 @@ const custom = reactive({ baseUrl: "", modelName: "", keySel: "", keyEnv: "" });
 
 /** 新建态：选择器对外选中集（scenes = all+part，cases = part 裸 id） */
 const pickerSel = ref<PickerSelection>({ scenes: [], cases: [] });
+/** 定向执行预填 → 选择器初始选中集（"场景.用例" 全 id） */
+const pickerInitialSel = computed(() => {
+  if (props.mode !== "new" || !props.prefill?.scenario || !props.prefill.cases?.length) return null;
+  return props.prefill.cases.map((c) => `${props.prefill!.scenario}.${c}`);
+});
 /** 编辑/复制态：场景 chips + 用例 textarea（v1 taskEditDrawer 同款交互） */
 const editScenes = ref<string[]>([]);
 const casesText = ref("");
@@ -377,6 +387,7 @@ async function submit(runAfter: boolean): Promise<void> {
             v-if="mode === 'new'"
             :scenarios="scenarios"
             :case-map="caseMap"
+            :initial-sel="pickerInitialSel"
             @select="pickerSel = $event"
           />
           <template v-else>

@@ -2,6 +2,7 @@
  * 刷新/快照稳定；任务状态覆盖全状态机（含 stale/cancelled/stopping）。 */
 import type {
   CaseRecord,
+  DimTag,
   DomainStats,
   Paged,
   RunRecord,
@@ -10,6 +11,8 @@ import type {
   TargetSpec,
   Task,
   TaskStatus,
+  ToolEntry,
+  VersionResult,
 } from "../types";
 
 interface MockScene {
@@ -246,13 +249,119 @@ export function mockCases(runId: number): CaseRecord[] {
       const passed = (runId + idx) % 5 !== 0;
       out.push({
         id: `${sid}.${cid}`,
+        external_key: `${sid}_main.${cid}`,
+        dataset: `pytest:${sid}`,
+        metadata: { case_id: `TC-${1000 + idx}`, type: "基础", level: idx % 2 ? "P1" : "P0" },
+        input: [
+          { role: "user", content: `${desc}（mock 输入）` },
+        ],
         expected: { contains: "ok" },
-        output: passed ? { choices: [{ message: { content: "ok — mock 输出" } }] } : { choices: [{ message: { content: "wrong" } }] },
-        error: passed ? undefined : `AssertionError: ${desc} 未达阈值（mock）`,
+        output: passed
+          ? {
+              _request: {
+                method: "POST",
+                url: "http://10.1.2.3:8000/v1/chat/completions",
+                headers: {
+                  "Content-Type": "application/json",
+                  Authorization: "Bearer ****（引擎已打码）",
+                },
+                body: { model: "mock-target", messages: [{ role: "user", content: `${desc}（mock 输入）` }], temperature: 0 },
+              },
+              choices: [{ message: { content: "ok — mock 输出" }, finish_reason: "stop" }],
+            }
+          : {
+              _request: {
+                method: "POST",
+                url: "http://10.1.2.3:8000/v1/chat/completions",
+                headers: {
+                  "Content-Type": "application/json",
+                  Authorization: "Bearer ****（引擎已打码）",
+                },
+                body: { model: "mock-target", messages: [{ role: "user", content: `${desc}（mock 输入）` }], temperature: 0 },
+              },
+              choices: [{ message: { content: "wrong" }, finish_reason: "stop" }],
+            },
+        error: passed ? undefined : `AssertionError: ${desc} 未达阈值（mock）\nassert "ok" in output`,
         metrics: [{ passed }],
       });
       idx++;
     }
   }
   return out;
+}
+
+/* ---------------- 工具库 / 维度标签 / 版本结果（mock 演示） ---------------- */
+
+const TOOL_SCHEMA = (name: string, desc: string, props: Record<string, unknown>, req: string[]) => ({
+  type: "function",
+  function: { name, description: desc, parameters: { type: "object", properties: props, required: req } },
+});
+
+export function mockTools(): Paged<ToolEntry> {
+  return {
+    count: 2,
+    items: [
+      {
+        name: "get_weather",
+        description: "查询指定城市的天气",
+        schema: TOOL_SCHEMA(
+          "get_weather",
+          "查询指定城市的天气",
+          {
+            city: { type: "string", description: "城市名，如 北京" },
+            unit: { type: "string", enum: ["celsius", "fahrenheit"], description: "温度单位" },
+          },
+          ["city"],
+        ),
+        used_by: ["tool_calling_main"],
+      },
+      {
+        name: "search_docs",
+        description: "检索知识库文档",
+        schema: TOOL_SCHEMA(
+          "search_docs",
+          "检索知识库文档",
+          { query: { type: "string", description: "检索词" }, top_k: { type: "integer", description: "返回条数" } },
+          ["query"],
+        ),
+        used_by: [],
+      },
+    ],
+  };
+}
+
+export function mockDimTags(): Paged<DimTag> {
+  const names = ["基础知识", "工具", "API 契约", "安全", "长上下文", "鲁棒性"];
+  return { count: names.length, items: names.map((name) => ({ name })) };
+}
+
+/** 版本结果归档：2 模型 × 3 版本 × 4 维度，确定性数值（质量大屏 mock 数据源） */
+export function mockVersionResults(): Paged<VersionResult> {
+  const models = ["qwen2.5:3b", "DeepSeek-V3"];
+  const versions = ["v1.0.0", "v1.1.0", "v1.2.0"];
+  const dims = ["基础知识", "工具", "API 契约", "安全"];
+  const items: VersionResult[] = [];
+  for (let mi = 0; mi < models.length; mi++) {
+    for (let vi = 0; vi < versions.length; vi++) {
+      const dimensions: Record<string, number> = {};
+      let sum = 0;
+      for (let di = 0; di < dims.length; di++) {
+        const v = 0.6 + ((mi * 3 + vi * 5 + di * 7) % 32) / 100;
+        dimensions[dims[di]] = v;
+        sum += v;
+      }
+      items.push({
+        version: versions[vi],
+        model: models[mi],
+        updated_at: `2026-11-${String(10 + vi * 4).padStart(2, "0")}T09:${String(mi * 20 + vi * 7).padStart(2, "0")}:00+00:00`,
+        details: {
+          run_name: `ft-regression-${versions[vi].replace(/\./g, "")}-${mi}`,
+          cases: 14,
+          overall: sum / dims.length,
+          dimensions,
+        },
+      });
+    }
+  }
+  return { count: items.length, items };
 }

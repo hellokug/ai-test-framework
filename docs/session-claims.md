@@ -11,3 +11,4 @@ docs/efficiency-log.md / HANDOVER，本文件只留活跃租约。同一域同�
 
 ## 在认领
 
+- 2026-11-20 12:00｜vue-app 全量对接后端（P2 功能域补齐→P3 精度→P4 公共资源→P5 perf+reliability，按域分批提交）｜web-ui/vue-app/（全部）；收尾只改 docs/roadmap.md、web-ui/HANDOVER.md 一行条目｜预计 2026-11-21 释放

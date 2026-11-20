@@ -14,7 +14,9 @@ import { isTerminal, type CaseRecord, type RunRecord, type Task } from "../types
 import { pct, roundDur, roundSpan, shortId } from "../utils/format";
 import StatusLamp from "../components/StatusLamp.vue";
 import ScoreBar from "../components/ScoreBar.vue";
+import CaseDetailBlock from "../components/CaseDetailBlock.vue";
 import TaskFormDrawer from "../components/TaskFormDrawer.vue";
+import ScriptFormDrawer from "../components/ScriptFormDrawer.vue";
 
 const route = useRoute();
 const router = useRouter();
@@ -28,6 +30,8 @@ const loading = ref(true);
 const loadError = ref("");
 const caseKw = ref("");
 const drawer = ref<{ mode: "edit" | "copy"; task: Task } | null>(null);
+/** 用例「编辑」直达：定位包含该行的脚本并打开编辑（高亮目标行） */
+const caseEditDrawer = ref<{ scriptId: string; rowId: string } | null>(null);
 
 const rounds = computed(() => task.value?.history || []);
 
@@ -122,13 +126,48 @@ const filteredCases = computed(() => {
   const k = caseKw.value.trim().toLowerCase();
   if (!k) return cases.value;
   return cases.value.filter((x) =>
-    `${x.id ?? ""} ${x.error ?? ""}`.toLowerCase().includes(k),
+    `${x.id ?? ""} ${x.external_key ?? ""} ${x.error ?? ""}`.toLowerCase().includes(k),
   );
 });
 function caseVerdict(x: CaseRecord): "passed" | "failed" | "unknown" {
   if ((x.metrics || []).some((m) => m.passed === true)) return "passed";
   if ((x.metrics || []).some((m) => m.passed === false)) return "failed";
   return "unknown";
+}
+const failedList = computed(() => filteredCases.value.filter((x) => caseVerdict(x) === "failed"));
+const passedList = computed(() => filteredCases.value.filter((x) => caseVerdict(x) === "passed"));
+function caseKey(x: CaseRecord): string {
+  return x.external_key || x.id || JSON.stringify(x).length + Math.random().toString(36).slice(2, 6);
+}
+
+/** 用例「编辑」直达脚本行（对齐 v1 editCaseRow）：场景内逐脚本找行 → 打开编辑抽屉 */
+async function openCaseEdit(rowId: string, dataset: string): Promise<void> {
+  if (!rowId) {
+    toast("该用例缺少行 id，无法定位脚本行", true);
+    return;
+  }
+  if (!dataset) {
+    toast("该用例记录缺场景信息（旧版本运行），无法定位脚本行", true);
+    return;
+  }
+  if (!live.value) {
+    toast("该操作需 live 模式（后端启动后）可用", true);
+    return;
+  }
+  const scen = String(dataset).replace(/^pytest:/, "");
+  try {
+    const list = await F.listScripts(scen);
+    for (const s of list.items) {
+      const detail = await F.getScript(s.id);
+      if ((detail.rows || []).some((r) => String(r.id) === String(rowId))) {
+        caseEditDrawer.value = { scriptId: s.id, rowId };
+        return;
+      }
+    }
+    toast(`行 ${rowId} 不在场景「${scen}」任何脚本中（可能已删除或改 id）`, true);
+  } catch (err) {
+    toast(`定位脚本失败：${(err as Error).message}`, true);
+  }
 }
 
 function roundTitle(r: { trigger?: string; run_id?: number; started_at?: string; finished_at?: string }): string {
@@ -310,29 +349,33 @@ async function onAction(action: "run" | "stop" | "retry" | "delete" | "edit" | "
 
       <section class="card">
         <div class="card-head">
-          <h3>用例结果 <span class="faint">({{ cases.length }})</span></h3>
+          <h3>用例结果（原始输入输出）<span class="faint">（{{ cases.length }}）</span></h3>
           <input v-model="caseKw" class="in" placeholder="按 case id / 错误摘要过滤…" style="width: 240px" />
         </div>
-        <table>
-          <thead>
-            <tr><th style="width: 90px">判定</th><th>用例</th><th>摘要</th></tr>
-          </thead>
-          <tbody>
-            <tr v-if="!filteredCases.length">
-              <td colspan="3" class="empty">{{ cases.length ? "无匹配用例" : "该轮暂无用例结果" }}</td>
-            </tr>
-            <tr v-for="c in filteredCases" :key="c.id">
-              <td>
-                <span class="lamp" :class="caseVerdict(c) === 'passed' ? 'ok' : caseVerdict(c) === 'failed' ? 'bad' : 'idle'">
-                  <i></i>{{ caseVerdict(c) === "passed" ? "通过" : caseVerdict(c) === "failed" ? "失败" : "未知" }}
-                </span>
-              </td>
-              <td class="mono">{{ c.id ?? "—" }}</td>
-              <td class="dim err-cell">{{ c.error ? c.error.split("\n")[0] : "—" }}</td>
-            </tr>
-          </tbody>
-        </table>
-        <div class="footnote">失败用例的请求头体/断言对照/脱敏留痕在 P2 对齐（v1 showLiveTask caseBlock）</div>
+        <div style="padding: 10px 14px 14px">
+          <div v-if="!filteredCases.length" class="empty">
+            {{ cases.length ? "无匹配用例" : "该轮无用例级记录（旧版本运行）—— 场景级结果见上方汇总表" }}
+          </div>
+          <template v-else>
+            <div v-if="failedList.length" class="sec-title" style="margin-top: 0">失败用例（{{ failedList.length }}）</div>
+            <CaseDetailBlock
+              v-for="c in failedList"
+              :key="`f-${caseKey(c)}`"
+              :c="c"
+              :failed="true"
+              @edit-case="openCaseEdit"
+            />
+            <div v-if="passedList.length" class="sec-title">成功用例（{{ passedList.length }}）</div>
+            <CaseDetailBlock
+              v-for="c in passedList"
+              :key="`p-${caseKey(c)}`"
+              :c="c"
+              :failed="false"
+              @edit-case="openCaseEdit"
+            />
+          </template>
+        </div>
+        <div class="footnote">断言判定（期望 vs 实际）· 请求头/请求体（敏感值引擎打码）· 响应体 · 「编辑」直达脚本行</div>
       </section>
     </template>
   </div>
@@ -341,6 +384,13 @@ async function onAction(action: "run" | "stop" | "retry" | "delete" | "edit" | "
     :mode="drawer.mode"
     :task="drawer.task"
     @close="drawer = null"
+    @saved="fetchDetail(roundSel)"
+  />
+  <ScriptFormDrawer
+    v-if="caseEditDrawer"
+    :edit-script-id="caseEditDrawer.scriptId"
+    :reveal-row-id="caseEditDrawer.rowId"
+    @close="caseEditDrawer = null"
     @saved="fetchDetail(roundSel)"
   />
 </template>
