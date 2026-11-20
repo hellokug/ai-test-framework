@@ -21,6 +21,15 @@ import VersionsPage from "./pages/VersionsPage.vue";
 import SecretsPage from "./pages/SecretsPage.vue";
 import AgentsPage from "./pages/AgentsPage.vue";
 import BgTasksPage from "./pages/BgTasksPage.vue";
+import PerfTasksPage from "./pages/PerfTasksPage.vue";
+import PerfTaskDetailPage from "./pages/PerfTaskDetailPage.vue";
+import PerfScriptsPage from "./pages/PerfScriptsPage.vue";
+import PerfBoardPage from "./pages/PerfBoardPage.vue";
+import PerfDatasetsPage from "./pages/PerfDatasetsPage.vue";
+import RelObsPage from "./pages/RelObsPage.vue";
+import RelRunsPage from "./pages/RelRunsPage.vue";
+import RelTaskDetailPage from "./pages/RelTaskDetailPage.vue";
+import RelScenariosPage from "./pages/RelScenariosPage.vue";
 import PlaceholderPage from "./pages/PlaceholderPage.vue";
 import { COMMON_PAGES, DOMAINS } from "./nav-config";
 
@@ -29,7 +38,7 @@ const placeholder = (label: string): Partial<RouteRecordRaw> & { component: type
   props: { label },
 });
 
-/** 已实装路由（占位生成时排除） */
+/** 已实装路由（占位生成时排除）——P5 后五域全量实装，占位集清空 */
 const IMPLEMENTED = new Set([
   "/functional/runs",
   "/functional/scenarios",
@@ -49,6 +58,13 @@ const IMPLEMENTED = new Set([
   "/common/secrets",
   "/common/agents",
   "/common/tasks",
+  "/perf/runs",
+  "/perf/scripts",
+  "/perf/board",
+  "/perf/datasets",
+  "/reliability/obs",
+  "/reliability/runs",
+  "/reliability/scenarios",
 ]);
 
 const placeholderRoutes: RouteRecordRaw[] = [
@@ -178,6 +194,51 @@ export default createRouter({
       path: "/common/tasks",
       component: BgTasksPage,
       meta: { domain: "common", label: "后台任务" },
+    },
+    {
+      path: "/perf/runs",
+      component: PerfTasksPage,
+      meta: { domain: "perf", label: "任务列表" },
+    },
+    {
+      path: "/perf/tasks/:id",
+      component: PerfTaskDetailPage,
+      meta: { domain: "perf", label: "任务详情" },
+    },
+    {
+      path: "/perf/scripts",
+      component: PerfScriptsPage,
+      meta: { domain: "perf", label: "脚本库" },
+    },
+    {
+      path: "/perf/board",
+      component: PerfBoardPage,
+      meta: { domain: "perf", label: "压测大屏" },
+    },
+    {
+      path: "/perf/datasets",
+      component: PerfDatasetsPage,
+      meta: { domain: "perf", label: "性能数据集" },
+    },
+    {
+      path: "/reliability/obs",
+      component: RelObsPage,
+      meta: { domain: "reliability", label: "故障观测" },
+    },
+    {
+      path: "/reliability/runs",
+      component: RelRunsPage,
+      meta: { domain: "reliability", label: "任务列表" },
+    },
+    {
+      path: "/reliability/tasks/:id",
+      component: RelTaskDetailPage,
+      meta: { domain: "reliability", label: "实验详情" },
+    },
+    {
+      path: "/reliability/scenarios",
+      component: RelScenariosPage,
+      meta: { domain: "reliability", label: "故障场景库" },
     },
     ...placeholderRoutes,
     { path: "/:pathMatch(.*)*", redirect: "/functional/runs" },

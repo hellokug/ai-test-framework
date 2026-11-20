@@ -455,6 +455,76 @@ export interface HfSearchItem {
   [key: string]: unknown;
 }
 
+/* ---------------- 性能域 ---------------- */
+
+/** 压测时序（GET /runs/{id}/timeseries；evalscope-perf 逐请求事后桶聚合 / locust 1s 打点） */
+export interface PerfTimeseries {
+  status?: string;
+  engine?: string;
+  run_name?: string;
+  bucket_seconds?: number;
+  combined?: {
+    t: number;
+    ttft?: number | null;
+    ttft_p95?: number | null;
+    latency?: number | null;
+    latency_p95?: number | null;
+    tpot?: number | null;
+    tpot_p95?: number | null;
+    itl?: number | null;
+    itl_p95?: number | null;
+    rps?: number | null;
+    tok_s?: number | null;
+    users?: number | null;
+    [k: string]: unknown;
+  }[];
+  errors?: { key: string; count: number }[];
+  summaries?: RunSummary[];
+  stop?: { graceful?: boolean; reason?: string; force_stop_minutes?: number | null } | null;
+  sla?: {
+    axis?: string;
+    verdict?: string;
+    max_compliant?: number | null;
+    max_compliant_label?: string;
+    violated_label?: string;
+    violated_metric?: string;
+    observed?: Record<string, number>;
+    metrics?: Record<string, number>;
+    levels_run?: number[];
+    values?: number[];
+  } | null;
+}
+
+/** 性能数据集生成物（负载 jsonl + stats 摘要） */
+export interface PerfDataset {
+  file: string;
+  name?: string;
+  path?: string;
+  created_at?: string;
+  stats?: {
+    count?: number;
+    seed?: number;
+    shared_ratio?: number;
+    output_tokens?: number;
+    buckets?: Record<string, number>;
+    [k: string]: unknown;
+  };
+  [key: string]: unknown;
+}
+
+/** 生成器入参（validate 干跑 / save 落盘共用） */
+export interface PerfGenBody {
+  corpus: string;
+  count: number;
+  input_lengths: number[];
+  name?: string;
+  input_weights?: number[];
+  seed?: number;
+  prefix_sharing?: number;
+  prefix_groups?: number;
+  output_tokens?: number;
+}
+
 /** 任务列表统计卡（对齐 v1 fapiRenderRunsStats 口径：累计运行/运行中/评估场景/版本结果） */
 export interface DomainStats {
   total: number;

@@ -10,6 +10,8 @@ import type {
   DimTag,
   DomainStats,
   Paged,
+  PerfDataset,
+  PerfTimeseries,
   Rubric,
   RunRecord,
   Scenario,
@@ -603,4 +605,138 @@ export function mockOnlineDatasets() {
     local_like: i === 3 ? `${b.name}_v2` : undefined,
   }));
   return { count: items.length, items, local_ready: 2 };
+}
+
+/* ---------------- 性能域 mock ---------------- */
+
+function buildPerfTasks(): Task[] {
+  const modes: { m: string; perf: Record<string, unknown> }[] = [
+    { m: "baseline", perf: { baseline: { parallel: 8 }, duration: 120, warmup_num: 4 } },
+    { m: "ramp", perf: { ramp: { from: 1, to: 16, step: 5, sla: { ttft_p95_ms: 1500 } }, level_duration: 30 } },
+    { m: "soak", perf: { soak: { parallel: 4 }, duration: 600 } },
+    { m: "probe", perf: { probe: { max_parallel: 32, sla: { ttft_p95_ms: 2000 }, from: 4, runs: 2 }, duration: 900 } },
+  ];
+  const cycle: TaskStatus[] = ["succeeded", "running", "succeeded", "failed", "pending"];
+  return modes.map((cfg, i) => {
+    const status = cycle[i % cycle.length];
+    const terminal = ["succeeded", "failed", "cancelled", "stale"].includes(status);
+    const spec = {
+      module: "perf",
+      engine: i % 3 === 2 ? "locust" : "evalscope-perf",
+      run_name: `perf-${cfg.m}-${i}`,
+      target: { profile: ACC_MODELS[i % ACC_MODELS.length] },
+      perf: { dataset: "chat_prompts_200", ...cfg.perf },
+    } as never;
+    return {
+      id: hid(200 + i + 1),
+      name: `perf-${cfg.m}-0${i + 1}`,
+      status,
+      created_at: `2026-11-${String(15 + i).padStart(2, "0")}T10:${String(i * 11).padStart(2, "0")}:00+00:00`,
+      spec,
+      ...(terminal
+        ? {
+            started_at: `2026-11-${String(15 + i).padStart(2, "0")}T10:${String(i * 11).padStart(2, "0")}:00+00:00`,
+            finished_at: `2026-11-${String(15 + i).padStart(2, "0")}T10:${String(i * 11 + 5).padStart(2, "0")}:00+00:00`,
+            result: { run_id: 6200 + i, status: status === "failed" ? "error" : "succeeded", total_cases: 200 },
+            history: [{ n: 1, run_id: 6200 + i, status: status === "succeeded" ? "succeeded" : "failed", trigger: "manual" }],
+          }
+        : {}),
+    } as Task;
+  });
+}
+
+export function mockPerfTasks(): Paged<Task> {
+  const items = buildPerfTasks();
+  return { count: items.length, items };
+}
+
+export function mockPerfTask(id: string): Task | undefined {
+  return buildPerfTasks().find((t) => t.id === id);
+}
+
+/** 压测 run 摘要：overall + 档级（perf:c<并发>）两档示例 */
+export function mockPerfRun(runId: number): RunRecord | null {
+  const t = buildPerfTasks().find((x) => x.result?.run_id === runId);
+  if (!t) return null;
+  const mk = (ds: string | undefined, metric: string, value: number, count: number, threshold?: number) => ({
+    dataset: ds,
+    metric,
+    value,
+    count,
+    threshold,
+    passed: threshold !== undefined ? value <= threshold : null,
+  });
+  return {
+    id: runId,
+    status: t.status === "succeeded" ? "succeeded" : "error",
+    total_cases: 200,
+    error_cases: 0,
+    summaries: [
+      mk("perf:c8", "ttft_p95_ms", 920, 200, 1500),
+      mk("perf:c8", "qps", 4.2, 200),
+      mk("perf:c8", "error_rate", 0, 200),
+      mk(undefined, "ttft_p95_ms", 920, 200, 1500),
+      mk(undefined, "qps", 4.2, 200),
+    ],
+    details: {
+      work_dir: `./reports/tool/perf/${t.name}/${runId}`,
+      reports: { json: `reports/tool/perf/${t.name}/${runId}/benchmark_summary.json` },
+    },
+  };
+}
+
+/** 压测时序 mock：120 个 5s 桶，确定性波形 */
+export function mockPerfTimeseries(runId: number): PerfTimeseries {
+  const combined = Array.from({ length: 24 }, (_, i) => {
+    const t = (i + 1) * 5;
+    const wave = Math.sin(i / 3) * 60;
+    return {
+      t,
+      ttft: Math.round(780 + wave + (i % 4) * 15),
+      ttft_p95: Math.round(1150 + wave),
+      latency: Math.round(2400 + wave * 2),
+      latency_p95: Math.round(3600 + wave * 2),
+      tpot: 38 + (i % 5),
+      tpot_p95: 55 + (i % 5),
+      itl: 36 + (i % 4),
+      itl_p95: 52 + (i % 4),
+      rps: Number((3.8 + Math.sin(i / 4) * 0.6).toFixed(2)),
+      tok_s: Math.round(760 + wave * 3),
+      users: 8,
+    };
+  });
+  return {
+    status: "succeeded",
+    engine: "evalscope-perf",
+    run_name: `perf-mock-${runId}`,
+    bucket_seconds: 5,
+    combined,
+    errors: [
+      { key: "HTTP 429 too many requests", count: 3 },
+      { key: "timeout", count: 1 },
+    ],
+    summaries: mockPerfRun(runId)?.summaries || [],
+    stop: null,
+    sla: null,
+  };
+}
+
+export function mockPerfDatasets(): Paged<PerfDataset> {
+  return {
+    count: 2,
+    items: [
+      {
+        file: "chat_prompts_200-20261115-100000.jsonl",
+        path: "data/datasets/perf/chat_prompts_200-20261115-100000.jsonl",
+        created_at: "2026-11-15T10:00:00+00:00",
+        stats: { count: 200, seed: 42, shared_ratio: 0.3, output_tokens: 512, buckets: { "80": 60, "320": 90, "640": 50 } },
+      },
+      {
+        file: "rag_prefix_500-20261116-090000.jsonl",
+        path: "data/datasets/perf/rag_prefix_500-20261116-090000.jsonl",
+        created_at: "2026-11-16T09:00:00+00:00",
+        stats: { count: 500, seed: 7, shared_ratio: 0.85, output_tokens: 256, buckets: { "1024": 250, "4096": 250 } },
+      },
+    ],
+  };
 }
