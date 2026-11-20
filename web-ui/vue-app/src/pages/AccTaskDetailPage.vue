@@ -12,7 +12,7 @@ import * as A from "../api/accuracy";
 import { mockAccRun, mockAccSamples, mockAccTask } from "../data/mock";
 import { taskAction } from "../composables/useTaskActions";
 import { toast } from "../stores/toast";
-import type { AccSample, CalibrationReport, RunRecord, Task } from "../types";
+import type { AccSample, CalibrationReport, HistoryRound, RunRecord, Task } from "../types";
 import { fullTime, roundDur, roundSpan, shortTime } from "../utils/format";
 import StatusLamp from "../components/StatusLamp.vue";
 import AccFormDrawer from "../components/AccFormDrawer.vue";
@@ -124,6 +124,19 @@ async function loadSamples(runId: number): Promise<void> {
 function selectRound(n: number): void {
   roundSel.value = n;
   void fetchDetail(n);
+}
+
+/** 执行历史下拉切换（原生 select change） */
+function onRoundChange(e: Event): void {
+  selectRound(Number((e.target as HTMLSelectElement).value));
+}
+
+/** 下拉选项文案（chips 时代的触发方式/状态/得分平铺进选项） */
+function roundLabel(r: HistoryRound, i: number): string {
+  const trig = r.trigger === "retry" ? "重试" : r.trigger === "scheduled" ? "定时" : "运行";
+  const mark = r.status === "succeeded" ? "✓" : r.status === "failed" ? "✕" : "…";
+  const rate = r.pass_rate != null ? ` ${(r.pass_rate * 100).toFixed(1)}%` : "";
+  return `#${i + 1} ${trig}${mark}${rate} · ${fullTime(r.started_at)}`;
 }
 function toggleWrong(): void {
   samplesWrongOnly.value = !samplesWrongOnly.value;
@@ -399,17 +412,9 @@ const disRows = computed(() => calReport.value?.disagree_rows || []);
         <section v-if="rounds.length" class="card rounds">
           <div class="rounds-bar">
             <span class="pginfo">执行历史（{{ rounds.length }} 轮）</span>
-            <span
-              v-for="(r, i) in rounds"
-              :key="i"
-              class="chip"
-              :class="{ on: roundSel === i + 1 }"
-              :title="`第 ${i + 1} 轮 · 开始 ${fullTime(r.started_at)}${r.finished_at ? ` · 结束 ${fullTime(r.finished_at)}` : ' · 进行中'}（spec 快照随轮留档）`"
-              @click="selectRound(i + 1)"
-            >
-              #{{ i + 1 }} {{ r.trigger === "retry" ? "重试" : r.trigger === "scheduled" ? "定时" : "运行" }}
-              {{ r.status === "succeeded" ? "✓" : r.status === "failed" ? "✕" : "…" }}{{ r.pass_rate != null ? ` ${(r.pass_rate * 100).toFixed(1)}%` : "" }}
-            </span>
+            <select class="in rnd-sel" :value="roundSel" aria-label="选择执行轮次" @change="onRoundChange">
+              <option v-for="(r, i) in rounds" :key="i" :value="i + 1">{{ roundLabel(r, i) }}</option>
+            </select>
             <span style="flex: 1"></span>
             <button v-if="rounds[roundSel - 1]?.spec" class="btn sm" @click="copyRoundSpec">复制该轮 spec</button>
           </div>

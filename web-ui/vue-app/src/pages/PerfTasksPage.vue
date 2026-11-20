@@ -196,7 +196,7 @@ async function onAction(action: "run" | "retry" | "delete" | "edit", t: Task): P
         </tbody>
       </table>
       <PaginationBar v-model:page="pageNum" v-model:page-size="pageSize" :total="filtered.length" />
-      <div class="footnote">共 {{ filtered.length }} 条（domain=perf）· 停止双档：立即=排空收口计入统计 / 强停=在途取消不计入</div>
+      <div class="footnote">停止双档：立即=排空收口计入统计 / 强停=在途取消不计入</div>
     </section>
   </div>
   <PerfFormDrawer v-if="drawer" :mode="drawer.mode" :task="drawer.task" @close="drawer = null" @saved="load" />

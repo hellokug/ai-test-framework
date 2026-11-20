@@ -101,6 +101,11 @@ function selectRound(n: number): void {
   void fetchDetail(n);
 }
 
+/** 执行历史下拉切换（原生 select change） */
+function onRoundChange(e: Event): void {
+  selectRound(Number((e.target as HTMLSelectElement).value));
+}
+
 /* ---------------- 派生视图 ---------------- */
 
 const summaries = computed(() =>
@@ -314,16 +319,9 @@ async function onAction(action: "run" | "stop" | "retry" | "delete" | "edit" | "
       <section v-if="rounds.length" class="card rounds">
         <div class="rounds-bar">
           <span class="pginfo">执行历史（{{ rounds.length }} 轮）</span>
-          <span
-            v-for="(r, i) in rounds"
-            :key="i"
-            class="chip"
-            :class="{ on: roundSel === i + 1 }"
-            :title="roundTitle(r)"
-            @click="selectRound(i + 1)"
-          >
-            #{{ i + 1 }}<small v-if="r.run_id" class="n"> run {{ r.run_id }}</small>
-          </span>
+          <select class="in rnd-sel" :value="roundSel" aria-label="选择执行轮次" @change="onRoundChange">
+            <option v-for="(r, i) in rounds" :key="i" :value="i + 1">{{ `#${i + 1} · ${roundTitle(r)}` }}</option>
+          </select>
         </div>
       </section>
 

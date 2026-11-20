@@ -2,6 +2,7 @@
 
 :root {
   --disp: "Chakra Petch", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --num: "Inter", "PingFang SC", "Microsoft YaHei", sans-serif;
   --mono: "IBM Plex Mono", "JetBrains Mono", Consolas, monospace;
   --nav-h: 54px;
   --r: 10px;
@@ -24,23 +25,13 @@ body {
     linear-gradient(180deg, var(--bg1), var(--bg0) 340px);
 }
 
-/* 仪器刻度纹理：顶栏一条发丝刻度带 */
-body::before {
-  content: "";
-  position: fixed;
-  inset: 0 auto auto 0;
-  right: 0;
-  height: 54px;
-  z-index: 60;
-  pointer-events: none;
-  background: repeating-linear-gradient(90deg, transparent 0 79px, color-mix(in srgb, var(--tx) 6%, transparent) 79px 80px);
-}
-
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: var(--line2); border-radius: 99px; border: 3px solid var(--bg0); }
 
 .mono { font-family: var(--mono); font-size: 12px; }
-.num { font-variant-numeric: tabular-nums; }
+/* 数字面：纯数值展示统一走 --num（Inter 等宽数字），与中文正文字形协调；
+ * .num 在 .mono 之后声明，同元素并存时数字面优先（ID/时间戳仍走 .mono） */
+.num { font-family: var(--num); font-variant-numeric: tabular-nums; }
 .dim { color: var(--tx2); }
 .faint { color: var(--tx3); }
 
@@ -94,7 +85,8 @@ body::before {
 .tsw-btn.on { border-color: var(--tx); box-shadow: 0 0 0 3px var(--hov); }
 
 /* ============ 页头 ============ */
-.wrap { max-width: 1180px; margin: 0 auto; padding: 26px 26px 60px; }
+/* 大屏不居中限宽：撑满 page-host 可用宽度（表格/网格自适配列宽） */
+.wrap { max-width: none; margin: 0; padding: 26px 30px 60px; }
 .phead {
   display: flex; align-items: flex-end; justify-content: space-between; margin: 14px 0 18px;
   animation: rise 0.5s cubic-bezier(0.2, 0.7, 0.3, 1) both;
@@ -133,7 +125,7 @@ body::before {
 .stat.s-warn::before { background: var(--warn); }
 .stat.s-ac::before { background: var(--ac); }
 .stat .lab { font-size: 11px; font-weight: 600; letter-spacing: 0.12em; color: var(--tx3); }
-.stat .val { font-family: var(--disp); font-size: 30px; font-weight: 700; line-height: 1.15; margin-top: 4px; }
+.stat .val { font-family: var(--num); font-size: 30px; font-weight: 700; line-height: 1.15; margin-top: 4px; }
 .stat .val small { font-size: 14px; color: var(--tx2); font-weight: 600; margin-left: 2px; }
 .stat .foot {
   display: flex; align-items: center; justify-content: space-between; margin-top: 6px;
@@ -216,7 +208,7 @@ td.r { text-align: right; }
 
 .acts { display: inline-flex; gap: 4px; opacity: 0; transform: translateX(4px); transition: 0.18s; }
 tr:hover .acts { opacity: 1; transform: none; }
-.act { width: 27px; height: 27px; border-radius: 7px; display: grid; place-items: center; color: var(--tx3); cursor: pointer; transition: 0.13s; }
+.act { width: 27px; height: 27px; border-radius: 7px; display: grid; place-items: center; color: var(--tx3); cursor: pointer; transition: 0.13s; background: none; border: none; padding: 0; }
 .act:hover { color: var(--tx); background: var(--hov); }
 .act svg { width: 13px; height: 13px; }
 .act.danger:hover { color: var(--bad); background: color-mix(in srgb, var(--bad) 12%, transparent); }
@@ -337,7 +329,7 @@ textarea.in { height: auto; padding: 7px 10px; resize: vertical; font-family: va
 
 /* ============ 任务表（v1 列语义） ============ */
 tbody tr.clickable { cursor: pointer; }
-.acts-txt { display: inline-flex; gap: 4px; }
+.acts-txt { display: inline-flex; gap: 4px; align-items: center; }
 td.empty, .empty {
   padding: 26px 14px; text-align: center; color: var(--tx3); font-size: 12.5px; white-space: normal;
 }
@@ -570,7 +562,7 @@ details.exp-card.bad > summary { color: var(--bad); }
   border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px;
   background: var(--inbg); display: flex; flex-direction: column; gap: 3px;
 }
-.mstat b { font-family: var(--disp); font-size: 19px; font-weight: 700; }
+.mstat b { font-family: var(--num); font-size: 19px; font-weight: 700; }
 .mstat span { font-size: 11px; color: var(--tx3); }
 .mstat.ok b { color: var(--ok); }
 .mstat.bad b { color: var(--bad); }
@@ -584,5 +576,49 @@ details.exp-card.bad > summary { color: var(--bad); }
 .tl-dot.bad { background: var(--bad); }
 .tl-dot.warn { background: var(--warn); }
 .tl-when { font-family: var(--mono); font-size: 11px; color: var(--tx3); flex: none; width: 74px; }
+
+/* ============ 表格列宽拖拽（fixed 布局 + th 宽度绑定） ============ */
+table.fixcols th, table.fixcols td { overflow: hidden; text-overflow: ellipsis; }
+table.fixcols .tname b, table.fixcols .tname .sub { overflow: hidden; text-overflow: ellipsis; }
+.tbl-wrap { overflow-x: auto; }
+th.rz { position: relative; }
+.rz-handle {
+  position: absolute; top: 0; right: -4px; width: 9px; height: 100%; cursor: col-resize; z-index: 3;
+}
+.rz-handle::after {
+  content: ""; position: absolute; top: 30%; bottom: 30%; left: 3px; width: 2px; border-radius: 2px;
+  background: transparent; transition: background 0.12s;
+}
+th.rz:hover .rz-handle::after, body.col-resizing .rz-handle::after {
+  background: color-mix(in srgb, var(--ac) 65%, transparent);
+}
+body.col-resizing { cursor: col-resize; user-select: none; }
+
+/* ============ 右上角列设置弹层 ============ */
+.colgear { position: relative; display: flex; align-items: center; }
+.colpop {
+  position: absolute; top: calc(100% + 12px); right: -6px; width: 248px; z-index: 70;
+  background: var(--panel); border: 1px solid var(--line2); border-radius: 10px;
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.4); padding: 12px 14px; cursor: default;
+}
+.colpop-head {
+  display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;
+  font: 700 11px var(--disp); letter-spacing: 0.14em; color: var(--tx3);
+}
+.colpop-table { padding: 2px 0 6px; }
+.colpop-table + .colpop-table { border-top: 1px dashed var(--line-soft); }
+.colpop-row { display: flex; align-items: center; gap: 8px; padding: 5px 4px; font-size: 12.5px; cursor: pointer; border-radius: 6px; }
+.colpop-row:hover { background: var(--hov); }
+.colpop-row input[type="checkbox"] { accent-color: var(--ac); cursor: pointer; }
+.colpop-row input[type="checkbox"]:disabled { cursor: not-allowed; }
+.colpop-row .reqtag {
+  font: 500 9.5px var(--mono); color: var(--tx3); border: 1px solid var(--line2);
+  border-radius: 4px; padding: 0 4px; margin-left: auto;
+}
+.colpop-foot { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 9px; display: flex; justify-content: flex-end; }
+.colpop .none { color: var(--tx3); font-size: 12px; padding: 4px 2px; }
+
+/* ============ 执行历史下拉 ============ */
+.rnd-sel { min-width: 300px; max-width: 560px; height: 28px; font-size: 12px; }
 
 

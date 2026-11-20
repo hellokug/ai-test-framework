@@ -245,7 +245,6 @@ function openDetail(t: Task): void {
       />
       <TaskTable :tasks="pageItems" @open="openDetail" @action="onAction" />
       <PaginationBar v-model:page="pageNum" v-model:page-size="pageSize" :total="filtered.length" />
-      <div class="footnote">共 {{ filtered.length }} 条记录（domain=functional）</div>
     </section>
   </div>
   <TaskFormDrawer

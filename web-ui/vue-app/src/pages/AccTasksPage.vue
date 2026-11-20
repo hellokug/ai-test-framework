@@ -303,7 +303,7 @@ function openDetail(t: Task): void {
         </tbody>
       </table>
       <PaginationBar v-model:page="pageNum" v-model:page-size="pageSize" :total="filtered.length" />
-      <div class="footnote">共 {{ filtered.length }} 条记录（domain=accuracy）· 状态口径 {{ STATUS_LABEL.succeeded }}</div>
+      <div class="footnote">状态口径 {{ STATUS_LABEL.succeeded }}</div>
     </section>
   </div>
   <AccFormDrawer
