@@ -14,6 +14,13 @@ import AccScenariosPage from "./pages/AccScenariosPage.vue";
 import AccScriptsPage from "./pages/AccScriptsPage.vue";
 import AccTrendsPage from "./pages/AccTrendsPage.vue";
 import AccManualPage from "./pages/AccManualPage.vue";
+import DatasetsPage from "./pages/DatasetsPage.vue";
+import ModelsPage from "./pages/ModelsPage.vue";
+import RubricsPage from "./pages/RubricsPage.vue";
+import VersionsPage from "./pages/VersionsPage.vue";
+import SecretsPage from "./pages/SecretsPage.vue";
+import AgentsPage from "./pages/AgentsPage.vue";
+import BgTasksPage from "./pages/BgTasksPage.vue";
 import PlaceholderPage from "./pages/PlaceholderPage.vue";
 import { COMMON_PAGES, DOMAINS } from "./nav-config";
 
@@ -35,6 +42,13 @@ const IMPLEMENTED = new Set([
   "/accuracy/scripts",
   "/accuracy/trends",
   "/accuracy/manual",
+  "/common/datasets",
+  "/common/models",
+  "/common/rubrics",
+  "/common/versions",
+  "/common/secrets",
+  "/common/agents",
+  "/common/tasks",
 ]);
 
 const placeholderRoutes: RouteRecordRaw[] = [
@@ -129,6 +143,41 @@ export default createRouter({
       path: "/accuracy/manual",
       component: AccManualPage,
       meta: { domain: "accuracy", label: "人工评测" },
+    },
+    {
+      path: "/common/datasets",
+      component: DatasetsPage,
+      meta: { domain: "common", label: "数据集目录" },
+    },
+    {
+      path: "/common/models",
+      component: ModelsPage,
+      meta: { domain: "common", label: "模型管理" },
+    },
+    {
+      path: "/common/rubrics",
+      component: RubricsPage,
+      meta: { domain: "common", label: "Rubric 管理" },
+    },
+    {
+      path: "/common/versions",
+      component: VersionsPage,
+      meta: { domain: "common", label: "版本管理" },
+    },
+    {
+      path: "/common/secrets",
+      component: SecretsPage,
+      meta: { domain: "common", label: "密钥管理" },
+    },
+    {
+      path: "/common/agents",
+      component: AgentsPage,
+      meta: { domain: "common", label: "执行机" },
+    },
+    {
+      path: "/common/tasks",
+      component: BgTasksPage,
+      meta: { domain: "common", label: "后台任务" },
     },
     ...placeholderRoutes,
     { path: "/:pathMatch(.*)*", redirect: "/functional/runs" },

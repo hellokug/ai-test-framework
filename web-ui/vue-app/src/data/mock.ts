@@ -5,6 +5,8 @@ import type {
   AccScriptMeta,
   BenchmarkEntry,
   CaseRecord,
+  DatasetEntry,
+  DatasetSettings,
   DimTag,
   DomainStats,
   Paged,
@@ -555,4 +557,50 @@ export function mockTrends(): Record<string, TrendDataset> {
       },
     },
   };
+}
+
+/* ---------------- 公共资源域 mock ---------------- */
+
+const DS_CAPS: Record<string, string> = {
+  knowledge: "知识问答",
+  math: "数学推理",
+  code: "代码",
+  rag: "RAG",
+  agent: "Agent",
+  robust: "鲁棒性",
+  long_context: "长上下文",
+};
+
+export const DS_CAP_LABELS = DS_CAPS;
+
+export function mockDatasets(): Paged<DatasetEntry> {
+  const items: DatasetEntry[] = [
+    { type: "accuracy", name: "ceval_full", source: "hf 导入", ownership: "open", version: "seed=42", path: "./data/datasets/accuracy/ceval_full", stats: { count: 1606 }, capabilities: ["knowledge"], notes: "中评盟 52 科全集（mock）" },
+    { type: "accuracy", name: "finance_private", source: "gen-domain", ownership: "self", version: "seed=42", path: "./data/datasets/accuracy/finance_private", stats: { count: 12 }, capabilities: ["rag"], notes: "金融私域 RAG 种子集（mock）" },
+    { type: "functional", name: "api_contract_cases", source: "上传", ownership: "self", path: "./data/datasets/functional/api_contract_cases.jsonl", stats: { count: 38 }, capabilities: ["agent"], notes: "API 契约用例（mock）" },
+    { type: "judge_calibration", name: "judge_calib_100", source: "上传", ownership: "self", path: "./data/datasets/judge_calibration/judge_calib_100.jsonl", stats: { count: 100 }, capabilities: ["knowledge"], notes: "人工标注判官校准集（mock）" },
+  ];
+  return { count: items.length, items };
+}
+
+export function mockDatasetSettings(): DatasetSettings {
+  return {
+    settings: {
+      datasets_dir: "./data/datasets",
+      cache_dir: "./data/hf-cache",
+      hf_endpoint: "https://hf-mirror.com",
+      remote_url: "",
+    },
+    env_locked: { datasets_dir: false, cache_dir: false, hf_endpoint: false, remote_url: false },
+  };
+}
+
+/** 在线基准全集 mock = 基准目录 + 本机标记（前两个标记本机已有） */
+export function mockOnlineDatasets() {
+  const items = mockBenchmarks().items.map((b, i) => ({
+    ...b,
+    local: i < 2 ? `acc_${b.name}` : undefined,
+    local_like: i === 3 ? `${b.name}_v2` : undefined,
+  }));
+  return { count: items.length, items, local_ready: 2 };
 }

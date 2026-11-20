@@ -352,7 +352,10 @@ export interface BenchmarkEntry {
   tags?: string[];
   few_shot_num?: number;
   subsets?: string[];
+  subset_count?: number;
   dataset_id?: string;
+  capabilities?: string[];
+  ownership?: string;
   [key: string]: unknown;
 }
 
@@ -409,6 +412,47 @@ export interface TrendDataset {
   metric: string;
   axis: string[];
   models: Record<string, { base: number; scores: (number | null)[] }>;
+}
+
+/* ---------------- 公共资源域 ---------------- */
+
+/** 数据集目录行（catalog ⊕ 本机扫描合并；bench 行另带 local/local_like） */
+export interface DatasetEntry {
+  type?: string;
+  name: string;
+  id?: string;
+  notes?: string;
+  version?: string;
+  source?: string;
+  path?: string;
+  ownership?: string;
+  registered?: boolean;
+  capabilities?: string[];
+  stats?: { count?: number; [k: string]: unknown };
+  statsText?: string;
+  schema_version?: string;
+  [key: string]: unknown;
+}
+
+/** 数据集设置快照（四键 + env 锁定提示） */
+export interface DatasetSettings {
+  settings: {
+    datasets_dir?: string;
+    cache_dir?: string;
+    hf_endpoint?: string;
+    remote_url?: string;
+  };
+  env_locked: Record<string, boolean>;
+}
+
+/** HF 全库搜索条目 */
+export interface HfSearchItem {
+  id?: string;
+  hf_id?: string;
+  name?: string;
+  downloads?: number;
+  likes?: number;
+  [key: string]: unknown;
 }
 
 /** 任务列表统计卡（对齐 v1 fapiRenderRunsStats 口径：累计运行/运行中/评估场景/版本结果） */
