@@ -311,4 +311,7 @@ tests/integration/test_accuracy_assets_api.py -q`；功能资产层 →
   `netstat -ano | rg ':517\d.*LISTEN'` 对 PID 与启动时刻。行内操作按钮 hover 才显示
   （`.acts` opacity:0，locator click 卡 actionability，用 `evaluate(() => el.click())`）；
   抽屉只由行内「详情」按钮触发（点行不开）；drawer 内嵌表格与主表都有 tbody，
-  统计行数要按容器作用域数，否则总数对不上白查一轮。
+  统计行数要按容器作用域数，否则总数对不上白查一轮。顶栏等 aria-label 按钮的
+  playwright click 也会卡 actionability（2026-11-21 实测），一律 `evaluate(() => el.click())`；
+  IAB **带 clip 的截图在页面滚动后会出左右拼贴/镜像伪影**（2026-11-21 实测误判一轮），
+  视觉判读一律整屏 `screenshot()` 再自行裁看，别用 clip。
