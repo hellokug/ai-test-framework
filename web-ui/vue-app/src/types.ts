@@ -48,8 +48,22 @@ export interface TaskSpec {
   version?: string;
   run_name?: string;
   target?: TargetSpec;
+  task_type?: string;
+  dataset?: string;
+  judge?: TargetSpec & { prompt_template?: string };
+  rubric_id?: string;
+  rubric_text?: string;
+  limit?: number;
   extra?: { timeout?: number } & Record<string, unknown>;
-  tools?: { tests_dir?: string; datasets?: string[]; cases?: string[] } & Record<string, unknown>;
+  tools?: {
+    tests_dir?: string;
+    datasets?: string[];
+    cases?: string[];
+    limit_per_subset?: number;
+    resume?: string;
+    metric_thresholds?: Record<string, number> | "auto";
+    judge?: { profile?: string; prompt_template?: string } & Record<string, unknown>;
+  } & Record<string, unknown>;
   [key: string]: unknown;
 }
 
@@ -65,10 +79,14 @@ export interface TaskResult {
 
 export interface HistoryRound {
   run_id?: number;
+  n?: number;
   status?: string;
   trigger?: string;
   started_at?: string;
   finished_at?: string;
+  pass_rate?: number;
+  error?: string;
+  spec?: TaskSpec;
   [key: string]: unknown;
 }
 
@@ -77,10 +95,14 @@ export interface Task {
   name?: string;
   status: TaskStatus;
   created_at?: string;
+  started_at?: string;
+  finished_at?: string;
+  scheduled_at?: string;
+  error?: string;
   retry_of?: string;
   retry_count?: number;
   spec?: TaskSpec;
-  result?: TaskResult;
+  result?: TaskResult & { calibration_report?: CalibrationReport; [key: string]: unknown };
   history?: HistoryRound[];
   [key: string]: unknown;
 }
@@ -155,9 +177,12 @@ export interface ModelSource {
 
 export interface RunSummary {
   dataset?: string;
+  group?: string;
   metric?: string;
   value?: number | null;
   count?: number;
+  threshold?: number | null;
+  passed?: boolean | null;
 }
 
 export interface RunRecord {
@@ -166,7 +191,15 @@ export interface RunRecord {
   summaries?: RunSummary[];
   total_cases?: number;
   error_cases?: number;
-  details?: { progress?: { done?: number; total?: number } } & Record<string, unknown>;
+  overall_score?: number;
+  error?: string;
+  details?: {
+    progress?: { done?: number; total?: number };
+    tool?: string;
+    work_dir?: string;
+    reports?: Record<string, string>;
+    failures?: Record<string, unknown>[];
+  } & Record<string, unknown>;
 }
 
 export interface CaseMetric {
@@ -279,6 +312,103 @@ export interface QualityBoard {
     verdict: string;
     cases?: number;
   }[];
+}
+
+/* ---------------- 精度域 ---------------- */
+
+/** 精度脚本清单瘦身口径：数据集 + 条数 + 更新时间（详情才带 spec） */
+export interface AccScriptMeta {
+  id: string;
+  name?: string;
+  scenario: string;
+  scenario_name?: string;
+  datasets?: string[];
+  sample_count?: number;
+  updated_at?: string;
+  [key: string]: unknown;
+}
+
+export interface AccScriptDetail extends AccScriptMeta {
+  description?: string;
+  spec?: TaskSpec;
+}
+
+/** 判官评分标准资产（录入一次按 id 引用，任务整文落 spec 快照） */
+export interface Rubric {
+  id: string;
+  name: string;
+  content: string;
+  score_type?: string;
+  fingerprint?: string;
+  updated_at?: string;
+  [key: string]: unknown;
+}
+
+/** evalscope 基准目录条目（GET /tools/benchmarks?engine=evalscope） */
+export interface BenchmarkEntry {
+  name: string;
+  pretty_name?: string;
+  metrics?: string[];
+  tags?: string[];
+  few_shot_num?: number;
+  subsets?: string[];
+  dataset_id?: string;
+  [key: string]: unknown;
+}
+
+/** 逐样本明细行（GET /runs/{id}/samples，reviews/*.jsonl 落盘） */
+export interface AccSample {
+  dataset?: string;
+  index?: number;
+  sample_id?: string;
+  passed?: boolean;
+  score?: number | string;
+  question?: string;
+  input?: string;
+  prompt?: string;
+  target?: string;
+  correct_answer?: string;
+  expected?: string;
+  answer?: string;
+  prediction?: string;
+  output?: string;
+  response?: string;
+  extracted_prediction?: string;
+  explanation?: string;
+  judge_summary?: unknown;
+  status?: string;
+  [key: string]: unknown;
+}
+
+/** 判官校准报告（judge_calibration 任务 result.calibration_report） */
+export interface CalibrationReport {
+  partial?: boolean;
+  judge?: string;
+  dataset?: string;
+  rubric_sha256_12?: string;
+  metrics?: {
+    kappa: number | string;
+    kappa_verdict: string;
+    agreement: number | string;
+    agreement_ci95: [number | string, number | string];
+    miss_rate_漏放: number | string;
+    kill_rate_误杀: number | string;
+    n: number;
+    n_valid: number;
+    parse_failures: number;
+  };
+  confusion_matrix?: { "行=人工分,列=判官分"?: Record<string, Record<string, number>> } & Record<
+    string,
+    unknown
+  >;
+  disagree_rows?: { i: number | string; question: string; human: number | string; judge: number | string }[];
+}
+
+/** 趋势页聚合结果（数据集 → 指标 + 版本轴 + 模型分序列） */
+export interface TrendDataset {
+  metric: string;
+  axis: string[];
+  models: Record<string, { base: number; scores: (number | null)[] }>;
 }
 
 /** 任务列表统计卡（对齐 v1 fapiRenderRunsStats 口径：累计运行/运行中/评估场景/版本结果） */

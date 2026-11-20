@@ -8,6 +8,12 @@ import FnScriptsPage from "./pages/FnScriptsPage.vue";
 import FnToolsPage from "./pages/FnToolsPage.vue";
 import FnVResultsPage from "./pages/FnVResultsPage.vue";
 import FnBoardPage from "./pages/FnBoardPage.vue";
+import AccTasksPage from "./pages/AccTasksPage.vue";
+import AccTaskDetailPage from "./pages/AccTaskDetailPage.vue";
+import AccScenariosPage from "./pages/AccScenariosPage.vue";
+import AccScriptsPage from "./pages/AccScriptsPage.vue";
+import AccTrendsPage from "./pages/AccTrendsPage.vue";
+import AccManualPage from "./pages/AccManualPage.vue";
 import PlaceholderPage from "./pages/PlaceholderPage.vue";
 import { COMMON_PAGES, DOMAINS } from "./nav-config";
 
@@ -24,6 +30,11 @@ const IMPLEMENTED = new Set([
   "/functional/tools",
   "/functional/vresults",
   "/functional/board",
+  "/accuracy/runs",
+  "/accuracy/scenarios",
+  "/accuracy/scripts",
+  "/accuracy/trends",
+  "/accuracy/manual",
 ]);
 
 const placeholderRoutes: RouteRecordRaw[] = [
@@ -88,6 +99,36 @@ export default createRouter({
       path: "/functional/board",
       component: FnBoardPage,
       meta: { domain: "functional", label: "质量大屏" },
+    },
+    {
+      path: "/accuracy/runs",
+      component: AccTasksPage,
+      meta: { domain: "accuracy", label: "任务列表" },
+    },
+    {
+      path: "/accuracy/tasks/:id",
+      component: AccTaskDetailPage,
+      meta: { domain: "accuracy", label: "任务详情" },
+    },
+    {
+      path: "/accuracy/scenarios",
+      component: AccScenariosPage,
+      meta: { domain: "accuracy", label: "评估场景" },
+    },
+    {
+      path: "/accuracy/scripts",
+      component: AccScriptsPage,
+      meta: { domain: "accuracy", label: "脚本库" },
+    },
+    {
+      path: "/accuracy/trends",
+      component: AccTrendsPage,
+      meta: { domain: "accuracy", label: "趋势对比" },
+    },
+    {
+      path: "/accuracy/manual",
+      component: AccManualPage,
+      meta: { domain: "accuracy", label: "人工评测" },
     },
     ...placeholderRoutes,
     { path: "/:pathMatch(.*)*", redirect: "/functional/runs" },

@@ -1,10 +1,14 @@
 /** 确定性 mock 数据：形状与后端 /api/v1 契约一致（live 探活失败时的回退演示，零随机源）。
  * 刷新/快照稳定；任务状态覆盖全状态机（含 stale/cancelled/stopping）。 */
 import type {
+  AccSample,
+  AccScriptMeta,
+  BenchmarkEntry,
   CaseRecord,
   DimTag,
   DomainStats,
   Paged,
+  Rubric,
   RunRecord,
   Scenario,
   ScriptMeta,
@@ -12,6 +16,7 @@ import type {
   Task,
   TaskStatus,
   ToolEntry,
+  TrendDataset,
   VersionResult,
 } from "../types";
 
@@ -364,4 +369,190 @@ export function mockVersionResults(): Paged<VersionResult> {
     }
   }
   return { count: items.length, items };
+}
+
+/* ---------------- 精度域 mock（任务/脚本/基准目录/rubric/样本/趋势） ---------------- */
+
+const ACC_DS = ["ceval", "gsm8k"];
+const ACC_MODELS = ["deepseek-chat", "qwen2.5:3b"];
+const ACC_VERS = ["v1.3.0-rc", "v1.2.0", "v1.1.0"];
+
+function buildAccTasks(): Task[] {
+  const out: Task[] = [];
+  const cycle: TaskStatus[] = ["succeeded", "succeeded", "running", "failed", "succeeded", "pending", "succeeded", "succeeded"];
+  for (let i = 0; i < 8; i++) {
+    const status = cycle[i % cycle.length];
+    const terminal = ["succeeded", "failed", "cancelled", "stale"].includes(status);
+    const ds = ACC_DS[i % ACC_DS.length];
+    const model = ACC_MODELS[i % ACC_MODELS.length];
+    out.push({
+      id: hid(100 + i + 1),
+      name: `acc-${ds}-${i > 4 ? `r${i}` : "base"}`,
+      status,
+      created_at: `2026-11-${String(14 + (i % 5)).padStart(2, "0")}T${String((i * 3) % 24).padStart(2, "0")}:12:00+00:00`,
+      spec: {
+        module: "accuracy",
+        engine: "evalscope",
+        run_name: `acc-${ds}-${i}`,
+        version: ACC_VERS[i % ACC_VERS.length],
+        target: { profile: model },
+        tools: { datasets: [ds], limit_per_subset: 5 },
+      },
+      ...(terminal
+        ? {
+            started_at: `2026-11-${String(14 + (i % 5)).padStart(2, "0")}T${String((i * 3) % 24).padStart(2, "0")}:12:00+00:00`,
+            finished_at: `2026-11-${String(14 + (i % 5)).padStart(2, "0")}T${String((i * 3) % 24).padStart(2, "0")}:48:00+00:00`,
+            result: {
+              run_id: 5100 + i,
+              status: status === "failed" ? "error" : "succeeded",
+              total_cases: 26,
+              pass_rate: status === "failed" ? undefined : 0.55 + ((i * 9) % 40) / 100,
+            },
+            history: [
+              {
+                n: 1,
+                run_id: 5100 + i,
+                status: status === "succeeded" ? "succeeded" : "failed",
+                trigger: i % 3 === 0 ? "scheduled" : "manual",
+                started_at: `2026-11-${String(14 + (i % 5)).padStart(2, "0")}T${String((i * 3) % 24).padStart(2, "0")}:12:00+00:00`,
+                finished_at: `2026-11-${String(14 + (i % 5)).padStart(2, "0")}T${String((i * 3) % 24).padStart(2, "0")}:48:00+00:00`,
+              },
+            ],
+          }
+        : {}),
+    });
+  }
+  return out;
+}
+
+export function mockAccTasks(): Paged<Task> {
+  const items = buildAccTasks();
+  return { count: items.length, items };
+}
+
+export function mockAccTask(id: string): Task | undefined {
+  return buildAccTasks().find((t) => t.id === id);
+}
+
+/** 精度 run 摘要：每数据集一行 metric + overall 行（带阈值判定） */
+export function mockAccRun(runId: number): RunRecord | null {
+  const t = buildAccTasks().find((x) => x.result?.run_id === runId);
+  if (!t) return null;
+  const ds = (t.spec?.tools?.datasets || ["ceval"])[0];
+  const val = t.result?.pass_rate ?? 0.6;
+  return {
+    id: runId,
+    status: t.status === "succeeded" ? "succeeded" : "error",
+    total_cases: 26,
+    error_cases: t.status === "failed" ? 3 : 0,
+    summaries: [
+      { dataset: ds, metric: "mean_acc", value: val, count: 26, threshold: 0.25, passed: val >= 0.25 },
+      { metric: "mean_acc", value: val, count: 26, threshold: 0.25, passed: val >= 0.25 },
+    ],
+    details: {
+      work_dir: `./reports/tool/evalscope/${ds}/${runId}`,
+      reports: { json: `reports/tool/evalscope/${ds}/${runId}/report.json`, html: `reports/tool/evalscope/${ds}/${runId}/report.html` },
+      failures:
+        t.status === "failed"
+          ? [{ sample_id: "case_7", reason: "模型调用超时（mock）", question: "1+1=?", target: "2", prediction: "" }]
+          : [],
+    },
+  };
+}
+
+export function mockAccSamples(runId: number): AccSample[] {
+  const t = buildAccTasks().find((x) => x.result?.run_id === runId);
+  const ds = (t?.spec?.tools?.datasets || ["ceval"])[0];
+  const out: AccSample[] = [];
+  for (let i = 0; i < 6; i++) {
+    const passed = (runId + i) % 4 !== 0;
+    out.push({
+      dataset: ds,
+      index: i + 1,
+      passed,
+      score: passed ? 1 : 0,
+      question: `第 ${i + 1} 题（mock）：下列说法正确的是哪一项？`,
+      target: ["A", "B", "C", "D"][i % 4],
+      prediction: passed ? ["A", "B", "C", "D"][i % 4] : ["A", "B", "C", "D"][(i + 1) % 4],
+      extracted_prediction: passed ? ["A", "B", "C", "D"][i % 4] : ["A", "B", "C", "D"][(i + 1) % 4],
+      explanation: passed ? "规则判分：答案匹配" : "规则判分：答案不匹配（mock）",
+    });
+  }
+  return out;
+}
+
+export function mockBenchmarks(): Paged<BenchmarkEntry> {
+  const raw: [string, string, string[], string[], number][] = [
+    ["ceval", "中评盟综合考试", ["mean_acc"], ["中文", "综合"], 5],
+    ["cmmlu", "中文 MMLU", ["mean_acc"], ["中文", "综合"], 5],
+    ["mmlu", "MMLU", ["mean_acc"], ["英文", "综合"], 5],
+    ["gsm8k", "小学数学应用题", ["mean_acc", "math_acc"], ["数学"], 8],
+    ["math_500", "竞赛数学 500 题", ["mean_acc"], ["数学"], 0],
+    ["aime26", "AIME 2026（LLM 判官）", ["mean_acc"], ["数学", "judge"], 0],
+    ["humaneval", "代码生成 HumanEval", ["pass@1"], ["代码"], 0],
+    ["aa_lcr", "长上下文召回", ["accuracy"], ["长上下文", "judge"], 0],
+    ["agieval", "AGIEval", ["mean_acc"], ["综合"], 5],
+    ["hellaswag", "HellaSwag", ["mean_acc"], ["英文", "常识"], 0],
+    ["arc", "ARC 挑战集", ["mean_acc"], ["英文", "科学"], 0],
+    ["gpqa", "研究生级问答", ["mean_acc"], ["英文", "科学"], 0],
+  ];
+  return {
+    count: raw.length,
+    items: raw.map(([name, pretty, metrics, tags, fs]) => ({
+      name,
+      pretty_name: pretty,
+      metrics,
+      tags,
+      few_shot_num: fs,
+      subsets: name === "ceval" ? ["computer_network", "high_school_math", "law"] : [],
+    })),
+  };
+}
+
+export function mockRubrics(): Paged<Rubric> {
+  return {
+    count: 2,
+    items: [
+      { id: "rb_strict01", name: "严格二分制-客服域", score_type: "binary", fingerprint: "a1b2c3d4e5f6", content: "你是客服质检判官。对照标准答案对预测逐条评分：{question}\n预测：{pred}\n标准：{gold}\n只输出 0 或 1。" },
+      { id: "rb_graded5", name: "五档渐进评分-通用", score_type: "graded-5", fingerprint: "9f8e7d6c5b4a", content: "对 {pred} 与 {gold} 的语义一致度打 0-5 分，输出 JSON {\"score\": n, \"why\": \"...\"}。" },
+    ],
+  };
+}
+
+export function mockAccScripts(): Paged<AccScriptMeta> {
+  return {
+    count: 3,
+    items: [
+      { id: "ceval_smoke", name: "ceval 冒烟 5 题", scenario: "s1_ceval", scenario_name: "综合能力", datasets: ["ceval"], sample_count: 5, updated_at: "2026-11-18T10:00:00+00:00" },
+      { id: "gsm8k_full", name: "gsm8k 全量", scenario: "s2_math", scenario_name: "数学推理", datasets: ["gsm8k"], sample_count: 1319, updated_at: "2026-11-17T15:30:00+00:00" },
+      { id: "judge_combo", name: "判官基准组合", scenario: "s2_math", scenario_name: "数学推理", datasets: ["aime26", "aa_lcr"], sample_count: 90, updated_at: "2026-11-16T09:00:00+00:00" },
+    ],
+  };
+}
+
+/** 趋势页 mock：ceval/gsm8k × 2 模型 × 3 版本（v1 TRENDS 同构） */
+export function mockTrends(): Record<string, TrendDataset> {
+  return {
+    ceval: {
+      metric: "mean_acc",
+      axis: ACC_VERS.slice().reverse(),
+      models: Object.fromEntries(
+        ACC_MODELS.map((m, mi) => [
+          m,
+          {
+            base: 0.62 + mi * 0.05,
+            scores: ACC_VERS.slice().reverse().map((_, vi) => 0.62 + mi * 0.05 + vi * 0.02 - (vi === 2 && mi === 0 ? 0.05 : 0)),
+          },
+        ]),
+      ),
+    },
+    gsm8k: {
+      metric: "math_acc",
+      axis: ["v1.1.0", "v1.2.0"],
+      models: {
+        "deepseek-chat": { base: 0.71, scores: [0.71, 0.75] },
+        "qwen2.5:3b": { base: 0.58, scores: [0.58, 0.61] },
+      },
+    },
+  };
 }

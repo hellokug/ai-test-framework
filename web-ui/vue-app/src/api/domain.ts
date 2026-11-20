@@ -2,7 +2,7 @@
  * 的 tasks CRUD + run/stop/retry/duplicate/result 完全同构，差异只在路径前缀）。
  * 类型见 types.ts；调用面对齐 v1 各对接层。 */
 import { api } from "./client";
-import type { Paged, Task, TaskResult, TaskSpec } from "../types";
+import type { Paged, Task, TaskSpec } from "../types";
 
 export type DomainKey = "functional" | "accuracy" | "perf" | "reliability";
 
@@ -27,6 +27,6 @@ export function domainTasks(domain: DomainKey) {
       api.post<Task>(`${base}/${id}/stop`, mode ? { mode } : undefined),
     retryTask: (id: string) => api.post<Task>(`${base}/${id}/retry`),
     duplicateTask: (id: string) => api.post<Task>(`${base}/${id}/duplicate`),
-    getTaskResult: (id: string) => api.get<{ result?: TaskResult }>(`${base}/${id}/result`),
+    getTaskResult: (id: string) => api.get<{ result?: Task["result"] }>(`${base}/${id}/result`),
   };
 }
