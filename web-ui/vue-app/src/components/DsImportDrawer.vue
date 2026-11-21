@@ -216,7 +216,7 @@ async function submit(): Promise<void> {
               </div>
             </div>
             <div v-if="hfHint" class="hint mono" style="font-size: 11px; color: var(--tx3); margin: 0 0 10px 124px">{{ hfHint }}</div>
-            <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px 14px; margin-left: 124px">
+            <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 14px">
               <div class="ns-field"><label>split</label><input v-model="form.split" class="in" placeholder="test" /></div>
               <div class="ns-field"><label>subset</label><input v-model="form.subset" class="in" placeholder="子集（可空）" /></div>
               <div class="ns-field"><label>抽样 n</label><input v-model="form.n" class="in" placeholder="留空全量" /></div>
