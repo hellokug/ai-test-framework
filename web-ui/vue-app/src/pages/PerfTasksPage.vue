@@ -1,6 +1,8 @@
 <script setup lang="ts">
 /** 性能任务列表（对齐 v1 perf2 tasks 页 + api-perf wirePerfTasks）：
- * 状态/模型/关键词筛选、5s 签名去抖轮询、run/停止（双档：立即=排空收口计入统计 /
+ * 列模型化对齐功能域任务列表——TasksFilterBar（状态/模型/搜索 + 执行人高级条件；
+ * perf spec 无 version，不暴露被测版本死条件）+ ⚙ 列显隐/拖宽表格（PerfTaskTable）
+ * + 图标化操作列；5s 签名去抖轮询、停止双档（立即=排空收口计入统计 /
  * 强停=在途取消不计入）/重试/编辑/删除（终态）。 */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
@@ -12,9 +14,10 @@ import { clampPage, pageSlice, totalPages } from "../composables/usePager";
 import { setNavCount } from "../stores/counts";
 import { searchKw } from "../stores/search";
 import { toast } from "../stores/toast";
-import { isTerminal, type Task, type TaskStatus } from "../types";
-import { shortTime } from "../utils/format";
-import StatusLamp from "../components/StatusLamp.vue";
+import type { Task, TaskStatus } from "../types";
+import TasksFilterBar from "../components/TasksFilterBar.vue";
+import ColSettings from "../components/ColSettings.vue";
+import PerfTaskTable from "../components/PerfTaskTable.vue";
 import PaginationBar from "../components/PaginationBar.vue";
 import PerfFormDrawer from "../components/PerfFormDrawer.vue";
 
@@ -22,6 +25,7 @@ const router = useRouter();
 const tasks = ref<Task[]>([]);
 const loading = ref(true);
 const status = ref<"all" | TaskStatus>("all");
+const owner = ref(""); // 高级条件 token：执行人包含匹配，空串 = 未启用
 const model = ref("all");
 const kw = computed({
   get: () => searchKw.value,
@@ -33,11 +37,6 @@ const pageNum = ref(1);
 const pageSize = ref(15);
 const drawer = ref<{ mode: "new" | "edit"; task: Task | null } | null>(null);
 
-const MODE_LABEL: Record<string, string> = { baseline: "基准", ramp: "爬坡", probe: "摸高", soak: "长稳" };
-function modeLabel(t: Task): string {
-  const p = (t.spec?.perf || {}) as Record<string, unknown>;
-  return MODE_LABEL[p.probe ? "probe" : p.ramp || (p.rate && typeof p.rate === "object") ? "ramp" : p.soak ? "soak" : "baseline"] || "—";
-}
 function targetLabel(t: Task): string {
   return t.spec?.target?.profile || t.spec?.target?.model || "—";
 }
@@ -51,19 +50,26 @@ const counts = computed<Record<string, number>>(() => ({
 const models = computed(() => [...new Set(tasks.value.map(targetLabel).filter((m) => m !== "—"))]);
 const filtered = computed(() => {
   const k = kw.value.trim().toLowerCase();
+  const ov = owner.value.trim().toLowerCase();
   return tasks.value.filter(
     (t) =>
       (status.value === "all" || t.status === status.value) &&
+      (ov === "" || String((t as { owner?: string }).owner ?? "—").toLowerCase().includes(ov)) &&
       (model.value === "all" || targetLabel(t) === model.value) &&
       (!k || `${t.name || ""} ${t.id} ${targetLabel(t)}`.toLowerCase().includes(k)),
   );
 });
-watch([status, model, kw], () => {
+const filterSig = computed(() => `${status.value}|${owner.value}|${model.value}|${kw.value}`);
+watch(filterSig, () => {
   pageNum.value = 1;
 });
 const pageItems = computed(() => {
   const pages = totalPages(filtered.value.length, pageSize.value);
   return pageSlice(filtered.value, clampPage(pageNum.value, pages), pageSize.value);
+});
+watch(() => [filtered.value.length, pageSize.value], () => {
+  const pages = totalPages(filtered.value.length, pageSize.value);
+  pageNum.value = clampPage(pageNum.value, pages);
 });
 
 async function load(): Promise<void> {
@@ -122,7 +128,14 @@ async function stopTask(t: Task, mode: "graceful" | "force"): Promise<void> {
   }
 }
 
-async function onAction(action: "run" | "retry" | "delete" | "edit", t: Task): Promise<void> {
+async function onAction(
+  action: "run" | "stop" | "stop-force" | "retry" | "delete" | "edit",
+  t: Task,
+): Promise<void> {
+  if (action === "stop" || action === "stop-force") {
+    await stopTask(t, action === "stop-force" ? "force" : "graceful");
+    return;
+  }
   if (action === "edit") {
     if (!live.value) {
       toast("该操作需 live 模式（后端启动后）可用", true);
@@ -137,6 +150,10 @@ async function onAction(action: "run" | "retry" | "delete" | "edit", t: Task): P
   }
   const ok = await taskAction(action, t, { api: P });
   if (ok || action === "delete") await load();
+}
+
+function openDetail(t: Task): void {
+  void router.push(`/perf/tasks/${t.id}`);
 }
 </script>
 
@@ -153,53 +170,18 @@ async function onAction(action: "run" | "retry" | "delete" | "edit", t: Task): P
       </div>
     </header>
     <section class="card">
-      <div class="toolbar">
-        <div class="fsrch">
-          <span class="fsrch-ico">🔍</span>
-          <input v-model="kw" placeholder="搜索：任务名 / ID…" />
-        </div>
-        <select v-model="status" class="in" title="状态筛选">
-          <option value="all">全部（{{ counts.all }}）</option>
-          <option value="succeeded">已完成（{{ counts.succeeded }}）</option>
-          <option value="failed">执行异常（{{ counts.failed }}）</option>
-          <option value="running">进行中（{{ counts.running }}）</option>
-        </select>
-        <select v-model="model" class="in" title="模型筛选" style="width: auto; min-width: 132px">
-          <option value="all">全部模型</option>
-          <option v-for="m in models" :key="m" :value="m">{{ m }}</option>
-        </select>
-      </div>
-      <table>
-        <thead>
-          <tr><th>任务</th><th>引擎/模式</th><th>目标模型</th><th>状态</th><th>开始时间</th><th style="text-align: right">操作</th></tr>
-        </thead>
-        <tbody>
-          <tr v-if="!pageItems.length"><td colspan="6" class="empty">{{ loading ? "加载中…" : "当前筛选无匹配任务" }}</td></tr>
-          <tr v-for="t in pageItems" :key="t.id" class="clickable" @click="router.push(`/perf/tasks/${t.id}`)">
-            <td>
-              <div class="tname"><b>{{ t.name || "(未命名)" }}</b><span class="sub">#{{ t.id.slice(0, 8) }} · run {{ t.result?.run_id ?? "—" }}</span></div>
-            </td>
-            <td class="dim mono">{{ t.spec?.engine || "—" }} · {{ modeLabel(t) }}</td>
-            <td class="mono dim">{{ targetLabel(t) }}</td>
-            <td><StatusLamp :status="t.status" /></td>
-            <td class="dim">{{ shortTime(t.started_at || t.created_at) || "—" }}</td>
-            <td style="text-align: right; white-space: nowrap">
-              <div class="acts-txt" @click.stop>
-                <template v-if="t.status === 'running' || t.status === 'stopping'">
-                  <button class="btn sm danger" @click="stopTask(t, 'graceful')">停止</button>
-                  <button class="btn sm danger" @click="stopTask(t, 'force')">强停</button>
-                </template>
-                <template v-else>
-                  <button v-if="t.status === 'pending'" class="btn sm primary" @click="onAction('run', t)">运行</button>
-                  <button v-else class="btn sm" @click="onAction('retry', t)">重试</button>
-                  <button class="btn sm" @click="onAction('edit', t)">编辑</button>
-                  <button v-if="isTerminal(t.status)" class="btn sm danger" @click="onAction('delete', t)">删除</button>
-                </template>
-              </div>
-            </td>
-          </tr>
-        </tbody>
-      </table>
+      <TasksFilterBar
+        v-model:status="status"
+        v-model:owner="owner"
+        v-model:model="model"
+        v-model:kw="kw"
+        :counts="counts"
+        :models="models"
+        :conds="['owner']"
+      >
+        <ColSettings />
+      </TasksFilterBar>
+      <PerfTaskTable :tasks="pageItems" @open="openDetail" @action="onAction" />
       <PaginationBar v-model:page="pageNum" v-model:page-size="pageSize" :total="filtered.length" />
       <div class="footnote">停止双档：立即=排空收口计入统计 / 强停=在途取消不计入</div>
     </section>

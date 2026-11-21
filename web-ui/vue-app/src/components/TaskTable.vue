@@ -1,12 +1,13 @@
 <script setup lang="ts">
 /** 任务表（功能域任务列表）：列模型驱动——列显隐由右上角 ⚙ 弹层配置、宽度由
- * 表头右缘拖拽调整（fixed 布局 + th 宽度绑定，prefs 持久化 localStorage）；
+ * 表头右缘拖拽调整（显隐/拖宽逻辑在 useColModel，精度/性能域表格共用；
+ * fixed 布局 + th 宽度绑定，prefs 持久化 localStorage）；
  * 操作列按状态渲染：主操作（运行/停止）保留文本按钮，次操作
  * （编辑/重试/复制/删除）改图标 + title 悬停说明，不再撑爆表格边界。 */
-import { computed, onBeforeUnmount } from "vue";
 import { isTerminal, type Task } from "../types";
 import { shortTime } from "../utils/format";
-import { tableCols, type ColDef } from "../stores/tableCols";
+import type { ColDef } from "../stores/tableCols";
+import { useColModel } from "../composables/useColModel";
 import StatusLamp from "./StatusLamp.vue";
 import ScoreBar from "./ScoreBar.vue";
 
@@ -28,39 +29,7 @@ const COLS: ColDef[] = [
   { key: "time", label: "开始时间", w: 120 },
   { key: "acts", label: "操作", required: true, w: 210, noResize: true, r: true },
 ];
-tableCols.register(TABLE_ID, COLS, "任务列表");
-onBeforeUnmount(() => tableCols.unregister(TABLE_ID));
-
-const visibleCols = computed(() => COLS.filter((c) => tableCols.isOn(TABLE_ID, c.key)));
-function show(key: string): boolean {
-  return tableCols.isOn(TABLE_ID, key);
-}
-function colW(key: string): string {
-  return `${tableCols.widthOf(TABLE_ID, key)}px`;
-}
-
-/** th 右缘拖拽改宽：mousemove 实时写 store（fixed 布局即时生效），mouseup 落盘 */
-function startResize(ev: MouseEvent, key: string): void {
-  const th = (ev.currentTarget as HTMLElement).closest("th");
-  if (!th) return;
-  ev.preventDefault();
-  ev.stopPropagation();
-  const startX = ev.clientX;
-  const startW = th.offsetWidth;
-  document.body.classList.add("col-resizing");
-  const onMove = (e: MouseEvent): void => {
-    tableCols.setWidth(TABLE_ID, key, startW + e.clientX - startX);
-  };
-  const onUp = (): void => {
-    document.body.classList.remove("col-resizing");
-    window.removeEventListener("mousemove", onMove);
-    window.removeEventListener("mouseup", onUp);
-    tableCols.persist();
-  };
-  // RISK: 全局监听依赖 mouseup 收尾（切窗口失焦时不触发则监听残留，下次拖拽前 body 仍带 col-resizing）
-  window.addEventListener("mousemove", onMove);
-  window.addEventListener("mouseup", onUp);
-}
+const { visibleCols, show, colW, startResize } = useColModel(TABLE_ID, COLS, "任务列表");
 
 /** 操作列按状态渲染（对齐 v1 renderRuns：终态集合 = 后端 TASK_TERMINAL；
  * stopping 过渡态无操作，仅复制/报告） */

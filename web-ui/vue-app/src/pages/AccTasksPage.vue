@@ -1,7 +1,9 @@
 <script setup lang="ts">
 /** 精度任务列表（对齐 v1 accuracy2 runs 页 + api-acc3 wireAccTasks）：
- * live 5s 签名去抖轮询、状态/模型/关键词筛选、分页、任务操作（run/stop/retry/
- * delete/edit/copy）、总分异步兜底（逐任务 GET /runs/{id} overall 行）。 */
+ * 列模型化对齐功能域任务列表——TasksFilterBar（状态/模型/搜索 + 执行人/被测版本
+ * 高级条件 token）+ ⚙ 列显隐/拖宽表格（AccTaskTable）+ 图标化操作列；
+ * live 5s 签名去抖轮询、分页、任务操作（run/stop/retry/delete/edit/copy）、
+ * 总分异步兜底（逐任务 GET /runs/{id} overall 行）。 */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { ensureLive, live } from "../api/client";
@@ -12,10 +14,10 @@ import { clampPage, pageSlice, totalPages } from "../composables/usePager";
 import { setNavCount } from "../stores/counts";
 import { searchKw } from "../stores/search";
 import { toast } from "../stores/toast";
-import { STATUS_LABEL, isTerminal, type Task, type TaskStatus } from "../types";
-import { shortTime } from "../utils/format";
-import StatusLamp from "../components/StatusLamp.vue";
-import ScoreBar from "../components/ScoreBar.vue";
+import { STATUS_LABEL, type Task, type TaskStatus } from "../types";
+import TasksFilterBar from "../components/TasksFilterBar.vue";
+import ColSettings from "../components/ColSettings.vue";
+import AccTaskTable from "../components/AccTaskTable.vue";
 import PaginationBar from "../components/PaginationBar.vue";
 import AccFormDrawer from "../components/AccFormDrawer.vue";
 import AccCalDrawer from "../components/AccCalDrawer.vue";
@@ -27,6 +29,8 @@ const stats = ref<{ total: number; running: number; scenarios: number | null; sc
 const loading = ref(true);
 
 const status = ref<"all" | TaskStatus>("all");
+const owner = ref(""); // 高级条件 token：执行人包含匹配，空串 = 未启用
+const ver = ref(""); // 高级条件 token：被测版本包含匹配
 const model = ref("all");
 const kw = computed({
   get: () => searchKw.value,
@@ -64,14 +68,18 @@ const models = computed(() => [...new Set(tasks.value.map(targetLabel).filter((m
 
 const filtered = computed(() => {
   const k = kw.value.trim().toLowerCase();
+  const ov = owner.value.trim().toLowerCase();
+  const vv = ver.value.trim().toLowerCase();
   return tasks.value.filter(
     (t) =>
       (status.value === "all" || t.status === status.value) &&
+      (ov === "" || String((t as { owner?: string }).owner ?? "—").toLowerCase().includes(ov)) &&
       (model.value === "all" || targetLabel(t) === model.value) &&
+      (vv === "" || String(t.spec?.version || "").toLowerCase().includes(vv)) &&
       (!k || `${t.name || ""} ${t.id} ${targetLabel(t)} ${dsLabel(t)}`.toLowerCase().includes(k)),
   );
 });
-const filterSig = computed(() => `${status.value}|${model.value}|${kw.value}`);
+const filterSig = computed(() => `${status.value}|${owner.value}|${model.value}|${ver.value}|${kw.value}`);
 watch(filterSig, () => {
   pageNum.value = 1;
 });
@@ -241,62 +249,18 @@ function openDetail(t: Task): void {
       </div>
     </section>
     <section class="card">
-      <div class="toolbar">
-        <div class="fsrch">
-          <span class="fsrch-ico">🔍</span>
-          <input v-model="kw" placeholder="搜索：任务名 / ID / 数据集…" />
-        </div>
-        <select v-model="status" class="in" title="状态筛选">
-          <option value="all">全部（{{ counts.all }}）</option>
-          <option value="succeeded">已完成（{{ counts.succeeded }}）</option>
-          <option value="failed">执行异常（{{ counts.failed }}）</option>
-          <option value="running">进行中（{{ counts.running }}）</option>
-        </select>
-        <select v-model="model" class="in" title="模型筛选" style="width: auto; min-width: 132px">
-          <option value="all">全部模型</option>
-          <option v-for="m in models" :key="m" :value="m">{{ m }}</option>
-        </select>
-      </div>
-      <table>
-        <thead>
-          <tr>
-            <th>任务</th><th>引擎/数据集</th><th>目标模型</th><th>任务状态</th><th>总分</th><th>样本</th><th>开始时间</th>
-            <th style="text-align: right">操作</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-if="!pageItems.length">
-            <td colspan="8" class="empty">{{ loading ? "加载中…" : "当前筛选无匹配任务" }}</td>
-          </tr>
-          <tr v-for="t in pageItems" :key="t.id" class="clickable" @click="openDetail(t)">
-            <td>
-              <div class="tname">
-                <b>{{ t.name || "(未命名)" }}<span v-if="isCal(t)" class="tag" style="margin-left: 6px">判官校准</span></b>
-                <span class="sub">#{{ t.id.slice(0, 8) }} · {{ t.spec?.version || "未标注版本" }}</span>
-              </div>
-            </td>
-            <td class="dim mono">{{ isCal(t) ? "judge_calibration" : `evalscope · ${dsLabel(t)}` }}</td>
-            <td class="mono dim">{{ targetLabel(t) }}</td>
-            <td><StatusLamp :status="t.status" /></td>
-            <td>
-              <ScoreBar v-if="!isCal(t)" :rate="t.result?.pass_rate ?? null" />
-              <span v-else class="faint">校准卡</span>
-            </td>
-            <td class="num mono">{{ t.result?.total_cases ?? "—" }}</td>
-            <td class="dim">{{ shortTime(t.started_at || t.created_at) || "—" }}</td>
-            <td style="text-align: right; white-space: nowrap">
-              <div class="acts-txt" @click.stop>
-                <button v-if="t.status === 'pending'" class="btn sm" @click="onAction('run', t)">运行</button>
-                <button v-if="t.status === 'pending' || isTerminal(t.status)" class="btn sm" @click="onAction('edit', t)">编辑</button>
-                <button v-if="t.status === 'running'" class="btn sm" @click="onAction('stop', t)">停止</button>
-                <button v-if="isTerminal(t.status)" class="btn sm" @click="onAction('retry', t)">重试</button>
-                <button class="btn sm" @click="onAction('copy', t)">复制</button>
-                <button v-if="isTerminal(t.status)" class="btn sm danger" @click="onAction('delete', t)">删除</button>
-              </div>
-            </td>
-          </tr>
-        </tbody>
-      </table>
+      <TasksFilterBar
+        v-model:status="status"
+        v-model:owner="owner"
+        v-model:model="model"
+        v-model:ver="ver"
+        v-model:kw="kw"
+        :counts="counts"
+        :models="models"
+      >
+        <ColSettings />
+      </TasksFilterBar>
+      <AccTaskTable :tasks="pageItems" @open="openDetail" @action="onAction" />
       <PaginationBar v-model:page="pageNum" v-model:page-size="pageSize" :total="filtered.length" />
       <div class="footnote">状态口径 {{ STATUS_LABEL.succeeded }}</div>
     </section>

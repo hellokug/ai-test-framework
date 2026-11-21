@@ -13,9 +13,11 @@ const kw = defineModel<string>("kw", { default: "" });
 const owner = defineModel<string>("owner", { default: "" });
 const ver = defineModel<string>("ver", { default: "" });
 
-defineProps<{
+const props = defineProps<{
   counts: Record<string, number>;
   models: string[];
+  /** 允许的高级条件（搜索框菜单项；域不支持的字段别暴露成死条件）；缺省全量 owner+ver */
+  conds?: Array<"owner" | "ver">;
 }>();
 
 /** 状态下拉语义对齐原 chips：全部/已完成/执行异常/进行中（其余状态归「全部」） */
@@ -35,7 +37,9 @@ const ADV_CONDS: Array<{ key: "owner" | "ver"; label: string; ph: string }> = [
 const advOpen = ref(false);
 /** 已添加的条件（token 可见即可反复编辑 value；与 value 是否为空解耦） */
 const added = ref<Set<"owner" | "ver">>(new Set());
-const remainConds = computed(() => ADV_CONDS.filter((c) => !added.value.has(c.key)));
+/** 菜单候选 = conds 限定域支持的条件 − 已添加的 */
+const enabledConds = computed(() => ADV_CONDS.filter((c) => !props.conds || props.conds.includes(c.key)));
+const remainConds = computed(() => enabledConds.value.filter((c) => !added.value.has(c.key)));
 
 function addCond(key: "owner" | "ver"): void {
   added.value = new Set(added.value).add(key);
@@ -85,7 +89,7 @@ onBeforeUnmount(() => document.removeEventListener("click", onDocClick));
         <div v-if="!remainConds.length" class="fsrch-none">条件都已添加</div>
       </div>
     </div>
-    <template v-for="c in ADV_CONDS" :key="c.key">
+    <template v-for="c in enabledConds" :key="c.key">
       <div v-if="added.has(c.key)" class="ftoken">
         <span class="k">{{ c.label }}</span>
         <input v-if="c.key === 'owner'" v-model="owner" :placeholder="c.ph" />

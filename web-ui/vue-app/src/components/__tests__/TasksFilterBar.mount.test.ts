@@ -57,4 +57,10 @@ describe("TasksFilterBar 挂载", () => {
     await sels[1].setValue("glm-5");
     expect(w.emitted("update:model")?.[0]).toEqual(["glm-5"]);
   });
+
+  it("conds 限定高级条件菜单（域不支持的字段不暴露成死条件）", async () => {
+    const w = mount(TasksFilterBar, { props: { ...baseProps, conds: ["owner"] } });
+    await w.find(".fsrch").trigger("click");
+    expect(w.findAll(".fsrch-menu-item").map((i) => i.text().trim())).toEqual(["执行人"]);
+  });
 });
