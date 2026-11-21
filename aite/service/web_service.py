@@ -246,8 +246,38 @@ def load_run_samples(run: dict, *, limit: int = 200, offset: int = 0,
             "datasets": sorted({r["dataset"] for r in rows})}
 
 
+def load_run_logs(run: dict, *, max_bytes: int = 200_000) -> dict | None:
+    """读 run.details.work_dir/logs/*.log（四域通用执行日志）。
+
+    返回 {items: [{name, path, size, content}], work_dir}：content 为日志全文
+    （超 max_bytes 从头截断只留尾部并标注——诊断看尾部足够，pytest 场景日志
+    通常几 KB～几百 KB）。run 无 work_dir 返回 None（404 语义由路由定——极旧
+    运行无 details）；logs 目录不存在/为空返回空 items（200：build_config 等
+    「场景启动前」fail-fast 的 run 本来就没有场景日志，报错文本走任务详情
+    错误横幅）。单个坏文件读取失败跳过，不拖垮其余。
+    """
+    work_dir = (run.get("details") or {}).get("work_dir")
+    if not work_dir:
+        return None
+    items: list[dict] = []
+    for p in sorted(Path(work_dir).glob("logs/*.log")):
+        try:
+            raw = p.read_bytes()
+        except OSError:
+            continue
+        # RISK: size 是原始字节数，content 可能只是尾部（截断时标注在前）
+        size = len(raw)
+        content = raw.decode("utf-8", errors="replace")
+        if size > max_bytes:
+            content = (f"（日志 {size} 字节，超过 {max_bytes}，仅保留尾部）\n"
+                       + raw[-max_bytes:].decode("utf-8", errors="replace"))
+        items.append({"name": p.name, "path": str(p), "size": size,
+                      "content": content})
+    return {"items": items, "work_dir": str(work_dir)}
+
+
 __all__ = ["compute_platform_stats", "filter_runs_by_domain",
-           "import_functional_dataset", "load_run_samples",
+           "import_functional_dataset", "load_run_logs", "load_run_samples",
            "load_run_timeseries",
            "parse_jsonl_records", "run_domain", "select_manual_tasks",
            "to_import_cases"]

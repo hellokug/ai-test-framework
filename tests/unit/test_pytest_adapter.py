@@ -132,6 +132,19 @@ class TestBuildConfig:
         assert "nope" in str(ei.value)
         assert "s1" in str(ei.value) and "s2" in str(ei.value)
 
+    def test_unknown_scenario_distinguishes_empty_shell(self, tmp_path):
+        """空壳场景（目录在但无用例）与真不存在分开报，指引先录脚本。"""
+        root = Path(_jsonl_root(tmp_path, {"s1": ["a"]}))
+        (root / "empty_shell").mkdir()   # 有目录无 cases.jsonl/test_*.py → 不进 available
+        with pytest.raises(ValueError) as ei:
+            PytestAdapter().build_config(
+                make_request(tests_dir=root, datasets=["s1", "empty_shell", "ghost"]))
+        msg = str(ei.value)
+        assert "功能场景不可跑" in msg
+        assert "未录入用例" in msg and "empty_shell" in msg
+        assert "不存在" in msg and "ghost" in msg
+        assert "s1" in msg                      # 可跑清单仍列出
+
     def test_tests_dir_all_scenarios_when_datasets_empty(self, tmp_path):
         (tmp_path / "s1").mkdir()
         (tmp_path / "s1/test_a.py").write_text("def test_x():\n    pass\n")
@@ -371,3 +384,20 @@ async def test_run_repeat_case_end_to_end(tmp_path):
                if x.strip()]
     assert [r["external_key"] for r in records] == ["a", "a[r2]"]   # 按轮次各记一条
     assert all(r["passed"] for r in records)
+
+
+async def test_run_emits_scenario_progress_frames(tmp_path):
+    """场景级进度帧经 progress_cb 发出：start 在前，done 带 exit 码（含 rc=1
+    有失败用例的正常完成）；帧序 = 场景字典序。"""
+    frames: list[dict] = []
+    await PytestAdapter().run(make_request(
+        datasets=[], tests_dir=str(FT_FIXTURES), work_dir=tmp_path,
+        progress_cb=frames.append))
+    got = [(f.get("scenario"), f.get("stage"), f.get("exit")) for f in frames]
+    assert got == [
+        ("pass_all", "scenario_start", None),
+        ("pass_all", "scenario_done", 0),          # 全过 rc=0
+        ("with_failure", "scenario_start", None),
+        ("with_failure", "scenario_done", 1),      # 有失败用例 rc=1（正常完成）
+    ]
+    assert "执行中" in frames[0]["note"] and "完成" in frames[1]["note"]

@@ -13,7 +13,12 @@ from pydantic import BaseModel
 
 from aite import config
 from aite.service import execute_suite, resolve_suite
-from aite.service.web_service import filter_runs_by_domain, load_run_samples, load_run_timeseries
+from aite.service.web_service import (
+    filter_runs_by_domain,
+    load_run_logs,
+    load_run_samples,
+    load_run_timeseries,
+)
 from aite.web.deps import get_state
 from aite.web.sse import stream_events
 
@@ -184,6 +189,26 @@ async def run_samples(run_id: str, state: Any = Depends(get_state),
                             wrong_only=wrong_only)
     if data is None:
         raise HTTPException(404, "no per-sample data for this run")
+    data["run_id"] = run_id
+    data["status"] = run["status"]
+    return data
+
+
+@router.get("/runs/{run_id}/logs")
+async def run_logs(run_id: str, state: Any = Depends(get_state)):
+    """执行日志（四域通用）：读 run.details.work_dir/logs/*.log 全文（尾部截断）。
+
+    pytest 域逐场景一个 log（场景 subprocess 结束即落盘）；evalscope/perf/
+    locust 同目录同口径。「场景启动前」fail-fast 的 run（如 spec 校验失败）
+    无日志文件 → 200 空 items，报错文本看任务详情错误横幅；极旧运行无
+    work_dir → 404。
+    """
+    run = await state.repo.get_run(run_id)
+    if not run:
+        raise HTTPException(404, "run not found")
+    data = load_run_logs(run)
+    if data is None:
+        raise HTTPException(404, "no work_dir for this run")
     data["run_id"] = run_id
     data["status"] = run["status"]
     return data

@@ -63,6 +63,24 @@ def _available_scenarios(root: Path) -> list[str]:
     return names
 
 
+def _unknown_scenarios_error(unknown: list[str], root: Path,
+                             available: list[str]) -> ValueError:
+    """未知场景报错：区分「目录在但无用例（空壳）」与「真不存在」。
+
+    空壳 = 资产层「新建场景」只写 manifest.json、还没录入脚本派生
+    cases.jsonl——给可行动指引（先录脚本）而不是笼统的「未知」。
+    """
+    empty = [s for s in unknown if (root / s).is_dir()]
+    missing = [s for s in unknown if not (root / s).is_dir()]
+    msg = f"功能场景不可跑: {unknown}；"
+    if empty:
+        msg += (f"未录入用例（需 cases.jsonl 或 test_*.py，"
+                f"先到评估场景页录入脚本）: {empty}；")
+    if missing:
+        msg += f"不存在: {missing}；"
+    return ValueError(msg + f"可跑: {available}")
+
+
 @register_tool("pytest")
 class PytestAdapter(ToolAdapter):
     name = "pytest"
@@ -75,7 +93,7 @@ class PytestAdapter(ToolAdapter):
         if req.datasets:
             unknown = [s for s in req.datasets if s not in available]
             if unknown:
-                raise ValueError(f"未知功能场景: {unknown}；可用: {available}")
+                raise _unknown_scenarios_error(unknown, root, available)
             names = list(req.datasets)
         else:
             names = available
@@ -151,12 +169,24 @@ class PytestAdapter(ToolAdapter):
         cfg = self.build_config(req)
         if cfg["skipped"]:
             logger.info("用例过滤跳过场景（无匹配用例）: %s", cfg["skipped"])
+        cb = req.progress_cb
         for sc in cfg["scenarios"]:
-            await run_sync_in_thread(self._run_one, sc, cfg)
+            # RISK: 进度帧必须在事件循环线程发——run_tool_suite.progress_cb 内
+            # asyncio.create_task 在工作线程调用会炸，别挪进 _run_one
+            if cb:
+                cb({"type": "progress", "stage": "scenario_start",
+                    "scenario": sc["name"], "note": f"场景 {sc['name']} 执行中"})
+            rc = await run_sync_in_thread(self._run_one, sc, cfg)
+            if cb:
+                cb({"type": "progress", "stage": "scenario_done",
+                    "scenario": sc["name"], "exit": rc,
+                    "note": f"场景 {sc['name']} 完成（exit={rc}）"})
         return self.collect(req)
 
-    def _run_one(self, sc: dict, cfg: dict) -> None:
-        """单场景 subprocess 执行；stdout/stderr 落日志，异常退出码抛错。"""
+    def _run_one(self, sc: dict, cfg: dict) -> int:
+        """单场景 subprocess 执行；stdout/stderr 落日志，异常退出码抛错。
+
+        返回退出码供 run() 发场景完成帧（0=全过 1=有失败用例属正常完成）。"""
         for key in ("junit_xml", "log", "results"):
             Path(sc[key]).parent.mkdir(parents=True, exist_ok=True)
         env_extra = {**cfg["env"], "AITE_FT_RESULTS": sc["results"]}
@@ -165,10 +195,11 @@ class PytestAdapter(ToolAdapter):
             env_extra=env_extra)
         if rc is None:
             raise RuntimeError(f"功能场景 {sc['name']} 超时（{cfg['timeout']}s）")
-        if rc not in (0, 1):   # 0=全过 1=有失败；2+ = 执行异常
+        if rc not in (0, 1):   # 0=全过 1=有失败用例；2+ = 执行异常
             raise RuntimeError(
                 f"功能场景 {sc['name']} 执行异常（exit={rc}），"
                 f"日志: {sc['log']}\\n{out[-2000:]}")
+        return rc
 
     def collect(self, req: ToolRunRequest) -> ToolRunResult:
         """解析各场景 junit-xml → 场景级 pass_rate 行。"""
