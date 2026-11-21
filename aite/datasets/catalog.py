@@ -57,6 +57,17 @@ def tags_to_capabilities(tags: Iterable[str] | None) -> list[str]:
     return caps
 
 
+def bench_capabilities(name: str | None, tags: Iterable[str] | None) -> list[str]:
+    """基准行能力维度 = 原生 tags 映射 + 注册名后缀补充：evalscope 给
+    *_agentic 系列（swe_bench_lite_agentic 等 6 个）只标 Coding 没打 Agent
+    tag，智能体跑法按后缀补「智能体」；纯版（swe_bench_lite）保持单轮跑法
+    原画像不动。"""
+    caps = tags_to_capabilities(tags)
+    if str(name or "").strip().lower().endswith("_agentic") and "agent" not in caps:
+        caps.append("agent")
+    return caps
+
+
 # 来源私有性（open=开源公开数据集 / self=自建自有数据）。与 origin（获取渠道
 # local/online）正交：内网 OBS 直链拉取的自有语料 origin=online 但 ownership=self；
 # 存储位置（本地/在线）是第三个维度，本机登记行恒为本地，只有基准菜单行有

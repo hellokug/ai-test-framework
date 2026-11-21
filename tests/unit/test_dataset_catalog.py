@@ -125,6 +125,12 @@ def test_capability_normalize_and_tag_mapping():
     assert tags_to_capabilities(["Coding", "Agent"]) == ["code", "agent"]
     assert tags_to_capabilities(None) == []
     assert {"knowledge", "math", "code", "reasoning"} <= set(CAPABILITIES)
+    # *_agentic 变体上游只标 Coding：按注册名后缀补「智能体」（纯版保持原画像）
+    from aite.datasets.catalog import bench_capabilities
+    assert bench_capabilities("swe_bench_lite_agentic", ["Coding"]) == ["code", "agent"]
+    assert bench_capabilities("swe_bench_lite", ["Coding"]) == ["code"]
+    assert bench_capabilities("deep_swe", ["Coding", "Agent"]) == ["code", "agent"]
+    assert bench_capabilities("foo_agentic", None) == ["agent"]
 
 
 async def test_register_entry_capabilities_roundtrip(repo):

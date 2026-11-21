@@ -28,11 +28,11 @@ from fastapi.concurrency import run_in_threadpool
 from aite.datasets import settings as ds_settings
 from aite.datasets import userstore
 from aite.datasets.catalog import (
+    bench_capabilities,
     check_type,
     ownership_from_source,
     register_entry,
     resolve_dataset_ref,
-    tags_to_capabilities,
 )
 
 _TEXT_SUFFIXES = (".jsonl", ".ndjson", ".json", ".csv")
@@ -607,7 +607,7 @@ def online_benchmarks(engine: str = "evalscope") -> dict:
             tasks = _benchmarks_via_python_exe(adapter)
         # 能力维度/私有性富化：evalscope 基准恒为开源（列举一次算好，缓存复用）
         _ONLINE_CACHE[engine] = [
-            {**t, "capabilities": tags_to_capabilities(t.get("tags")),
+            {**t, "capabilities": bench_capabilities(str(t.get("name") or ""), t.get("tags")),
              "ownership": "open"}
             for t in tasks]
     return {"engine": engine, "items": _ONLINE_CACHE[engine],
