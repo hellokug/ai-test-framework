@@ -1,17 +1,20 @@
 <script setup lang="ts">
 /** 数据集管理页（对齐 v1 common2 datasets 三段式）：
  * ① 目录：本机行 ⊕ evalscope 基准全集行（本机已有/近似徽标），5 维筛选 + 计数 + 分页 +
+ *    ⚙ 列设置（tableCols 列模型：显隐弹层 + 表头拖宽，「维度」独立列） +
  *    详情抽屉 + 下载（<a href> 直链）+ 删除登记；基准列举失败横幅+重试（不拿 mock 冒充）；
  * ② 导入四来源抽屉（上传/开源基准 HF 搜索/远程直链/功能 jsonl）；
  * ③ 全局设置：datasets_dir/cache_dir/hf_endpoint/remote_url + 连通性探测双徽标 + env_locked 提示。 */
-import { computed, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { ensureLive, live } from "../api/client";
 import * as D from "../api/datasets";
 import { DS_CAP_LABELS, mockDatasets, mockDatasetSettings, mockOnlineDatasets } from "../data/mock";
 import { clampPage, pageSlice, totalPages } from "../composables/usePager";
 import { toast } from "../stores/toast";
+import { tableCols, type ColDef } from "../stores/tableCols";
 import type { BenchmarkEntry, DatasetEntry } from "../types";
 import DsImportDrawer from "../components/DsImportDrawer.vue";
+import ColSettings from "../components/ColSettings.vue";
 
 interface BenchRow extends BenchmarkEntry {
   kind: "bench";
@@ -20,6 +23,54 @@ interface BenchRow extends BenchmarkEntry {
 }
 interface LocalRow extends DatasetEntry {
   kind: "local";
+}
+
+/* ---------------- 列模型：⚙ 列显隐弹层 + 表头右缘拖拽列宽（对齐 TaskTable） ---------------- */
+
+const TABLE_ID = "datasets";
+/** required = ⚙ 弹层不可关；noResize = 不出拖拽手柄（操作列随按钮定宽）；
+ * 「维度」列 = 能力维度（本机 capabilities / 基准 capabilities ⊕ tags）。 */
+const DS_COLS: ColDef[] = [
+  { key: "type", label: "类型", required: true, w: 90 },
+  { key: "name", label: "名称", required: true, w: 240 },
+  { key: "caps", label: "维度", w: 150 },
+  { key: "source", label: "来源", w: 170 },
+  { key: "stats", label: "规模 / 概要", w: 170 },
+  { key: "path", label: "path · dataset_id", w: 200 },
+  { key: "acts", label: "操作", required: true, w: 150, noResize: true, r: true },
+];
+tableCols.register(TABLE_ID, DS_COLS, "数据集目录");
+onBeforeUnmount(() => tableCols.unregister(TABLE_ID));
+
+const visibleCols = computed(() => DS_COLS.filter((c) => tableCols.isOn(TABLE_ID, c.key)));
+function show(key: string): boolean {
+  return tableCols.isOn(TABLE_ID, key);
+}
+function colW(key: string): string {
+  return `${tableCols.widthOf(TABLE_ID, key)}px`;
+}
+
+/** th 右缘拖拽改宽：mousemove 实时写 store（fixed 布局即时生效），mouseup 落盘 */
+function startResize(ev: MouseEvent, key: string): void {
+  const th = (ev.currentTarget as HTMLElement).closest("th");
+  if (!th) return;
+  ev.preventDefault();
+  ev.stopPropagation();
+  const startX = ev.clientX;
+  const startW = th.offsetWidth;
+  document.body.classList.add("col-resizing");
+  const onMove = (e: MouseEvent): void => {
+    tableCols.setWidth(TABLE_ID, key, startW + e.clientX - startX);
+  };
+  const onUp = (): void => {
+    document.body.classList.remove("col-resizing");
+    window.removeEventListener("mousemove", onMove);
+    window.removeEventListener("mouseup", onUp);
+    tableCols.persist();
+  };
+  // RISK: 全局监听依赖 mouseup 收尾（切窗口失焦时不触发则监听残留，下次拖拽前 body 仍带 col-resizing）
+  window.addEventListener("mousemove", onMove);
+  window.addEventListener("mouseup", onUp);
 }
 
 const localRows = ref<LocalRow[]>([]);
@@ -189,6 +240,12 @@ function refOf(r: LocalRow): string {
 function capChips(r: LocalRow | BenchRow): string {
   return (r.capabilities || []).map((c) => DS_CAP_LABELS[c] || c).join(" · ");
 }
+/** 维度列文本：capabilities 优先，基准行无 capabilities 时回退前 3 个 tags（对齐原名称副行） */
+function capsText(r: LocalRow | BenchRow): string {
+  const caps = capChips(r);
+  if (caps) return caps;
+  return r.kind === "bench" ? (r.tags || []).slice(0, 3).join(" ") : "";
+}
 function statsText(r: LocalRow | BenchRow): string {
   if (r.kind === "bench") {
     return `${(r.metrics || []).join(", ") || "—"} · subsets ${r.subset_count ?? (r.subsets || []).length}${r.few_shot_num ? ` · few-shot ${r.few_shot_num}` : ""}`;
@@ -267,41 +324,54 @@ async function reloadAll(): Promise<void> {
         <input v-model="filters.q" class="in" placeholder="名称 / notes / path / dataset_id…" style="width: 220px" />
         <span class="gap"></span>
         <span class="pginfo">{{ countText }}</span>
+        <ColSettings />
       </div>
       <div v-if="benchError" style="margin: 10px 14px 0; padding: 8px 12px; border: 1px solid color-mix(in srgb, var(--bad) 35%, transparent); border-radius: 8px; font-size: 12.5px; color: var(--bad)">
         evalscope 基准全集列举失败（目录暂缺开源基准行）：{{ benchError }}
         <button class="btn sm" type="button" style="margin-left: 8px" @click="loadBench">重试</button>
       </div>
       <div class="tbl-wrap">
-      <table>
+      <table class="fixcols">
         <thead>
           <tr>
-            <th style="width: 8%">类型</th><th style="width: 22%">名称</th><th style="width: 17%">来源</th>
-            <th style="width: 16%">规模 / 概要</th><th style="width: 17%">path · dataset_id</th>
-            <th style="width: 20%; text-align: right">操作</th>
+            <th
+              v-for="c in visibleCols"
+              :key="c.key"
+              :class="{ rz: !c.noResize, r: c.r }"
+              :style="{ width: colW(c.key) }"
+            >
+              {{ c.label }}
+              <span
+                v-if="!c.noResize"
+                class="rz-handle"
+                aria-hidden="true"
+                @mousedown="startResize($event, c.key)"
+              ></span>
+            </th>
           </tr>
         </thead>
         <tbody>
           <tr v-if="!pageItems.length">
-            <td colspan="6" class="empty">{{ loading ? "加载中…" : "没有符合筛选条件的数据集 —— 调整筛选，或从「导入」区新增" }}</td>
+            <td :colspan="visibleCols.length" class="empty">{{ loading ? "加载中…" : "没有符合筛选条件的数据集 —— 调整筛选，或从「导入」区新增" }}</td>
           </tr>
           <template v-for="r in pageItems" :key="r.kind === 'bench' ? `b:${r.name}` : `l:${refOf(r)}`">
             <tr v-if="r.kind === 'local'">
-              <td><span class="tag">{{ r.type }}</span></td>
-              <td>
+              <td v-if="show('type')"><span class="tag">{{ r.type }}</span></td>
+              <td v-if="show('name')">
                 <div class="tname">
                   <b class="mono">{{ r.name }}</b>
-                  <span class="sub">{{ [capChips(r), r.notes].filter(Boolean).join(" · ") || "&nbsp;" }}</span>
+                  <span class="sub">{{ r.notes || "&nbsp;" }}</span>
                 </div>
               </td>
-              <td>
+              <td v-if="show('caps')" class="dim" style="white-space: normal; word-break: break-word">{{ capsText(r) || "—" }}</td>
+              <td v-if="show('source')">
                 <span class="tag">{{ ownOf(r) === "open" ? "开源" : "自建" }}</span>
                 <span class="dim" style="margin-left: 6px">{{ r.source || "—" }}</span>
                 <span v-if="r.registered === false" class="tag" title="本机已有，尚未登记 catalog" style="margin-left: 4px">未登记</span>
               </td>
-              <td class="dim" style="white-space: normal; word-break: break-word">{{ statsText(r) }}</td>
-              <td class="mono faint" style="font-size: 11px">{{ r.path || "—" }}</td>
-              <td style="text-align: right; white-space: nowrap">
+              <td v-if="show('stats')" class="dim" style="white-space: normal; word-break: break-word">{{ statsText(r) }}</td>
+              <td v-if="show('path')" class="mono faint" style="font-size: 11px">{{ r.path || "—" }}</td>
+              <td v-if="show('acts')" style="text-align: right; white-space: nowrap">
                 <div class="acts-txt">
                   <button class="btn sm" @click="detail = { kind: 'local', row: r }">详情</button>
                   <a v-if="live" class="btn sm" :href="D.datasetDownloadUrl(refOf(r))" title="下载数据集文件">下载</a>
@@ -310,22 +380,23 @@ async function reloadAll(): Promise<void> {
               </td>
             </tr>
             <tr v-else>
-              <td><span class="tag">accuracy</span></td>
-              <td>
+              <td v-if="show('type')"><span class="tag">accuracy</span></td>
+              <td v-if="show('name')">
                 <div class="tname">
                   <b class="mono">{{ r.name }}</b>
-                  <span class="sub">{{ r.pretty_name && r.pretty_name !== r.name ? r.pretty_name : "" }} {{ capChips(r) || (r.tags || []).slice(0, 3).join(" ") }}</span>
+                  <span class="sub">{{ r.pretty_name && r.pretty_name !== r.name ? r.pretty_name : "&nbsp;" }}</span>
                 </div>
               </td>
-              <td>
+              <td v-if="show('caps')" class="dim" style="white-space: normal; word-break: break-word">{{ capsText(r) || "—" }}</td>
+              <td v-if="show('source')">
                 <span class="tag">evalscope</span>
                 <span v-if="r.local" class="lamp ok" style="margin-left: 6px"><i></i>已有 · {{ r.local }}</span>
                 <span v-else-if="r.local_like" class="lamp idle" style="margin-left: 6px"><i></i>近似 · {{ r.local_like }}</span>
                 <span v-else class="faint" style="margin-left: 6px">未下载</span>
               </td>
-              <td class="dim" style="white-space: normal; word-break: break-word">{{ statsText(r) }}</td>
-              <td class="mono faint" style="font-size: 11px">{{ r.dataset_id || "—" }}</td>
-              <td style="text-align: right; white-space: nowrap">
+              <td v-if="show('stats')" class="dim" style="white-space: normal; word-break: break-word">{{ statsText(r) }}</td>
+              <td v-if="show('path')" class="mono faint" style="font-size: 11px">{{ r.dataset_id || "—" }}</td>
+              <td v-if="show('acts')" style="text-align: right; white-space: nowrap">
                 <div class="acts-txt">
                   <button class="btn sm" @click="detail = { kind: 'bench', row: r }">详情</button>
                   <button class="btn sm primary" @click="benchImport(r)">导入</button>
