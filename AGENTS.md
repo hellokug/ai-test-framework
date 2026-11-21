@@ -175,6 +175,11 @@ tests/integration/test_accuracy_assets_api.py -q`；功能资产层 →
   new/edit/copy 三态 + `prefill` 定向执行预填；ScriptFormDrawer 行卡全量；AccFormDrawer
   六卡；PerfFormDrawer 引擎×模式×负载）+ `ScenarioPicker.vue`（单向 `select` 事件；别加
   modelValue 反向 watch——emit→reset→emit 死循环打满主线程；`initialSel` 做定向圈选）→
+  筛选栏 `components/TasksFilterBar.vue`（搜索框左置 + 尾部「＋条件」高级筛选：owner/ver
+  defineModel token，空串=未启用，页面 filtered 里做 contains 匹配；右上 slot 放
+  `ColSettings.vue` ⚙ 列设置——弹层必须 Teleport to body + fixed：.card 入场动画
+  fill-mode:both 永久持有 transform、是 fixed 的包含块，弹层留在卡片内会被按卡片坐标
+  偏移，2026-11-21 踩）→
   门禁 `npm run build`（vue-tsc）+ `npm test`（vitest）；IAB 入口 serve.py `/vue/` 或
   aite serve `/ui/`（dist 存在才挂，改前端要重跑 build）。**后端形状差异**（前端已适配，
   改后端形状时同步）：①压测时序 combined 点键 `ttft_avg/latency_avg/tpot_avg/itl_avg`
