@@ -614,10 +614,6 @@ body.col-resizing { cursor: col-resize; user-select: none; }
 .colpop-row:hover { background: var(--hov); }
 .colpop-row input[type="checkbox"] { accent-color: var(--ac); cursor: pointer; }
 .colpop-row input[type="checkbox"]:disabled { cursor: not-allowed; }
-.colpop-row .reqtag {
-  font: 500 9.5px var(--mono); color: var(--tx3); border: 1px solid var(--line2);
-  border-radius: 4px; padding: 0 4px; margin-left: auto;
-}
 .colpop-foot { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 9px; display: flex; justify-content: flex-end; }
 .colpop .none { color: var(--tx3); font-size: 12px; padding: 4px 2px; }
 

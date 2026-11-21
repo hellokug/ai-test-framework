@@ -30,7 +30,7 @@ describe("ColSettings 挂载", () => {
     expect(w.find("button[aria-label='表格列设置']").exists()).toBe(true);
   });
 
-  it("点 ⚙ 弹出列清单（Teleport 到 body）：必选列禁用勾选并带标", async () => {
+  it("点 ⚙ 弹出列清单（Teleport 到 body）：必选列禁用勾选", async () => {
     tableCols.register(T_ID, defs, "任务列表");
     const w = mount(ColSettings);
     await w.find(".op").trigger("click");
@@ -38,7 +38,6 @@ describe("ColSettings 挂载", () => {
     expect(rows).toHaveLength(2);
     expect((rows[0].querySelector("input") as HTMLInputElement).disabled).toBe(true);
     expect((rows[1].querySelector("input") as HTMLInputElement).disabled).toBe(false);
-    expect(rows[0].textContent).toContain("必选");
     expect(document.body.querySelector(".colpop-head")?.textContent).toContain("任务列表");
   });
 

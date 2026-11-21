@@ -55,7 +55,6 @@ onBeforeUnmount(() => document.removeEventListener("click", onDocClick));
               @change="tableCols.toggle(tb.id, c.key)"
             />
             <span>{{ c.label }}</span>
-            <span v-if="c.required" class="reqtag">必选</span>
           </label>
           <div class="colpop-foot">
             <button class="btn sm" @click="tableCols.reset(tb.id)">恢复默认</button>
