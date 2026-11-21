@@ -226,6 +226,9 @@ tests/integration/test_accuracy_assets_api.py -q`；功能资产层 →
   后台命令一律写绝对路径（`D:/Project/ai-test-framework/.venv/Scripts/python.exe`）。
 - `aite serve --db` 收的是 **SQLAlchemy URL** 不是文件路径（2026-11-11 为此起服失败一轮）：
   临时库写 `--db "sqlite+aiosqlite:///D:/Project/ai-test-framework/.tmp/x.db"`。
+- **复制生产 aite.db 做隔离验证必须用 sqlite3 backup API**，`cp aite.db` 会丢 WAL 里未
+  checkpoint 的近期数据（库开着时新行只在 `aite.db-wal`，副本查得到旧 run 查不到新 run，
+  2026-11-21 为此 404 空转一轮）：`sqlite3.connect('file:aite.db?mode=ro', uri=True).backup(dst)`。
 - ZCode 拉起的子进程（Bash 工具、钩子）都被注入 `PYTHONUTF8=1`、
   `PYTHONIOENCODING=utf-8`；系统级没有这两个变量，原生终端里 Python 管道按 GBK 解码。
   排查编码问题先对齐这一点（2026-11-09 为此绕了约 8 次调用）。
