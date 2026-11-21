@@ -228,6 +228,9 @@ tests/integration/test_accuracy_assets_api.py -q`；功能资产层 →
 - 后台任务（run_in_background）的工作目录不继承当前 shell（固定在启动目录），相对路径
   `.venv/Scripts/python.exe` 报 No such file（exit 127，2026-11-11 为此空转一轮）：
   后台命令一律写绝对路径（`D:/Project/ai-test-framework/.venv/Scripts/python.exe`）。
+- Bash 的 `cd` 跨调用持久（2026-11-21 踩）：上一轮复合命令里 `cd` 过，下一轮命令的相对
+  路径仍停在 cd 后目录——本轮 mkdir/cp 为此建错位置返工一轮。要么每条命令用绝对路径，
+  要么 cd 完显式 cd 回去。
 - `aite serve --db` 收的是 **SQLAlchemy URL** 不是文件路径（2026-11-11 为此起服失败一轮）：
   临时库写 `--db "sqlite+aiosqlite:///D:/Project/ai-test-framework/.tmp/x.db"`。
 - **复制生产 aite.db 做隔离验证必须用 sqlite3 backup API**，`cp aite.db` 会丢 WAL 里未
