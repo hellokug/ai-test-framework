@@ -1,8 +1,9 @@
 <script setup lang="ts">
 /** 功能域任务列表（对齐 v1 functional2 runs 页 + api32 wireTasks/startLivePolling）：
- * live 5s 轮询（页面存活期间 + id:status 签名变化才更新）、状态/执行人/模型/关键词筛选
- * （签名变化回第 1 页）、分页四能力、任务操作（运行/停止/重试/删除/编辑/复制）、
- * 旧任务 pass_rate 经 /runs/{id} summaries 兜底。mock 模式回退演示数据。 */
+ * live 5s 轮询（页面存活期间 + id:status 签名变化才更新）、状态/模型下拉 + 搜索框
+ * 高级条件（执行人/被测版本 token，签名变化回第 1 页）、分页四能力、任务操作
+ * （运行/停止/重试/删除/编辑/复制）、旧任务 pass_rate 经 /runs/{id} summaries 兜底。
+ * mock 模式回退演示数据。 */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { ensureLive, live } from "../api/client";
@@ -16,6 +17,7 @@ import { toast } from "../stores/toast";
 import type { DomainStats, Task, TaskStatus } from "../types";
 import StatStrip from "../components/StatStrip.vue";
 import TasksFilterBar from "../components/TasksFilterBar.vue";
+import ColSettings from "../components/ColSettings.vue";
 import TaskTable from "../components/TaskTable.vue";
 import PaginationBar from "../components/PaginationBar.vue";
 import TaskFormDrawer from "../components/TaskFormDrawer.vue";
@@ -27,7 +29,8 @@ const stats = ref<DomainStats | null>(null);
 const loading = ref(true);
 
 const status = ref<"all" | TaskStatus>("all");
-const owner = ref("all");
+const owner = ref(""); // 高级条件 token：执行人包含匹配，空串 = 未启用
+const ver = ref(""); // 高级条件 token：被测版本包含匹配
 const model = ref("all");
 const kw = computed({
   get: () => searchKw.value,
@@ -53,20 +56,22 @@ const counts = computed<Record<string, number>>(() => ({
 function targetLabel(t: Task): string {
   return t.spec?.target?.profile || t.spec?.target?.model || "—";
 }
-const owners = computed(() => [...new Set(tasks.value.map((t) => String((t as { owner?: string }).owner ?? "")).filter(Boolean))]);
 const models = computed(() => [...new Set(tasks.value.map(targetLabel).filter((m) => m !== "—"))]);
 
 const filtered = computed(() => {
   const k = kw.value.trim().toLowerCase();
+  const ov = owner.value.trim().toLowerCase();
+  const vv = ver.value.trim().toLowerCase();
   return tasks.value.filter(
     (t) =>
       (status.value === "all" || t.status === status.value) &&
-      (owner.value === "all" || String((t as { owner?: string }).owner ?? "—") === owner.value) &&
+      (ov === "" || String((t as { owner?: string }).owner ?? "—").toLowerCase().includes(ov)) &&
       (model.value === "all" || targetLabel(t) === model.value) &&
+      (vv === "" || String(t.spec?.version || "").toLowerCase().includes(vv)) &&
       (!k || `${t.name || ""} ${t.id} ${targetLabel(t)}`.toLowerCase().includes(k)),
   );
 });
-const filterSig = computed(() => `${status.value}|${owner.value}|${model.value}|${kw.value}`);
+const filterSig = computed(() => `${status.value}|${owner.value}|${model.value}|${ver.value}|${kw.value}`);
 watch(filterSig, () => {
   pageNum.value = 1;
 });
@@ -238,11 +243,13 @@ function openDetail(t: Task): void {
         v-model:status="status"
         v-model:owner="owner"
         v-model:model="model"
+        v-model:ver="ver"
         v-model:kw="kw"
         :counts="counts"
-        :owners="owners"
         :models="models"
-      />
+      >
+        <ColSettings />
+      </TasksFilterBar>
       <TaskTable :tasks="pageItems" @open="openDetail" @action="onAction" />
       <PaginationBar v-model:page="pageNum" v-model:page-size="pageSize" :total="filtered.length" />
     </section>

@@ -154,15 +154,20 @@ async function onAction(action: "run" | "retry" | "delete" | "edit", t: Task): P
     </header>
     <section class="card">
       <div class="toolbar">
-        <span class="chip" :class="{ on: status === 'all' }" style="cursor: pointer" @click="status = 'all'">全部 <span class="n">{{ counts.all }}</span></span>
-        <span class="chip" :class="{ on: status === 'succeeded' }" style="cursor: pointer" @click="status = 'succeeded'">已完成 <span class="n">{{ counts.succeeded }}</span></span>
-        <span class="chip" :class="{ on: status === 'failed' }" style="cursor: pointer" @click="status = 'failed'">执行异常 <span class="n">{{ counts.failed }}</span></span>
-        <span class="chip" :class="{ on: status === 'running' }" style="cursor: pointer" @click="status = 'running'">进行中 <span class="n">{{ counts.running }}</span></span>
-        <select v-model="model" class="in" style="width: auto; min-width: 140px">
+        <div class="fsrch">
+          <span class="fsrch-ico">🔍</span>
+          <input v-model="kw" placeholder="搜索：任务名 / ID…" />
+        </div>
+        <select v-model="status" class="in" title="状态筛选">
+          <option value="all">全部（{{ counts.all }}）</option>
+          <option value="succeeded">已完成（{{ counts.succeeded }}）</option>
+          <option value="failed">执行异常（{{ counts.failed }}）</option>
+          <option value="running">进行中（{{ counts.running }}）</option>
+        </select>
+        <select v-model="model" class="in" title="模型筛选" style="width: auto; min-width: 132px">
           <option value="all">全部模型</option>
           <option v-for="m in models" :key="m" :value="m">{{ m }}</option>
         </select>
-        <input v-model="kw" class="in" placeholder="任务名 / id…" style="width: 200px" />
       </div>
       <table>
         <thead>

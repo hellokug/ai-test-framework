@@ -594,10 +594,10 @@ th.rz:hover .rz-handle::after, body.col-resizing .rz-handle::after {
 }
 body.col-resizing { cursor: col-resize; user-select: none; }
 
-/* ============ 右上角列设置弹层 ============ */
-.colgear { position: relative; display: flex; align-items: center; }
+/* ============ 表格工具栏列设置（ColSettings ⚙，弹层 fixed 防卡片裁剪） ============ */
+.colgear { display: flex; align-items: center; }
 .colpop {
-  position: absolute; top: calc(100% + 12px); right: -6px; width: 248px; z-index: 70;
+  position: fixed; width: 248px; z-index: 70;
   background: var(--panel); border: 1px solid var(--line2); border-radius: 10px;
   box-shadow: 0 14px 40px rgba(0, 0, 0, 0.4); padding: 12px 14px; cursor: default;
 }
@@ -620,5 +620,46 @@ body.col-resizing { cursor: col-resize; user-select: none; }
 
 /* ============ 执行历史下拉 ============ */
 .rnd-sel { min-width: 300px; max-width: 560px; height: 28px; font-size: 12px; }
+
+/* ============ 表格工具栏：左置搜索 + 高级筛选条件 token ============ */
+.fsrch {
+  display: flex; align-items: center; gap: 7px; height: 28px; padding: 0 4px 0 10px;
+  border-radius: 8px; background: var(--inbg); border: 1px solid var(--line2); color: var(--tx3);
+  transition: 0.15s; position: relative;
+}
+.fsrch:focus-within {
+  border-color: color-mix(in srgb, var(--ac) 55%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ac) 14%, transparent);
+}
+.fsrch-ico { font-size: 11px; }
+.fsrch input { background: none; border: none; outline: none; color: var(--tx); font: 500 12px var(--disp); width: 190px; }
+.fsrch input::placeholder { color: var(--tx3); }
+.fsrch-add {
+  height: 22px; padding: 0 8px; border: none; background: none; cursor: pointer; flex: none;
+  color: var(--tx3); font: 600 11px var(--disp); border-left: 1px solid var(--line-soft);
+  white-space: nowrap; transition: 0.13s;
+}
+.fsrch-add:hover { color: color-mix(in srgb, var(--ac) 75%, var(--tx)); }
+.fsrch-menu {
+  position: absolute; top: calc(100% + 6px); left: 0; min-width: 150px; z-index: 65;
+  background: var(--panel); border: 1px solid var(--line2); border-radius: 9px;
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.4); padding: 5px;
+}
+.fsrch-menu-item {
+  display: block; width: 100%; text-align: left; border: none; background: none; cursor: pointer;
+  color: var(--tx2); font: 500 12px var(--disp); padding: 6px 10px; border-radius: 6px; transition: 0.12s;
+}
+.fsrch-menu-item:hover { background: var(--hov); color: var(--tx); }
+.fsrch-none { color: var(--tx3); font-size: 11.5px; padding: 6px 10px; }
+.ftoken {
+  display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 9px;
+  border-radius: 99px; border: 1px solid color-mix(in srgb, var(--ac) 45%, transparent);
+  background: color-mix(in srgb, var(--ac) 10%, transparent);
+}
+.ftoken .k { font-size: 11.5px; font-weight: 600; color: color-mix(in srgb, var(--ac) 70%, var(--tx)); white-space: nowrap; }
+.ftoken input { width: 120px; background: none; border: none; outline: none; color: var(--tx); font: 500 12px var(--disp); }
+.ftoken input::placeholder { color: var(--tx3); }
+.ftoken .x { color: var(--tx3); cursor: pointer; font-size: 13px; line-height: 1; }
+.ftoken .x:hover { color: var(--bad); }
 
 
