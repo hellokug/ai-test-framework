@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** 任务表（功能域任务列表）：列模型驱动——列显隐由右上角 ⚙ 弹层配置、宽度由
  * 表头右缘拖拽调整（fixed 布局 + th 宽度绑定，prefs 持久化 localStorage）；
- * 操作列按状态渲染：主操作（运行/停止/重跑）保留文本按钮，次操作
+ * 操作列按状态渲染：主操作（运行/停止）保留文本按钮，次操作
  * （编辑/重试/复制/删除）改图标 + title 悬停说明，不再撑爆表格边界。 */
 import { computed, onBeforeUnmount } from "vue";
 import { isTerminal, type Task } from "../types";
@@ -122,24 +122,21 @@ function subLine(t: Task): string {
           <td v-if="show('acts')" style="text-align: right; white-space: nowrap">
             <div class="acts-txt" @click.stop>
               <button
-                v-if="t.status === 'pending' || isTerminal(t.status)"
+                v-if="t.status === 'pending'"
                 class="btn sm"
-                :title="t.status === 'pending' ? '发起运行' : '重跑一轮（同一任务，追加执行历史）'"
                 @click="$emit('action', 'run', t)"
               >
-                {{ t.status === "pending" ? "运行" : "重跑" }}
+                运行
               </button>
               <button
                 v-if="t.status === 'running'"
                 class="btn sm"
-                title="协作式停止"
                 @click="$emit('action', 'stop', t)"
               >
                 停止
               </button>
               <button
                 class="act"
-                title="改配置（非运行中可改）：模型/版本/场景/用例过滤/超时"
                 @click="$emit('action', 'edit', t)"
               >
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
@@ -147,14 +144,12 @@ function subLine(t: Task): string {
               <button
                 v-if="isTerminal(t.status)"
                 class="act"
-                title="同配置立即再跑一轮（同一任务，追加执行历史）"
                 @click="$emit('action', 'retry', t)"
               >
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
               </button>
               <button
                 class="act"
-                title="复制为独立分支变体（同 spec 新任务，保存才创建，取消不复制）"
                 @click="$emit('action', 'copy', t)"
               >
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
@@ -162,7 +157,6 @@ function subLine(t: Task): string {
               <button
                 v-if="isTerminal(t.status)"
                 class="act danger"
-                title="删除终态任务（执行历史与结果快照一并移除，不可恢复）"
                 @click="$emit('action', 'delete', t)"
               >
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>

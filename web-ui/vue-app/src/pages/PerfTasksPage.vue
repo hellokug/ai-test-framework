@@ -191,7 +191,7 @@ async function onAction(action: "run" | "retry" | "delete" | "edit", t: Task): P
                 </template>
                 <template v-else>
                   <button v-if="t.status === 'pending'" class="btn sm primary" @click="onAction('run', t)">运行</button>
-                  <button v-else class="btn sm" title="同配置立即再跑一轮" @click="onAction('retry', t)">重试</button>
+                  <button v-else class="btn sm" @click="onAction('retry', t)">重试</button>
                   <button class="btn sm" @click="onAction('edit', t)">编辑</button>
                   <button v-if="isTerminal(t.status)" class="btn sm danger" @click="onAction('delete', t)">删除</button>
                 </template>

@@ -48,18 +48,13 @@ describe("TaskTable 挂载", () => {
     expect(w.findAll("tbody tr")[0].findAll("td")).toHaveLength(7);
   });
 
-  it("终态任务：重跑文本按钮 + 编辑/重试/复制/删除图标按钮，action 事件带任务", async () => {
+  it("终态任务：无文本主操作（重跑并入重试），编辑/重试/复制/删除图标按钮无 tooltip，action 事件带任务", async () => {
     const t = mkTask({ status: "failed" });
     const w = mount(TaskTable, { props: { tasks: [t] } });
-    expect(w.findAll(".acts-txt .btn").map((b) => b.text())).toEqual(["重跑"]);
+    expect(w.findAll(".acts-txt .btn")).toHaveLength(0);
     const icons = w.findAll(".acts-txt .act");
     expect(icons).toHaveLength(4);
-    expect(icons.map((b) => b.attributes("title"))).toEqual([
-      "改配置（非运行中可改）：模型/版本/场景/用例过滤/超时",
-      "同配置立即再跑一轮（同一任务，追加执行历史）",
-      "复制为独立分支变体（同 spec 新任务，保存才创建，取消不复制）",
-      "删除终态任务（执行历史与结果快照一并移除，不可恢复）",
-    ]);
+    expect(icons.every((b) => !b.attributes("title"))).toBe(true);
     await icons[0].trigger("click");
     const emits = w.emitted("action") as Array<[string, Task]>;
     expect(emits[emits.length - 1]).toEqual(["edit", t]);

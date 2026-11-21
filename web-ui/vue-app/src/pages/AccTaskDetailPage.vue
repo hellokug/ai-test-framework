@@ -283,8 +283,8 @@ const disRows = computed(() => calReport.value?.disagree_rows || []);
           </div>
         </div>
         <div class="phead-r">
-          <button v-if="task.status === 'pending' || ['succeeded','failed','cancelled','stale'].includes(task.status)" class="btn" @click="onAction('run')">
-            {{ task.status === "pending" ? "▶ 运行" : "↻ 重跑" }}
+          <button v-if="task.status === 'pending'" class="btn" @click="onAction('run')">
+            ▶ 运行
           </button>
           <button v-if="task.status === 'pending' || ['succeeded','failed','cancelled','stale'].includes(task.status)" class="btn" @click="onAction('edit')">编辑</button>
           <button v-if="['running', 'stopping'].includes(task.status)" class="btn" @click="onAction('stop')">■ 停止</button>

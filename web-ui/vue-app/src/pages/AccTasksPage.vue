@@ -286,9 +286,7 @@ function openDetail(t: Task): void {
             <td class="dim">{{ shortTime(t.started_at || t.created_at) || "—" }}</td>
             <td style="text-align: right; white-space: nowrap">
               <div class="acts-txt" @click.stop>
-                <button v-if="t.status === 'pending' || isTerminal(t.status)" class="btn sm" @click="onAction('run', t)">
-                  {{ t.status === "pending" ? "运行" : "重跑" }}
-                </button>
+                <button v-if="t.status === 'pending'" class="btn sm" @click="onAction('run', t)">运行</button>
                 <button v-if="t.status === 'pending' || isTerminal(t.status)" class="btn sm" @click="onAction('edit', t)">编辑</button>
                 <button v-if="t.status === 'running'" class="btn sm" @click="onAction('stop', t)">停止</button>
                 <button v-if="isTerminal(t.status)" class="btn sm" @click="onAction('retry', t)">重试</button>

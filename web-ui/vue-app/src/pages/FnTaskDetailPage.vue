@@ -300,12 +300,8 @@ async function onAction(action: "run" | "stop" | "retry" | "delete" | "edit" | "
           </div>
         </div>
         <div class="phead-r">
-          <button
-            v-if="task.status === 'pending' || isTerminal(task.status)"
-            class="btn"
-            @click="onAction('run')"
-          >
-            {{ task.status === "pending" ? "▶ 运行" : "↻ 重跑" }}
+          <button v-if="task.status === 'pending'" class="btn" @click="onAction('run')">
+            ▶ 运行
           </button>
           <button
             v-if="task.status === 'pending' || isTerminal(task.status)"

@@ -38,7 +38,7 @@ export async function taskAction(
       toast(`任务 ${shortId(tid)} 已停止`);
     } else if (action === "retry") {
       const rt = await A.retryTask(tid);
-      toast(`已重跑同一任务 ${shortId(rt.id)}（第 ${(rt.history || []).length} 轮，运行中）`);
+      toast(`已发起重试 ${shortId(rt.id)}（第 ${(rt.history || []).length} 轮，运行中）`);
     } else if (action === "delete") {
       // RISK: 网络删除 pending/终态任务——执行历史与结果快照一并移除不可恢复（运行中后端 409）
       const t = await A.getTask(tid);
