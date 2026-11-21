@@ -272,6 +272,7 @@ async function reloadAll(): Promise<void> {
         evalscope 基准全集列举失败（目录暂缺开源基准行）：{{ benchError }}
         <button class="btn sm" type="button" style="margin-left: 8px" @click="loadBench">重试</button>
       </div>
+      <div class="tbl-wrap">
       <table>
         <thead>
           <tr>
@@ -298,7 +299,7 @@ async function reloadAll(): Promise<void> {
                 <span class="dim" style="margin-left: 6px">{{ r.source || "—" }}</span>
                 <span v-if="r.registered === false" class="tag" title="本机已有，尚未登记 catalog" style="margin-left: 4px">未登记</span>
               </td>
-              <td class="dim">{{ statsText(r) }}</td>
+              <td class="dim" style="white-space: normal; word-break: break-word">{{ statsText(r) }}</td>
               <td class="mono faint" style="font-size: 11px">{{ r.path || "—" }}</td>
               <td style="text-align: right; white-space: nowrap">
                 <div class="acts-txt">
@@ -322,7 +323,7 @@ async function reloadAll(): Promise<void> {
                 <span v-else-if="r.local_like" class="lamp idle" style="margin-left: 6px"><i></i>近似 · {{ r.local_like }}</span>
                 <span v-else class="faint" style="margin-left: 6px">未下载</span>
               </td>
-              <td class="dim">{{ statsText(r) }}</td>
+              <td class="dim" style="white-space: normal; word-break: break-word">{{ statsText(r) }}</td>
               <td class="mono faint" style="font-size: 11px">{{ r.dataset_id || "—" }}</td>
               <td style="text-align: right; white-space: nowrap">
                 <div class="acts-txt">
@@ -334,6 +335,7 @@ async function reloadAll(): Promise<void> {
           </template>
         </tbody>
       </table>
+      </div>
       <div class="pager">
         <span class="pginfo">第 {{ clampPage(pageNum, totalPages(filtered.length, pageSize)) }} / {{ totalPages(filtered.length, pageSize) || 1 }} 页</span>
         <button class="pg" :class="{ off: pageNum <= 1 }" @click="pageNum = clampPage(pageNum - 1, totalPages(filtered.length, pageSize))">‹</button>
