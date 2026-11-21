@@ -251,6 +251,10 @@ tests/integration/test_accuracy_assets_api.py -q`；功能资产层 →
 - Edit 的 old_string/new_string 涉及既有缩进块（try/with 内层语句）时，必须从
   本轮 Read 输出原样复制缩进，不要凭记忆重打——缩进差异会被归一化匹配到错误
   位置，替换文本带着错误缩进入文件即语法损坏（2026-11-13 为此返工 2 轮）。
+- **大块 Edit 替换发出前通读一遍 new_string**（2026-11-21）：整块模板/代码替换
+  的 new_string 是手打拼装时，混进块外字串会静默入库（本轮 style 属性写成
+  `margin-left: 名称6px`，多发一轮修正）；vue-tsc/ruff 都拦不住属性值里的语义
+  错字，别靠门禁兜底。
 
 ## 静态稿（web-ui/mockups/v1）
 
