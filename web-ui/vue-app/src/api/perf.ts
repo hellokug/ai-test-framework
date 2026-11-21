@@ -2,7 +2,7 @@
  * mode 双档）；时序 GET /runs/{id}/timeseries；负载生成 /perf/datasets。 */
 import { api } from "./client";
 import { domainTasks } from "./domain";
-import type { Paged, PerfDataset, PerfGenBody, PerfTimeseries, RunRecord, TaskSpec } from "../types";
+import type { Paged, PerfDataset, PerfGenBody, PerfTimeseries, RunLogs, RunRecord, TaskSpec } from "../types";
 
 export const {
   listTasks,
@@ -20,6 +20,9 @@ export const {
 export const getRun = (id: number | string) => api.get<RunRecord>(`/runs/${id}`);
 export const getRunTimeseries = (id: number | string) =>
   api.get<PerfTimeseries>(`/runs/${id}/timeseries`);
+/** 四域通用执行日志（work_dir/logs/*.log 全文，尾部截断）；404（旧 run 无
+ * work_dir）由调用方 catch 降级为 null */
+export const getRunLogs = (id: number | string) => api.get<RunLogs>(`/runs/${id}/logs`);
 
 /* ---------------- 性能数据集（生成负载） ---------------- */
 
