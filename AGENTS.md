@@ -70,7 +70,9 @@ token、单工具请求占比、最慢的调用和撑大上下文的输出。
   测试通过的完整单元按域提交掉（共享文档单写者）；确认现在不宜提交（如其余是并行
   会话在途文件）则在最终回复加 `<!--commit-deferred: 原因-->` 显式延后；不要代提交
   别的会话认领中的文件。配套纪律：每个独立修改一次提交，不在共享工作树攒跨域大批
-  变更。
+  变更；`git add` 必须带显式文件清单（目录级 add 会把并行会话在途文件扫进提交；
+  `reset --soft` 后 commit 前必须先核对暂存区清单 `git diff --staged --stat`——遗留
+  暂存会串进下一笔提交。2026-11-21 两踩，靠未推送历史重写摘出）。
 - **交付门禁**（`scripts/hooks/stop_teach_gate.py`；2026-11-16 owner 改约：教学
   四段式退役，改「四项契约交付」）：本轮 Write/Edit 过代码文件（.py/.js/.ts/
   .cjs/.mjs/.html/.css；.md 文档不算）而最终回复缺【契约摘要】【风险点位清单】
@@ -180,7 +182,9 @@ tests/integration/test_accuracy_assets_api.py -q`；功能资产层 →
   `ColSettings.vue` ⚙ 列设置——弹层必须 Teleport to body + fixed：.card 入场动画
   fill-mode:both 永久持有 transform、是 fixed 的包含块，弹层留在卡片内会被按卡片坐标
   偏移，2026-11-21 踩）→
-  门禁 `npm run build`（vue-tsc）+ `npm test`（vitest）；IAB 入口 serve.py `/vue/` 或
+  门禁 `npm run build`（vue-tsc）+ `npm test`（vitest）；改按钮文案/操作列结构前先
+  `rg -n "<文案>" web-ui/vue-app/src --glob "**/__tests__/**"` 搜组件测试的文本/结构断言
+  一起改，否则门禁必挂一轮（2026-11-21 重跑按钮下线踩：TaskTable.mount.test 断言旧按钮）；IAB 入口 serve.py `/vue/` 或
   aite serve `/ui/`（dist 存在才挂，改前端要重跑 build）。**后端形状差异**（前端已适配，
   改后端形状时同步）：①压测时序 combined 点键 `ttft_avg/latency_avg/tpot_avg/itl_avg`
   （两处 AVG_KEY 映射：PerfBoardPage/PerfTaskDetailPage）；②quality/board 三参必填全传；
