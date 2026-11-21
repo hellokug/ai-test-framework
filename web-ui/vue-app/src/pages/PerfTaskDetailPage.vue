@@ -82,7 +82,8 @@ async function fetchDetail(): Promise<void> {
         const [r, tsv, lg] = await Promise.all([
           P.getRun(runId.value).catch(() => null),
           P.getRunTimeseries(runId.value).catch(() => null),
-          P.getRunLogs(runId.value).catch(() => null), // 404（旧 run 无 work_dir）→ null 降级
+          // RISK: 404（旧 run 无 work_dir / 旧后端无 logs 路由）静默降级 null——日志 tab 显示「无日志存档」而非报错
+          P.getRunLogs(runId.value).catch(() => null),
         ]);
         run.value = r;
         ts.value = tsv;
@@ -332,6 +333,8 @@ function extractKeyLines(content: string): string {
 /** 每文件预抽取一次（关键行 + 全文同源、同样剥 ANSI），避免模板里重复扫全文 */
 const logFiles = computed(() =>
   (runLogs.value?.items || []).map((f) => {
+    // RISK: 运行中 5s 轮询会对全量日志（单文件 ≤200KB×文件数）重做正则剥离+逐行匹配，
+    // 文件多/内容大时轮询开销上升——必要时改为仅日志 tab 激活时拉取/抽取
     const content = f.content.replace(ANSI_RE, "");
     return { ...f, content, key: extractKeyLines(content) };
   }),
