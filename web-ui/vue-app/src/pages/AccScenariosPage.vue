@@ -144,12 +144,9 @@ async function delScenario(s: Scenario): Promise<void> {
 
 <style scoped>
 /* 场景页可读性（2026-11-21 owner 反馈：描述区文字小到看不清）：scoped 提字号，不改排布不改字体家族。
-   base.css 在并行会话认领中（筛选栏重构），全局 .tag/.crumb/.footnote 的字号调整收敛在两域场景页。 */
-.phead .crumb { font-size: 13px; }
+   crumb/tag/footnote 已随全局 base.css 提级（并行会话已完成该整改），本块只保留场景卡描述字号补足。 */
 .scene-card > b { font-size: 14.5px; }
 .scene-card .rid { font-size: 11.5px; }
 .scene-card p { font-size: 13px; line-height: 1.55; }
 .scene-card .meta { gap: 6px; }
-.scene-card .meta .tag { font-size: 11.5px; padding: 2px 6px; }
-.footnote { font-size: 11.5px; }
 </style>

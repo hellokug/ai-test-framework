@@ -133,7 +133,6 @@ async function delModel(m: DbModel): Promise<void> {
     <header class="phead">
       <div>
         <h1>模型管理</h1>
-        <div class="crumb">DB 注册网关别名（openai_compatible）· 任务目标模型下拉「注册」来源 · 预制模型来自 common.yaml（随配置发布）</div>
       </div>
       <div class="phead-r">
         <button class="btn" :disabled="loading" @click="load">↻ 刷新</button>
@@ -166,11 +165,11 @@ async function delModel(m: DbModel): Promise<void> {
             <td class="mono dim">{{ c.base_url || "—" }}</td>
             <td class="mono">{{ c.model || "—" }}</td>
             <td class="mono dim">{{ c.api_key_env || "—" }}</td>
-            <td style="text-align: right; white-space: nowrap"><span class="tag">随 common.yaml 发布</span></td>
+            <td class="r"></td>
           </tr>
         </tbody>
       </table>
-      <div class="footnote">共 {{ models.length }} 个注册模型 · {{ commonExtra.length }} 个预制（common.yaml，改配置文件后刷新即见）</div>
+      <div class="footnote">共 {{ models.length }} 个注册模型 · {{ commonExtra.length }} 个预制（common.yaml）</div>
     </section>
   </div>
 
