@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>第 1 课：看懂 vue-app —— 目录地图与一条数据流</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+<div class="wrap">
+  <div class="kicker">aite 教学工作区 · vue-app 前端 · 第 1 课</div>
+  <h1>看懂 vue-app：目录地图与一条数据流</h1>
+  <p class="meta">预计 20 分钟 · 3 道自测 + 1 个读码练习 · 前置：无 · 所有代码引用真实文件:行号</p>
+
+  <h2>一句话模型：这是个什么样的前端？</h2>
+  <p>vue-app 是一个<strong>单页应用（SPA）</strong>：浏览器只加载一份 <code>index.html</code>，
+  之后所有「换页」都是 JS 在换组件，URL 用 hash（<code>#/functional/runs</code>）标记当前页。
+  全站只有一个文件敢直接碰网络（<code>src/api/client.ts</code>），页面组件只负责把
+  「状态」渲染成界面。启动链条从上到下一屏读完：</p>
+  <pre><code>index.html                SPA 唯一 HTML 入口（空壳，只有 &lt;div id="app"&gt;）
+  └─ main.ts:8            createApp(App).use(router).mount("#app")
+        │  L11 void probeLive()   ← boot 时就发起探活，判定 live / mock 双模
+        └─ App.vue           根组件，自己只渲染 AppShell
+            └─ AppShell.vue:9-17   TopNav（顶栏）+ SideNav（侧栏）+ &lt;router-view&gt;（页面出口）+ Toaster（全局提示）
+                └─ router.ts:94    hash 路由：#/ 后半段变了 → &lt;router-view&gt; 处换成对应 pages/*.vue
+                    └─ 页面 = 状态(ref) + 派生(computed) + 副作用(watch / 5s 轮询) + 模板</code></pre>
+  <p>看懂这条链，等于拿到了全站的目录骨架。</p>
+
+  <h2>目录地图（每个目录一句话职责）</h2>
+  <pre><code>web-ui/vue-app/
+├── package.json       # 依赖与脚本：build = vue-tsc 门禁；test = vitest
+├── vite.config.ts     # 构建配置（dev 端口 5173；插件/别名在这里）
+├── tsconfig.json      # TS 编译选项（vue-tsc 门禁按它查类型错误）
+├── index.html         # SPA 唯一 HTML 入口（空壳）
+├── dist/              # npm run build 产物 —— aite serve /ui/ 挂载的就是它（git 不跟踪）
+└── src/
+    ├── main.ts         # 8 行启动脚本：createApp → 挂 router → mount → boot 探活
+    ├── App.vue         # 根组件：只渲染 AppShell
+    ├── router.ts       # URL↔组件映射全表（hash 模式：#/functional/runs）
+    ├── nav-config.ts   # 五域导航「数据」：侧栏/顶栏/占位路由都由它生成
+    ├── types.ts        # 前端领域模型：TaskStatus 七态状态机、Task/TaskSpec/TaskResult
+    ├── api/            # 对接层 —— 全站唯一敢碰 fetch 的地方
+    │   ├── client.ts   #   req() 错误形状 + live/mock 双模 + ensureLive 探活门
+    │   ├── domain.ts   #   四域任务端点工厂（10 个端点写一次，四域共用）
+    │   └── functional/accuracy/datasets/common/perf.ts   # 各域端点：工厂解构 + 域专属端点
+    ├── pages/          # 30 个路由页组件：Fn*=功能域 Acc*=精度域 Perf*=性能域 Rel*=可靠性域
+    ├── components/     # 25 个可复用组件（不对应路由）：布局壳 AppShell/TopNav/SideNav/Toaster/LiveBadge；
+    │                   #   表单抽屉 *FormDrawer（Task/Script/Acc/Perf/Tool/Scenario/DsImport/ScriptImport/PerfGen/AccCal）；
+    │                   #   表格件 TaskTable/TasksFilterBar/StatStrip/PaginationBar/StatusLamp/ScoreBar/CaseDetailBlock；
+    │                   #   选择器 ScenarioPicker/DsPicker；图表 EChart（包装 echarts）
+    ├── composables/    # 组合函数 ×2：usePager（分页纯函数）+ useTaskActions（任务操作统一入口）
+    ├── stores/         # 跨页状态 ×4：theme/counts/search/toast —— 导出 ref 的模块单例（没用 pinia）
+    ├── utils/          # 纯函数库 ×4：chart（echarts 主题桥）/format/accTrends/caseTrace
+    ├── data/mock.ts    # mock 模式演示数据（后端不在时兜底；纯 mock 页照 v1 效果）
+    ├── styles/         # themes.css（ember/violet/paper 三主题变量）+ base.css（全局样式）
+    └── **/__tests__/   # vitest 单测：跟被测文件同目录的 __tests__/ 下，改 UI 文案要一起过</code></pre>
+  <div class="callout">
+    <strong>为什么这么分层？</strong>页面不碰 fetch、组件不认 URL、URL 只认组件。
+    于是「后端地址/错误形状改了」只动 client.ts；「四域任务操作」写一次
+    domain.ts 工厂四域共用；「导航加减页」只动 nav-config.ts（未实装页甚至
+    自动占位）。每一层的变化都被限制在自家目录里——这就是读码时的地图价值。
+  </div>
+
+  <h2>关键结构五件套</h2>
+  <ol class="steps">
+    <li><strong>对接层</strong> — <span class="loc">api/client.ts</span>
+      <p>全站唯一 fetch 出入口。<code>req()</code>（L19-34）把后端错误统一成
+      <code>ApiError("${status} ${detail}")</code>；<code>live</code> ref（L9）三态
+      <code>null=探活中 / true=live / false=mock</code>；<code>ensureLive()</code>
+      （L60-66）是探活就绪门——页面/抽屉取数前必须 <code>await</code> 它，
+      否则 boot 竞态会「徽标亮着、表格却是假数据」（IAB 实测踩过）。</p>
+    </li>
+    <li><strong>端点工厂</strong> — <span class="loc">api/domain.ts:15</span>
+      <p>四域任务 API 完全同构：list/get/create/patch/delete/run/stop/retry/
+      duplicate/result 十个端点在工厂里写一次，路径前缀一换四域通用
+      （<code>domainTasks("functional")</code>，各域模块解构，如 functional.ts:26-37）。
+      「复制/重试/停止」在四个域页面都能点，靠的就是这一份代码。</p>
+    </li>
+    <li><strong>页面骨架</strong> — <span class="loc">pages/*.vue 的 script setup</span>
+      <p>固定五段式：<strong>import 面</strong>（FnTasksPage.vue:6-21 一屏读完依赖了哪些
+      api/组件）→ <strong>ref 状态</strong>（L25-42）→ <strong>computed 派生</strong>（counts/
+      owners/models/filtered，L46-77）→ <strong>watch 副作用</strong>（筛选签名变化回第 1 页，
+      L69-72）→ <strong>onMounted + 5s 轮询</strong>（id:status 签名比对，变了才整表重渲染，
+      L85-88）。读任何页面都照这个顺序。</p>
+    <li><strong>抽屉契约</strong> — <span class="loc">components/*FormDrawer.vue</span>
+      <p>props 下行 / emit 上行。TaskFormDrawer.vue:16-22：
+      <code>mode: "new" | "edit" | "copy"</code> 三态 + <code>task</code> +
+      <code>prefill</code>（定向执行预填），emit <code>close / saved</code>。
+      选择器 ScenarioPicker 只有单向 <code>select</code> 事件——历史教训：加
+      modelValue 反向 watch 会 emit→reset→emit 死循环打满主线程。</p>
+    </li>
+    <li><strong>跨页状态 = 模块单例</strong> — <span class="loc">stores/*.ts</span>
+      <p>没引入 pinia。就是「模块顶层 <code>export const ref</code>」：JS 模块天然单例，
+      import 同一模块的组件共享同一份 ref（theme.ts:8 从 localStorage 起值）。
+      counts（侧栏徽标计数）/ search（顶栏搜索词）/ toast（全局提示）同理。
+      读码时看到 import 来的 ref 在别的组件里变了——正常，这就是共享。</p>
+    </li>
+  </ol>
+
+  <h2>一条数据流走读：点「复制」之后发生什么</h2>
+  <pre><code>你点「复制」
+  │  $emit('action', 'copy', t)                          TaskTable.vue:157
+  ▼
+页面接住事件  @action="onAction"                         FnTasksPage.vue:253（四域列表页同形）
+  │  onAction → taskAction('copy', t)                    composables/useTaskActions.ts:21
+  │    （live 门 L27 / 删除 confirm L46 / toast 反馈 L35-53）
+  ▼
+duplicateTask(id)                                        api/functional.ts:26-37（工厂解构）
+  │  端点真正在这里定义                                    api/domain.ts:29
+  │  api.post(`${base}/${id}/duplicate`)
+  ▼
+req() → fetch                                            api/client.ts:19
+  ▼
+POST /api/v1/functional/tasks/{id}/duplicate             → 后端 aite/web
+  ▼
+toast 反馈 + 表格 5s 轮询（id:status 签名变了才重渲染）      FnTasksPage.vue:85-88</code></pre>
+  <div class="callout">
+    <strong>读法</strong>：从 UI 往下追，每跳一层问自己「这一层管什么」——
+    组件层管展示与事件、composable 管横切行为、api 层管端点形状、client 管 fetch 与双模。
+    反过来（从 api 往上）也成立：改接口形状时，沿着这条链向上看谁在消费。
+  </div>
+
+  <h2>读码固定路径</h2>
+  <p><strong>读一个新页面</strong>：router.ts 找 path → 打开对应 pages/*.vue 的
+  script setup → 先读 import 区（一屏看清依赖面）→ ref 状态 → computed →
+  watch → template 里找事件绑定，顺藤摸瓜到 api。</p>
+  <p><strong>找交互落点</strong>（不知道按钮在哪定义时）：</p>
+  <pre><code>rg -n "复制" web-ui/vue-app/src          # 文案搜出组件与测试断言
+rg -n "stopTask" web-ui/vue-app/src      # 函数名搜出 api 链路</code></pre>
+  <div class="callout warn">
+    <strong>坑位提醒</strong>：改按钮文案/操作列结构前，先
+    <code>rg -n "&lt;文案&gt;" web-ui/vue-app/src --glob "**/__tests__/**"</code>
+    搜组件测试的文本断言一起改——TaskTable.mount.test 曾因断言旧按钮文案把门禁
+    挂掉一轮（2026-11-21 踩）。
+  </div>
+
+  <h2>自测三题</h2>
+  <div class="quiz" id="quiz1"></div>
+
+  <h2>动手练习：定位「停止」链路（只读码，不改码）</h2>
+  <div class="exercise">
+    <p><strong>任务</strong>：在任务列表点「停止」按钮，从点击到 HTTP 请求，把途经的
+    每一层文件找出来（提示：和「复制」同构，只差一个动词）。</p>
+    <ol>
+      <li>先自己按「读码固定路径」走一遍，再对照答案。</li>
+      <li>验证命令（数一下 stopTask 出现在几个文件——四个域各解构一次）：
+        <pre><code>rg -n "stopTask" web-ui/vue-app/src</code></pre></li>
+    </ol>
+    <details>
+      <summary>做完再看：参考答案</summary>
+      <pre><code>TaskTable.vue:135          $emit('action', 'stop', t)          组件层：只发事件
+→ FnTasksPage.vue:253      @action="onAction"                  页面层：接事件
+→ FnTasksPage.vue:195      onAction → taskAction(...)           页面层：转发
+→ useTaskActions.ts:21     taskAction()                         横切层：live 门/confirm/toast
+→ functional.ts:26-37      工厂解构出 stopTask                  api 域模块
+→ domain.ts:26-27          api.post(`${base}/${id}/stop`, ...)  api 端点工厂
+→ client.ts:19             req() → fetch                        对接层
+= POST /api/v1/functional/tasks/{id}/stop（mode: graceful|force）</code></pre>
+    </details>
+  </div>
+
+  <h2>推荐一手资料</h2>
+  <div class="callout">
+    本课讲的是「本仓库的地图」；框架语义的一手出处是
+    <a href="https://cn.vuejs.org/guide/introduction.html">Vue 3 官方中文文档 · 指南</a>
+    （读码卡壳先查它，再回来问）。已沉淀的行号索引和「想改 X → 去 Y」对照表在
+    <a href="../reference/vue-app-directory-map.html">vue-app 目录速查表</a>。
+    哪一段没读懂，随时回到会话问 AI 老师——教学会话就是你的答疑入口。
+  </div>
+
+  <div class="footnav">
+    <span>第 1 课（首课）</span>
+    <span>下一课预告：第 2 课 SFC 解剖——script setup 逐段精读（未出，想学直接说）</span>
+  </div>
+</div>
+<script src="../assets/quiz.js"></script>
+<script>
+initQuiz("quiz1", [
+  { q: "任务列表的「复制」按钮发出的 HTTP 请求路径，由哪个文件决定？",
+    opts: ["pages/FnTasksPage.vue（按钮所在页面）",
+           "api/domain.ts（端点工厂）",
+           "components/TaskTable.vue（按钮所在组件）",
+           "router.ts（路由表）"],
+    answer: 1,
+    why: "组件只 $emit 事件、页面只转发调函数，两层都不碰 fetch；HTTP 路径在 api/domain.ts:29 的工厂里拼出 `${base}/${id}/duplicate`。" },
+  { q: "后端没启动时打开页面，右上角显示 mock 徽标、表格出演示数据——靠哪套机制？",
+    opts: ["data/mock.ts 提供假数据，页面自己判断",
+           "router.ts 的 hash 路由配置",
+           "stores/theme.ts 持久化偏好",
+           "api/client.ts 的 probeLive + ensureLive 探活门"],
+    answer: 3,
+    why: "probeLive（client.ts:45）探活写 live 三态 ref；页面/抽屉取数前必须 await ensureLive（client.ts:60）复用同一次探活，否则 boot 竞态会误走 mock 分支。mock.ts 只是假数据源，判断逻辑全在 client.ts。" },
+  { q: "想新增一个侧栏页面（所在域已存在），最小改动是哪组文件？",
+    opts: ["router.ts + nav-config.ts",
+           "main.ts + App.vue",
+           "types.ts + api/client.ts",
+           "只改 router.ts 就够了"],
+    answer: 0,
+    why: "路由表（router.ts:93）+ 导航数据（nav-config.ts:39 DOMAINS / :89 COMMON_PAGES）各加一条；还没实装时甚至只加 nav-config——router.ts:70 会自动生成占位路由。" },
+]);
+</script>
+</body>
+</html>

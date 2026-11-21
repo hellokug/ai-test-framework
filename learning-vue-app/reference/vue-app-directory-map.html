@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>速查表：vue-app 目录地图与落点对照</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+<div class="wrap">
+  <div class="kicker">vue-app 前端 · 速查表</div>
+  <h1>vue-app 目录地图与落点对照</h1>
+  <p class="meta">一页速查 · 配合第 1 课使用 · 行号为 2026-11-21 快照，代码演进后以当前文件为准</p>
+
+  <h2>目录树</h2>
+  <pre><code>web-ui/vue-app/
+├── package.json       # build = vue-tsc 门禁；test = vitest
+├── vite.config.ts     # 构建配置（dev 5173）
+├── index.html         # SPA 唯一 HTML 入口
+├── dist/              # build 产物 —— aite serve /ui/ 挂载（git 不跟踪）
+└── src/
+    ├── main.ts         # 启动：createApp → router → mount → boot 探活
+    ├── App.vue         # 根组件 → AppShell
+    ├── router.ts       # URL↔组件映射全表（hash）
+    ├── nav-config.ts   # 五域导航数据（侧栏/顶栏/占位路由由它生成）
+    ├── types.ts        # TaskStatus 七态状态机 / Task / TaskSpec
+    ├── api/            # 对接层（唯一 fetch 出入口）
+    │   ├── client.ts   #   req 错误形状 / live 三态 / ensureLive 探活门
+    │   ├── domain.ts   #   四域任务端点工厂
+    │   └── functional/accuracy/datasets/common/perf.ts   # 各域端点
+    ├── pages/          # 30 个路由页：Fn*=功能 Acc*=精度 Perf*=性能 Rel*=可靠性
+    ├── components/     # 25 个复用组件：布局壳 / *FormDrawer 抽屉 / 表格件 / EChart
+    ├── composables/    # usePager（分页纯函数）/ useTaskActions（任务操作）
+    ├── stores/         # theme/counts/search/toast —— 模块单例 ref（无 pinia）
+    ├── utils/          # chart / format / accTrends / caseTrace
+    ├── data/mock.ts    # mock 假数据
+    ├── styles/         # themes.css / base.css
+    └── **/__tests__/   # vitest 单测（与被测文件同目录）</code></pre>
+
+  <h2>关键文件:行号索引</h2>
+  <pre><code>对接层      req 错误形状            client.ts:19-34
+            api 五动词              client.ts:36-42
+            live 三态 ref           client.ts:9
+            probeLive              client.ts:45-53
+            ensureLive 探活门       client.ts:60-66
+            端点工厂 domainTasks    domain.ts:15-32
+            functional 域解构       functional.ts:26-37
+路由与导航  路由表                  router.ts:93-246
+            hash 模式               router.ts:94
+            详情动态段 :id          router.ts:104
+            占位路由生成            router.ts:70-91
+            DOMAINS 导航数据        nav-config.ts:39-86
+            COMMON_PAGES           nav-config.ts:89-97
+            TOP_GROUPS 顶栏分组     nav-config.ts:19-37
+页面        页面 import 面          FnTasksPage.vue:6-21
+            筛选签名→回第1页 watch  FnTasksPage.vue:69-72
+            轮询签名比对             FnTasksPage.vue:85-88
+            onAction 事件处理       FnTasksPage.vue:195（模板绑定 :253）
+            抽屉三态 props          TaskFormDrawer.vue:16-22
+            抽屉资源加载 live/mock   TaskFormDrawer.vue:51-84
+领域模型    TaskStatus 七态         types.ts:5-12
+            终态集合                types.ts:15-20
+            中文状态标签            types.ts:26-34
+            TaskSpec                types.ts:45-68
+复用件      分页纯函数              usePager.ts:7-34
+            任务操作统一入口         useTaskActions.ts:21
+            行内按钮 emit           TaskTable.vue:122-165
+            布局壳                  AppShell.vue:9-17
+            主题模块单例            theme.ts:8-16</code></pre>
+  <p>（分页算法细节：≤9 全铺、&gt;9 首末+窗口+省略号，<code>usePager.ts:23-34</code>）</p>
+
+  <h2>「想改 X → 去 Y」对照表</h2>
+  <pre><code>新增侧栏页面            router.ts + nav-config.ts（未实装自动占位）
+新增域任务端点          api/domain.ts 工厂加一行 → 各域模块解构
+改行内按钮              TaskTable.vue（emit）→ 页面 @action（FnTasksPage.vue:253）
+                        → useTaskActions.ts → 顺手搜 __tests__ 文本断言
+改表单抽屉字段          components/*FormDrawer.vue + types.ts 的 TaskSpec
+改全局提示              stores/toast.ts 的 toast()；容器在 AppShell.vue:17
+改图表                  EChart.vue + utils/chart.ts（option 的 computed 里
+                        引 getChartTheme() 才随主题重绘）
+改 mock 演示数据        data/mock.ts
+改主题                  stores/theme.ts（THEMES 数组）+ styles/themes.css
+新增跨页状态            新建 stores/*.ts：模块顶层 export const ref
+读详情页                pages/*TaskDetailPage.vue + utils/caseTrace.ts
+                        （请求留痕渲染）；图表页另见 utils/accTrends.ts</code></pre>
+
+  <h2>命名规律与已知坑</h2>
+  <pre><code>前缀        Fn=功能域 Acc=精度域 Perf=性能域 Rel=可靠性域（common 无前缀）
+纯 mock 页  Rel 四页 / AccManual / Agents / BgTasks / PerfScripts（照 v1 效果）
+双模        后端可达=live；页面取数前必须 await ensureLive（client.ts:60）
+选择器      ScenarioPicker 只有单向 select 事件——别加 modelValue 反向 watch
+            （emit→reset→emit 死循环，教训已固化进 AGENTS.md）
+图表        EChart option 的 computed 里必须引 getChartTheme() 才随主题重绘
+后端形状    ①压测 combined 点键 ttft/latency/tpot/itl_avg（PerfBoardPage +
+            PerfTaskDetailPage 两处 AVG_KEY）；②quality/board 三参必填全传；
+            ③hash query 变化（大屏 ?run=）组件复用不重跑 onMounted，必须 watch
+门禁与入口  npm run build（vue-tsc）+ npm test（vitest）
+            aite serve /ui/（dist 存在才挂）；dev 用 npm run dev（5173）</code></pre>
+
+  <div class="footnav">
+    <a href="../lessons/0001-vue-app-directory-tour.html">← 回第 1 课</a>
+  </div>
+</div>
+</body>
+</html>
