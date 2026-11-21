@@ -194,12 +194,27 @@ export interface RunRecord {
   overall_score?: number;
   error?: string;
   details?: {
-    progress?: { done?: number; total?: number };
+    progress?: { done?: number; total?: number; note?: string };
     tool?: string;
     work_dir?: string;
     reports?: Record<string, string>;
     failures?: Record<string, unknown>[];
   } & Record<string, unknown>;
+}
+
+/** GET /runs/{id}/logs：四域执行日志（work_dir/logs/*.log，超 200KB 留尾部并标注） */
+export interface RunLogFile {
+  name: string;
+  path: string;
+  size: number;
+  content: string;
+}
+
+export interface RunLogs {
+  run_id?: string;
+  status?: string;
+  work_dir?: string;
+  items: RunLogFile[];
 }
 
 export interface CaseMetric {

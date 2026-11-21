@@ -11,6 +11,7 @@ import type {
   Paged,
   QualityBoard,
   RunRecord,
+  RunLogs,
   Scenario,
   ScriptDetail,
   ScriptImportBody,
@@ -39,6 +40,8 @@ export const {
 export const getRun = (id: number | string) => api.get<RunRecord>(`/runs/${id}`);
 export const getRunCases = (id: number | string) =>
   api.get<{ items: CaseRecord[] }>(`/runs/${id}/cases`);
+/** 四域通用执行日志（work_dir/logs/*.log 全文，尾部截断）；fail-fast 轮 items 为空 */
+export const getRunLogs = (id: number | string) => api.get<RunLogs>(`/runs/${id}/logs`);
 
 /* ---------------- 资产层：评估场景 ---------------- */
 

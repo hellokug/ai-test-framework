@@ -9,6 +9,7 @@ import { computed, onMounted, reactive, ref } from "vue";
 import { ensureLive, live } from "../api/client";
 import * as F from "../api/functional";
 import { mockScenarios, mockScripts } from "../data/mock";
+import { shellScenesIn } from "../utils/scenarios";
 import { toast } from "../stores/toast";
 import type { ModelSource, Scenario, SecretEntry, Task, TaskSpec, TargetSpec } from "../types";
 import ScenarioPicker, { type PickerSelection } from "./ScenarioPicker.vue";
@@ -242,6 +243,16 @@ async function submit(runAfter: boolean): Promise<void> {
       const scenes = editScenes.value;
       if (!scenes.length) {
         toast("至少保留一个场景", true);
+        return;
+      }
+      // RISK: 空壳场景拦截——校验依赖 scenarios 列表加载成功；listScenarios
+      // 失败静默兜底为空数组时该校验放行（退回引擎侧报错，文案带录入指引）
+      const shells = shellScenesIn(scenes, scenarios.value);
+      if (shells.length) {
+        toast(
+          `场景 ${shells.join("、")} 还没录入用例（引擎不可跑）——先到评估场景页录入脚本并保存，或从本任务移除这些场景`,
+          true,
+        );
         return;
       }
       const spec: TaskSpec = JSON.parse(JSON.stringify(orig)); // 原样打底，未识别字段不丢

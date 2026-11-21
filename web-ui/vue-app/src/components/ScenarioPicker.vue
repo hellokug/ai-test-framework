@@ -1,11 +1,13 @@
 <script setup lang="ts">
 /** 场景→用例两级选择器（移植 v1 renderFtPick 语义）：
  * 勾场景 = 选中其全部用例；展开可散选单条；搜索（场景/用例 id+说明）+ 勾选/移除命中；
- * 预设 chips 按维度重算（全量/冒烟/API/工具调用）。零用例场景恒为选中态（v1 同款）。
+ * 预设 chips 按维度重算（全量/冒烟/API/工具调用）。空壳场景（jsonl 形态 0 用例，引擎不可跑）
+ * 恒不选中且禁勾（title 提示）；手写 test_*.py 场景（script 形态、caseMap 空）仍恒为选中（v1 同款）。
  * 选中集以 "场景.用例" 全 id 表达；对外 v-model:selection = { scenes, cases }——
  * scenes = 状态≠none 的场景（all+part），cases = part 场景内的裸用例 id（tools.cases 口径）。 */
 import { computed, reactive, ref, watch } from "vue";
 import type { Scenario } from "../types";
+import { isEmptyShell } from "../utils/scenarios";
 
 export interface PickerSelection {
   scenes: string[];
@@ -36,8 +38,12 @@ function sceneState(sc: string): "all" | "part" | "none" {
   return n === 0 ? "none" : n === ids.length ? "all" : "part";
 }
 
-/** 场景无脚本（零用例）时 v1 判定恒为 all（纳入 datasets 全量跑） */
+/** 空壳场景 = jsonl 形态且派生用例为 0（引擎不可跑）：恒不选中并禁勾；
+ * 手写 test_*.py 场景（script 形态、caseMap 空）仍恒为 all（v1 同款，纳入全量跑）。 */
+const shells = computed(() => new Set(props.scenarios.filter(isEmptyShell).map((s) => s.id)));
+
 function effState(sc: string): "all" | "part" | "none" {
+  if (shells.value.has(sc)) return "none";
   const ids = allCaseIds(sc);
   return ids.length === 0 ? "all" : sceneState(sc);
 }
@@ -53,7 +59,7 @@ const presets = computed(() => {
     props.scenarios
       .filter((s) => `${s.dimension || ""} ${s.display_name}`.toLowerCase().includes(k))
       .map((s) => s.id);
-  const full = props.scenarios.map((s) => s.id);
+  const full = props.scenarios.filter((s) => !shells.value.has(s.id)).map((s) => s.id);
   return {
     full,
     smoke: full.slice(0, 4),
@@ -103,8 +109,9 @@ function isOpen(sc: string): boolean {
 }
 
 function toggleScene(sc: string): void {
+  if (shells.value.has(sc)) return; // 空壳场景禁勾（引擎不可跑）
   const ids = allCaseIds(sc);
-  if (!ids.length) return; // 零用例场景恒选中（v1 同款）
+  if (!ids.length) return; // 手写场景（script 形态）恒选中（v1 同款）
   if (effState(sc) === "all") ids.forEach((id) => sel.delete(id));
   else ids.forEach((id) => sel.add(id));
 }
@@ -188,7 +195,7 @@ watch(
     </div>
     <div class="picklist">
       <template v-for="s in visibleScenes" :key="s.id">
-        <div class="ds-row" :class="{ on: effState(s.id) !== 'none', part: effState(s.id) === 'part' }" @click="toggleScene(s.id)">
+        <div class="ds-row" :class="{ on: effState(s.id) !== 'none', part: effState(s.id) === 'part', dim: shells.has(s.id) }" @click="toggleScene(s.id)" :title="shells.has(s.id) ? '该场景还没录入用例（引擎不可跑）：先到评估场景页录入脚本' : undefined">
           <span class="caret" :class="{ open: isOpen(s.id) }" @click.stop="toggleExpand(s.id)">▶</span>
           <span class="cb" :class="effState(s.id)">{{ effState(s.id) === "part" ? "–" : "✓" }}</span>
           <span class="ds-name">
@@ -197,7 +204,8 @@ watch(
           <span class="ds-meta">{{ s.description || "" }}</span>
           <span class="ds-tags">
             <span class="tag">{{ s.dimension || "未分类" }}</span>
-            <span class="tag">{{ (caseMap[s.id] || []).length || s.cases || 0 }} 例</span>
+            <span v-if="shells.has(s.id)" class="tag" style="color: var(--bad)">0 例·未录入</span>
+            <span v-else class="tag">{{ (caseMap[s.id] || []).length || s.cases || 0 }} 例</span>
             <span v-if="effState(s.id) === 'part'" class="tag">已选 {{ allCaseIds(s.id).filter((id) => sel.has(id)).length }}/{{ (caseMap[s.id] || []).length }}</span>
           </span>
         </div>

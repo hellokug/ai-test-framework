@@ -52,4 +52,23 @@ describe("ScenarioPicker 挂载", () => {
     expect(sel2.scenes).toEqual(["s1", "s2"]);
     expect(sel2.cases).toEqual(["c2"]);
   });
+
+  it("空壳场景（jsonl 形态 0 用例）：不进选中集、禁勾、预设全量也跳过；手写场景（script 形态）恒选中", () => {
+    const mixed: Scenario[] = [
+      ...scenarios,
+      { id: "shell", display_name: "空壳场景", cases: 0, forms: "jsonl" },
+      { id: "hand", display_name: "手写场景", cases: 0, forms: "script" },
+    ];
+    const w = mount(ScenarioPicker, { props: { scenarios: mixed, caseMap } });
+    const sel = lastSelection(w);
+    expect(sel.scenes).toEqual(["s1", "s2", "hand"]); // shell 被排除，hand（test_*.py 可跑）保留
+    const shellRow = w.findAll(".ds-row").filter((r) => r.text().includes("空壳场景"))[0];
+    expect(shellRow.classes()).toContain("dim");
+    expect(shellRow.text()).toContain("0 例·未录入");
+    // 点空壳行不产生新的选中集变化
+    const before = lastSelection(w);
+    return shellRow.trigger("click").then(() => {
+      expect(lastSelection(w)).toEqual(before);
+    });
+  });
 });
