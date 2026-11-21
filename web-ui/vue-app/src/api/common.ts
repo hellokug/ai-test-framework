@@ -1,7 +1,7 @@
 /** 公共资源 · 版本/密钥/模型注册端点（对齐 v1 common2 各页 + api32.js）。
  * rubric 资产在 api/accuracy.ts（域归属精度）；版本创建表单/任务抽屉共用。 */
 import { api } from "./client";
-import type { DbModel, Paged, SecretEntry, VersionEntry } from "../types";
+import type { CommonModel, DbModel, Paged, SecretEntry, VersionEntry } from "../types";
 
 /* ---------------- 版本注册表（全局，与模型无关） ---------------- */
 
@@ -21,6 +21,7 @@ export const deleteSecret = (name: string) =>
 
 /* ---------------- 模型注册（DB openai_compatible 网关别名） ---------------- */
 
+export const listCommonModels = () => api.get<Paged<CommonModel>>("/common/models");
 export const listDbModels = () => api.get<Paged<DbModel>>("/models");
 export const createModel = (body: {
   name: string;
