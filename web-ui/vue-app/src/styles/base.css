@@ -72,7 +72,8 @@ body {
 }
 .search:focus-within { border-color: color-mix(in srgb, var(--ac) 55%, transparent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ac) 14%, transparent); }
 .search input { background: none; border: none; outline: none; color: var(--tx); font: 500 12px var(--mono); width: 100%; }
-.op { width: 31px; height: 31px; border-radius: 8px; display: grid; place-items: center; color: var(--tx2); cursor: pointer; transition: 0.15s; }
+/* 原生 <button> 上也保持幽灵样式：不重置会残留 UA ButtonFace 底色（ColSettings ⚙，2026-11-21） */
+.op { width: 31px; height: 31px; border-radius: 8px; display: grid; place-items: center; color: var(--tx2); cursor: pointer; transition: 0.15s; appearance: none; background: none; border: 0; padding: 0; font: inherit; }
 .op:hover { color: var(--tx); background: var(--hov); }
 
 /* 主题切换器（演示「换主题 = 零组件改动」） */
