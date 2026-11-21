@@ -598,8 +598,8 @@ body.col-resizing { cursor: col-resize; user-select: none; }
 .colgear { display: flex; align-items: center; }
 .colpop {
   position: fixed; width: 248px; z-index: 70;
-  background: var(--panel); border: 1px solid var(--line2); border-radius: 10px;
-  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.4); padding: 12px 14px; cursor: default;
+  background: var(--panel2); border: 1px solid var(--line); border-radius: 10px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28); padding: 12px 14px; cursor: default;
 }
 .colpop-head {
   display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;
@@ -642,8 +642,8 @@ body.col-resizing { cursor: col-resize; user-select: none; }
 .fsrch-add:hover { color: color-mix(in srgb, var(--ac) 75%, var(--tx)); }
 .fsrch-menu {
   position: absolute; top: calc(100% + 6px); left: 0; min-width: 150px; z-index: 65;
-  background: var(--panel); border: 1px solid var(--line2); border-radius: 9px;
-  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.4); padding: 5px;
+  background: var(--panel2); border: 1px solid var(--line); border-radius: 9px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28); padding: 5px;
 }
 .fsrch-menu-item {
   display: block; width: 100%; text-align: left; border: none; background: none; cursor: pointer;
