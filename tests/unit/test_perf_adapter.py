@@ -12,6 +12,7 @@ from aite.tools.locust_adapter import LocustAdapter
 from aite.tools.perf_adapter import (
     PerfAdapter,
     _sla_params_json,
+    rebuild_timeseries,
 )
 from aite.tools.perf_common import (
     DURATION_DRIVEN_NUMBER_CAP,
@@ -1250,3 +1251,134 @@ async def test_run_probe_mode_end_to_end(tmp_path):
         server.shutdown()
     assert result.rows, "摸高模式应产出指标行（各搜索档）"
     assert any("sla_summary.json" in name for name in result.report_files)
+
+
+def _mk_resp_cache_level(tmp_path, with_timeline=True):
+    """单档 fixture：3 成功 + 1 失败（HTTP 429）+ workload_timeline 缓存累计。
+
+    桶 0（0-5s）= 2 成功 1 失败、桶 1（5-10s）= 1 成功；timeline 四点累计
+    值按请求差分后桶 0 缓存命中率 3.0%、桶 1 = 20.0%（Δcached/Δprompt）。"""
+    import base64
+    import pickle
+    import sqlite3
+
+    d = tmp_path / "perf_raw" / "m" / "parallel_4_number_4"
+    d.mkdir(parents=True)
+    (d / "benchmark_summary.json").write_text(json.dumps(SUMMARY), encoding="utf-8")
+    conn = sqlite3.connect(d / "benchmark_data.db")
+    conn.execute("CREATE TABLE result (start_time REAL, completed_time REAL,"
+                 " latency REAL, first_chunk_latency REAL, success INT,"
+                 " completion_tokens INT, time_per_output_token REAL,"
+                 " inter_token_latencies TEXT, response_messages TEXT)")
+    fail_msg = base64.b64encode(pickle.dumps([{"status_code": 429}])).decode()
+    conn.executemany(
+        "INSERT INTO result VALUES (?,?,?,?,?,?,?,?,?)",
+        [(0.0, 1.0, 1.0, 0.1, 1, 50, 0.012, "[10,20]", None),
+         (1.0, 3.0, 2.0, 0.3, 1, 60, 0.014, "[30,40]", None),
+         (2.0, 4.0, None, None, 0, 0, None, None, fail_msg),
+         (6.0, 7.0, 1.5, 0.2, 1, 40, 0.013, "[50]", None)])
+    conn.commit()
+    conn.close()
+    if with_timeline:
+        (d / "workload_timeline.json").write_text(json.dumps({
+            "wall_start": 100.0,
+            "points": [
+                {"t": 41.0, "cum_completion": 50,
+                 "cum_new_prompt": 475, "cum_cached_prompt": 25},
+                {"t": 43.0, "cum_completion": 110,
+                 "cum_new_prompt": 955, "cum_cached_prompt": 45},
+                {"t": 44.0, "cum_completion": 110,
+                 "cum_new_prompt": 1455, "cum_cached_prompt": 45},
+                {"t": 47.0, "cum_completion": 150,
+                 "cum_new_prompt": 1855, "cum_cached_prompt": 145},
+            ]}), encoding="utf-8")
+
+
+class TestRespCacheSeries:
+    def test_resp_codes_and_cache_hit(self, tmp_path):
+        """时序点补响应码/缓存命中率：resp_codes 按码计数、cache_hit 桶内差分。"""
+        _mk_resp_cache_level(tmp_path)
+        PerfAdapter().collect(make_request(work_dir=tmp_path))
+        data = json.loads((tmp_path / "timeseries.json").read_text(encoding="utf-8"))
+        assert data["version"] == 2
+        b0, b1 = data["series"][0]["points"]
+        assert b0["resp_ok"] == 2 and b0["errors"] == 1
+        assert b0["resp_codes"] == {"200": 2, "429": 1}
+        assert b1["resp_ok"] == 1 and b1["resp_codes"] == {"200": 1}
+        assert b0["cache_hit"] == pytest.approx(3.0)
+        assert b1["cache_hit"] == pytest.approx(20.0)
+        # combined 同形（前端只读 combined）
+        c0 = data["combined"][0]
+        assert c0["resp_codes"] == {"200": 2, "429": 1}
+        assert c0["cache_hit"] == pytest.approx(3.0)
+
+    def test_cache_hit_none_without_timeline(self, tmp_path):
+        """无 workload_timeline.json（老版引擎）→ cache_hit 全 None，响应码照常。"""
+        _mk_resp_cache_level(tmp_path, with_timeline=False)
+        PerfAdapter().collect(make_request(work_dir=tmp_path))
+        data = json.loads((tmp_path / "timeseries.json").read_text(encoding="utf-8"))
+        assert all(p["cache_hit"] is None for p in data["combined"])
+        assert data["combined"][0]["resp_codes"] == {"200": 2, "429": 1}
+
+
+class TestTimeseriesRebuild:
+    def test_rebuild_restores_v2_keys(self, tmp_path):
+        """v1 产物（无新键）→ rebuild_timeseries 重算回写；ts 按序复用不重估。"""
+        _mk_resp_cache_level(tmp_path)
+        PerfAdapter().collect(make_request(work_dir=tmp_path))
+        ts_path = tmp_path / "timeseries.json"
+        v1 = json.loads(ts_path.read_text(encoding="utf-8"))
+        old_ts = [p["ts"] for p in v1["combined"]]
+        for p in v1["combined"]:
+            p.pop("resp_ok", None)
+            p.pop("cache_hit", None)
+            p.pop("resp_codes", None)
+        v1.pop("version", None)
+        ts_path.write_text(json.dumps(v1, ensure_ascii=False), encoding="utf-8")
+        data = rebuild_timeseries(tmp_path, 5.0)
+        assert data is not None and data["version"] == 2
+        assert data["combined"][0]["resp_codes"] == {"200": 2, "429": 1}
+        assert data["combined"][0]["cache_hit"] == pytest.approx(3.0)
+        assert [p["ts"] for p in data["combined"]] == old_ts
+        assert data["summaries"] == v1["summaries"]
+        assert json.loads(ts_path.read_text(encoding="utf-8"))["version"] == 2
+
+    def test_rebuild_returns_none_without_artifacts(self, tmp_path):
+        """原始产物已删 → None（读路径保留旧文件）。"""
+        (tmp_path / "timeseries.json").write_text(
+            json.dumps({"engine": "evalscope-perf"}), encoding="utf-8")
+        assert rebuild_timeseries(tmp_path, 5.0) is None
+
+    def test_loader_selfheals_v1_and_skips_unrepairable(self, tmp_path):
+        """load_run_timeseries：v1 evalscope 产物读时重建；locust/不可为不动。"""
+        from aite.service.web_service import load_run_timeseries
+
+        _mk_resp_cache_level(tmp_path)
+        PerfAdapter().collect(make_request(work_dir=tmp_path))
+        ts_path = tmp_path / "timeseries.json"
+        v1 = json.loads(ts_path.read_text(encoding="utf-8"))
+        v1.pop("version", None)
+        for p in v1["combined"]:
+            p.pop("resp_ok", None)
+            p.pop("cache_hit", None)
+            p.pop("resp_codes", None)
+        ts_path.write_text(json.dumps(v1, ensure_ascii=False), encoding="utf-8")
+        data = load_run_timeseries({"details": {"work_dir": str(tmp_path)}})
+        assert data["version"] == 2
+        assert data["combined"][0]["resp_codes"] == {"200": 2, "429": 1}
+
+        # locust 引擎不自愈
+        loc = tmp_path / "loc"
+        loc.mkdir()
+        (loc / "timeseries.json").write_text(
+            json.dumps({"engine": "locust", "combined": []}), encoding="utf-8")
+        got = load_run_timeseries({"details": {"work_dir": str(loc)}})
+        assert got["engine"] == "locust" and "version" not in got
+
+        # 原始产物已删（无 perf_raw）→ 原数据原样返回（读路径记忆跳过）
+        dead = tmp_path / "dead"
+        dead.mkdir()
+        raw = {"engine": "evalscope-perf", "combined": []}
+        (dead / "timeseries.json").write_text(json.dumps(raw), encoding="utf-8")
+        got = load_run_timeseries({"details": {"work_dir": str(dead)}})
+        assert got == raw

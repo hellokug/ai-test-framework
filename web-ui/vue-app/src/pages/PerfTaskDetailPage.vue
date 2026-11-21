@@ -10,7 +10,7 @@ import * as P from "../api/perf";
 import { mockPerfRun, mockPerfTask, mockPerfTimeseries } from "../data/mock";
 import { toast } from "../stores/toast";
 import type { PerfTimeseries, RunRecord, RunSummary, Task } from "../types";
-import { baseAxis, baseTooltip, getChartTheme } from "../utils/chart";
+import { baseAxis, baseTooltip, clockAxis, getChartTheme, type ChartTheme } from "../utils/chart";
 import { roundDur, shortTime } from "../utils/format";
 import StatusLamp from "../components/StatusLamp.vue";
 import EChart from "../components/EChart.vue";
@@ -135,39 +135,127 @@ onBeforeUnmount(() => {
   if (refreshTimer) clearTimeout(refreshTimer);
 });
 
-/* ---------------- 双图（TTFT / RPS；终态 timeseries） ---------------- */
-function lineOption(key: "ttft" | "rps"): Record<string, unknown> | null {
-  const pts = ts.value?.combined || [];
-  if (!pts.length) return null;
-  void getChartTheme;
-  const t = getChartTheme();
-  const color = t.palette[key === "ttft" ? 1 : 2];
-  const hasP95 = pts.some((p) => p[`${key}_p95`] != null);
-  const series: Record<string, unknown>[] = [
-    {
-      name: key === "ttft" ? "avg" : "rps",
-      type: "line",
-      symbol: "none",
-      lineStyle: { width: 2, color },
-      // 后端 combined 点键为 ttft_avg/latency_avg/tpot_avg/itl_avg（rps 同名），此处映射
-      data: pts.map((p) => p[key === "ttft" ? "ttft_avg" : key] ?? null),
-    },
+/* ---------------- 指标图区（绝对时间轴 + 八图：TTFT/RPS/端到端时延/吞吐/TPOT/ITL/缓存命中率/响应码） ---------------- */
+type Pt = NonNullable<PerfTimeseries["combined"]>[number];
+type ChartOption = Record<string, unknown>;
+
+interface MetricDef {
+  id: string;
+  title: string;
+  sub: (bucket: number) => string;
+  avgKey?: string;
+  p95Key?: string;
+  colorIdx?: number;
+  avgName?: string;
+  pct?: boolean;
+}
+
+const CHART_DEFS: MetricDef[] = [
+  { id: "ttft", title: "TTFT（ms）",
+    sub: (b) => `${b}s 桶 · avg/p95 · 完整档级对比进「压测大屏」`,
+    avgKey: "ttft_avg", p95Key: "ttft_p95", colorIdx: 1 },
+  { id: "rps", title: "RPS（请求/秒）",
+    sub: (b) => `${b}s 桶 · 桶内完成请求数 / 桶时长`,
+    avgKey: "rps", colorIdx: 2 },
+  { id: "latency", title: "端到端时延（ms）",
+    sub: (b) => `${b}s 桶 · avg/p95`,
+    avgKey: "latency_avg", p95Key: "latency_p95", colorIdx: 4 },
+  { id: "tok_s", title: "输出吞吐（tokens/s）",
+    sub: (b) => `${b}s 桶 · completion_tokens 之和 / 桶时长`,
+    avgKey: "tok_s", colorIdx: 5 },
+  { id: "tpot", title: "TPOT（ms）",
+    sub: () => "avg/p95 · <1ms 读缓冲批量到达（观测失真）时缺测",
+    avgKey: "tpot_avg", p95Key: "tpot_p95", colorIdx: 0 },
+  { id: "itl", title: "ITL（ms）",
+    sub: () => "avg/p95 · <1ms 读缓冲批量到达（观测失真）时缺测",
+    avgKey: "itl_avg", p95Key: "itl_p95", colorIdx: 3 },
+  { id: "cache_hit", title: "缓存命中率（%）",
+    sub: () => "桶内 cached / 总 prompt tokens（引擎 timeline 无缓存字段时缺测）",
+    avgKey: "cache_hit", colorIdx: 2, avgName: "命中率", pct: true },
+  { id: "resp", title: "响应码统计",
+    sub: () => "桶内完成请求按响应码计数（引擎取不到码的失败计「失败」）" },
+];
+
+const bucketSeconds = computed(() => ts.value?.bucket_seconds ?? 5);
+const pts = computed(() => ts.value?.combined || []);
+
+/** 折线图通用构造：avg 实线（+ p95 虚线可选）；点键取 _avg 后缀（live 产物）
+ * → 短键（mock）兜底；全缺测返回 null → 卡片显示暂无数据 */
+function lineOpt(def: MetricDef, t: ChartTheme): ChartOption | null {
+  const data = pts.value;
+  const avgKey = def.avgKey;
+  if (!data.length || !avgKey) return null;
+  const pick = (p: Pt, k: string): number | null =>
+    (p[k] as number | null | undefined) ?? null;
+  const avg = data.map((p) => pick(p, avgKey) ?? pick(p, def.id) ?? null);
+  if (!avg.some((v) => v != null)) return null;
+  const p95Key = def.p95Key;
+  const color = t.palette[(def.colorIdx ?? 0) % t.palette.length];
+  const series: ChartOption[] = [
+    { name: def.avgName ?? "avg", type: "line", symbol: "none",
+      lineStyle: { width: 2, color }, data: avg },
   ];
-  if (key === "ttft" && hasP95) {
-    series.push({ name: "p95", type: "line", symbol: "none", lineStyle: { width: 1.4, type: "dashed", color }, data: pts.map((p) => p.ttft_p95 ?? null) });
+  if (p95Key && data.some((p) => pick(p, p95Key) != null)) {
+    series.push({ name: "p95", type: "line", symbol: "none",
+      lineStyle: { width: 1.4, type: "dashed", color },
+      data: data.map((p) => pick(p, p95Key)) });
   }
   return {
     animation: false,
     grid: { left: 6, right: 12, top: 22, bottom: 4, containLabel: true },
     legend: { top: 0, right: 6, textStyle: { color: t.axis, fontSize: 11 } },
     tooltip: { trigger: "axis", ...baseTooltip(t) },
-    xAxis: { type: "category", data: pts.map((p) => Math.round(p.t)), ...baseAxis(t), axisLabel: { color: t.axis, formatter: (v: string) => `${v}s` } },
-    yAxis: { type: "value", ...baseAxis(t), axisLabel: { color: t.axis } },
+    xAxis: { type: "category", data: clockAxis(data), ...baseAxis(t),
+      axisLabel: { color: t.axis } },
+    yAxis: { type: "value", ...baseAxis(t),
+      axisLabel: def.pct ? { color: t.axis, formatter: "{value}%" } : { color: t.axis } },
     series,
   };
 }
-const ttftOption = computed(() => lineOption("ttft"));
-const rpsOption = computed(() => lineOption("rps"));
+
+/** 响应码堆叠柱图：点内 resp_codes（{码: 数}），数值码升序、"error" 最后；
+ * 200 绿、失败橙红、其余错误码黄 */
+function respOpt(t: ChartTheme): ChartOption | null {
+  const data = pts.value;
+  if (!data.length) return null;
+  const keys = [...new Set(data.flatMap((p) => Object.keys(p.resp_codes || {})))];
+  if (!keys.length) return null;
+  keys.sort((a, b) => {
+    const ea = a === "error", eb = b === "error";
+    if (ea !== eb) return ea ? 1 : -1;
+    return Number(a) - Number(b);
+  });
+  const series: ChartOption[] = keys.map((c) => ({
+    name: c === "200" ? "200 成功" : c === "error" ? "失败（未记录码）" : c,
+    type: "bar",
+    stack: "resp",
+    barMaxWidth: 26,
+    itemStyle: { color: c === "200" ? t.palette[2]
+      : c === "error" ? t.palette[7] : t.palette[3] },
+    data: data.map((p) => p.resp_codes?.[c] ?? 0),
+  }));
+  return {
+    animation: false,
+    grid: { left: 6, right: 12, top: 22, bottom: 4, containLabel: true },
+    legend: { top: 0, right: 6, textStyle: { color: t.axis, fontSize: 11 } },
+    tooltip: { trigger: "axis", ...baseTooltip(t) },
+    xAxis: { type: "category", data: clockAxis(data), ...baseAxis(t),
+      axisLabel: { color: t.axis } },
+    yAxis: { type: "value", minInterval: 1, ...baseAxis(t),
+      axisLabel: { color: t.axis } },
+    series,
+  };
+}
+
+const chartBundle = computed<Record<string, ChartOption | null>>(() => {
+  if (!pts.value.length) return {};
+  const t = getChartTheme();   // 主题桥接：此处引用即收集依赖，主题切换 → bundle 重建重绘
+  const bundle: Record<string, ChartOption | null> = {};
+  for (const def of CHART_DEFS) {
+    bundle[def.id] = def.id === "resp" ? respOpt(t) : lineOpt(def, t);
+  }
+  return bundle;
+});
 
 const gradText = computed(() => {
   const p = (task.value?.spec?.perf || {}) as Record<string, unknown>;
@@ -271,14 +359,16 @@ const errRateBad = computed(() => Number(byMetric("error_rate")?.value) > 0);
         </div>
       </section>
 
-      <div v-if="ts?.combined?.length" class="grid2" style="margin-bottom: 14px">
-        <section class="card" style="margin-bottom: 0">
-          <div class="card-head"><h3>TTFT（ms）</h3><span class="sub">{{ ts.bucket_seconds }}s 桶 · avg/p95 · 完整档级对比进「压测大屏」</span></div>
-          <div style="padding: 10px 12px"><EChart :option="ttftOption" height="200px" /></div>
-        </section>
-        <section class="card" style="margin-bottom: 0">
-          <div class="card-head"><h3>RPS（请求/秒）</h3></div>
-          <div style="padding: 10px 12px"><EChart :option="rpsOption" height="200px" /></div>
+      <div v-if="pts.length" class="grid2" style="margin-bottom: 14px">
+        <section v-for="def in CHART_DEFS" :key="def.id" class="card" style="margin-bottom: 0">
+          <div class="card-head">
+            <h3>{{ def.title }}</h3>
+            <span class="sub">{{ def.sub(bucketSeconds) }}</span>
+          </div>
+          <div style="padding: 10px 12px">
+            <EChart v-if="chartBundle[def.id]" :option="chartBundle[def.id]!" height="200px" />
+            <div v-else class="empty">暂无数据（引擎未产出该指标）</div>
+          </div>
         </section>
       </div>
       <section v-else-if="!running" class="card">

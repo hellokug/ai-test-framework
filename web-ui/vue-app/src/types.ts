@@ -492,6 +492,14 @@ export interface PerfTimeseries {
     rps?: number | null;
     tok_s?: number | null;
     users?: number | null;
+    ts?: number | null;
+    ttft_avg?: number | null;
+    latency_avg?: number | null;
+    tpot_avg?: number | null;
+    itl_avg?: number | null;
+    resp_ok?: number | null;
+    cache_hit?: number | null;
+    resp_codes?: Record<string, number>;
     [k: string]: unknown;
   }[];
   errors?: { key: string; count: number }[];

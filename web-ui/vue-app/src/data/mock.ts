@@ -687,11 +687,15 @@ export function mockPerfRun(runId: number): RunRecord | null {
 
 /** 压测时序 mock：120 个 5s 桶，确定性波形 */
 export function mockPerfTimeseries(runId: number): PerfTimeseries {
+  const base = Math.floor(Date.now() / 1000) - 130;
   const combined = Array.from({ length: 24 }, (_, i) => {
     const t = (i + 1) * 5;
     const wave = Math.sin(i / 3) * 60;
+    const codes: Record<string, number> = { "200": 3 + (i % 2) };
+    if (i === 7) codes["429"] = 1;
     return {
       t,
+      ts: base + t,
       ttft: Math.round(780 + wave + (i % 4) * 15),
       ttft_p95: Math.round(1150 + wave),
       latency: Math.round(2400 + wave * 2),
@@ -703,6 +707,9 @@ export function mockPerfTimeseries(runId: number): PerfTimeseries {
       rps: Number((3.8 + Math.sin(i / 4) * 0.6).toFixed(2)),
       tok_s: Math.round(760 + wave * 3),
       users: 8,
+      resp_ok: 3 + (i % 2),
+      cache_hit: Number((i < 2 ? 4.5 : 95 + Math.sin(i / 5) * 1.5).toFixed(1)),
+      resp_codes: codes,
     };
   });
   return {

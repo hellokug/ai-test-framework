@@ -153,7 +153,10 @@ async def run_timeseries(run_id: str, state: Any = Depends(get_state)):
     combined, errors: [{key, count}], summaries: [{metric, dataset, value,
     count, threshold, passed, higher_is_better}]}；points 每元素 {t, ts, users,
     ttft_avg, ttft_p95, latency_avg, latency_p95, tpot_avg, tpot_p95, itl_avg,
-    itl_p95, rps, tok_s, errors}（t = 档内相对秒，ts = 墙钟 epoch 秒）；combined
+    itl_p95, rps, tok_s, errors, resp_ok, cache_hit, resp_codes}（t = 档内相对
+    秒，ts = 墙钟 epoch 秒；resp_ok/resp_codes = 桶内响应码计数（resp_codes 为
+    {码: 数}，旧版引擎取不到码计 "error"），cache_hit = 桶内缓存命中率 %，
+    timeline 无缓存字段时 null）；combined
     为各档按 ts 排序的全场阶梯曲线（t 重定基全场首秒）；summaries 为统计表
     数据源（overall 行 dataset=None 与 CLI 汇总同源 + 档级行）。非压测 run
     或未产出 → 404。

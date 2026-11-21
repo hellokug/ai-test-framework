@@ -8,7 +8,7 @@ import { ensureLive, live } from "../api/client";
 import * as P from "../api/perf";
 import { mockPerfRun, mockPerfTimeseries } from "../data/mock";
 import type { PerfTimeseries, RunRecord, RunSummary } from "../types";
-import { baseAxis, baseTooltip, getChartTheme } from "../utils/chart";
+import { baseAxis, baseTooltip, clockAxis, getChartTheme } from "../utils/chart";
 import EChart from "../components/EChart.vue";
 
 const route = useRoute();
@@ -74,7 +74,7 @@ function lineOpt(key: string, colorIdx = 0): Record<string, unknown> | null {
     grid: { left: 6, right: 12, top: 20, bottom: 4, containLabel: true },
     legend: { top: 0, right: 6, textStyle: { color: t.axis, fontSize: 11 } },
     tooltip: { trigger: "axis", ...baseTooltip(t) },
-    xAxis: { type: "category", data: pts.value.map((p) => Math.round(p.t)), ...baseAxis(t), axisLabel: { color: t.axis, formatter: (v: string) => `${v}s` } },
+    xAxis: { type: "category", data: clockAxis(pts.value), ...baseAxis(t), axisLabel: { color: t.axis } },
     yAxis: { type: "value", ...baseAxis(t), axisLabel: { color: t.axis } },
     series,
   };
@@ -88,7 +88,7 @@ const usersOpt = computed(() => {
     animation: false,
     grid: { left: 6, right: 12, top: 12, bottom: 4, containLabel: true },
     tooltip: { trigger: "axis", ...baseTooltip(t) },
-    xAxis: { type: "category", data: pts.value.map((p) => Math.round(p.t)), ...baseAxis(t), splitLine: { show: false }, axisLabel: { color: t.axis, formatter: (v: string) => `${v}s` } },
+    xAxis: { type: "category", data: clockAxis(pts.value), ...baseAxis(t), splitLine: { show: false }, axisLabel: { color: t.axis } },
     yAxis: { type: "value", ...baseAxis(t), axisLabel: { color: t.axis } },
     series: [
       {

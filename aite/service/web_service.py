@@ -135,16 +135,34 @@ async def import_functional_dataset(repo: Any, *, name: str, jsonl: str,
         Path(tmp_path).unlink(missing_ok=True)
 
 
+# 旧产物自愈重建失败过的 ts_path（记忆跳过：产物已删时不再逐次重试）
+_TS_REBUILD_SKIPPED: set[str] = set()
+
+
 def load_run_timeseries(run: dict) -> dict | None:
-    """按 run 详情读取压测时序文件；无产出返回 None（404 语义由路由定）。"""
+    """按 run 详情读取压测时序文件；无产出返回 None（404 语义由路由定）。
+
+    v1 产物（缺响应码/缓存命中率键，version 缺 2 标记）读时自愈：调
+    perf_adapter.rebuild_timeseries 用原始产物重算一次并回写；不可为时记忆
+    跳过。懒导入——aite.tools 包 __init__ 注册适配器，顶层导入成环。"""
     work_dir = (run.get("details") or {}).get("work_dir")
     ts_path = Path(work_dir) / "timeseries.json" if work_dir else None
     if not ts_path or not ts_path.is_file():
         return None
     try:
-        return json.loads(ts_path.read_text(encoding="utf-8"))
+        data = json.loads(ts_path.read_text(encoding="utf-8"))
     except ValueError as exc:
         raise RuntimeError(f"corrupted timeseries: {exc}") from exc
+    if (data.get("version") != 2 and data.get("engine") == "evalscope-perf"
+            and str(ts_path) not in _TS_REBUILD_SKIPPED):
+        from aite.tools.perf_adapter import rebuild_timeseries  # 懒导入，见 docstring
+        rebuilt = rebuild_timeseries(Path(work_dir),  # RISK: 读路径回写重建产物到 work_dir
+                                     float(data.get("bucket_seconds") or 5.0))
+        if rebuilt is None:
+            _TS_REBUILD_SKIPPED.add(str(ts_path))
+            return data
+        return rebuilt
+    return data
 
 
 # 逐样本字段截断上限：详情页只需要可判定 + 可定位的量，全文走 work_dir 落盘产物

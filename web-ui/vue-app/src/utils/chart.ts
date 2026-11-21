@@ -45,6 +45,27 @@ export function baseAxis(t: ChartTheme): Record<string, unknown> {
   };
 }
 
+/** epoch 秒 → 本地时钟 HH:MM:SS（withDate 补 MM-DD 前缀）；压测时序绝对时间轴用 */
+export function clockLabel(sec: number, withDate = false): string {
+  const d = new Date(sec * 1000);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return withDate
+    ? `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+    : `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+
+/** 压测时序 x 轴类目标签：点带 ts（epoch 墙钟）→ 绝对时间点 HH:MM:SS（首尾跨
+ * 自然日自动补 MM-DD 前缀）；无 ts 的旧产物 → 回退相对秒 "0s/35s/…"。 */
+export function clockAxis(pts: { t: number; ts?: number | null }[]): string[] {
+  const useEpoch = pts.some((p) => p.ts != null);
+  if (!useEpoch) return pts.map((p) => `${Math.round(p.t)}s`);
+  const first = pts[0]?.ts ?? null;
+  const last = pts.at(-1)?.ts ?? null;
+  const withDate = first != null && last != null
+    && new Date(first * 1000).toDateString() !== new Date(last * 1000).toDateString();
+  return pts.map((p) => clockLabel(p.ts ?? 0, withDate));
+}
+
 /** 通用 tooltip 样式 */
 export function baseTooltip(t: ChartTheme): Record<string, unknown> {
   return {
