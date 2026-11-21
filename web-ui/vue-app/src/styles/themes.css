@@ -4,6 +4,7 @@
 :root,
 [data-theme="ember"] {
   /* 精密仪器控制台（默认）：墨黑 + 信号橙 */
+  color-scheme: dark;
   --bg0: #0a0b0e; --bg1: #0e1014;
   --panel: #12141a; --panel2: #171a22;
   --line: #1e222b; --line2: #2a2f3b; --line-soft: #171a22;
@@ -28,9 +29,11 @@
   --inbg: rgba(255, 255, 255, 0.04); --track: rgba(255, 255, 255, 0.08); --hov: rgba(255, 255, 255, 0.05);
   --scrim: rgba(4, 4, 10, 0.55);
   --on-ac: #ffffff;
+  color-scheme: dark;
 }
 
 [data-theme="paper"] {
+  color-scheme: light;
   /* 暖纸浅色：印刷感 */
   --bg0: #f6f4ef; --bg1: #f1eee7;
   --panel: #ffffff; --panel2: #f8f6f1;
