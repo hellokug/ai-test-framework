@@ -80,6 +80,17 @@ class TestBuildConfig:
         assert "--no-stream" in args and "--stream" not in args
         assert "--no-test-connection" in args
 
+    def test_no_test_connection_defaults_skipped(self):
+        """连接预检默认跳过——429 等请求级失败由统计承载（成功率 0%），
+        不再判死整场任务；显式 no_test_connection: false 换回预检快速失败。"""
+        cfg = PerfAdapter().build_config(make_request(perf={
+            "prompt": "p", "parallel": [2], "number": [5]}))
+        assert "--no-test-connection" in cfg["args"]
+        cfg = PerfAdapter().build_config(make_request(perf={
+            "prompt": "p", "parallel": [2], "number": [5],
+            "no_test_connection": False}))
+        assert "--no-test-connection" not in cfg["args"]
+
     def test_timeout_from_extra(self):
         cfg = PerfAdapter().build_config(make_request(extra={"timeout": 60}))
         assert cfg["timeout"] == 60
@@ -318,6 +329,14 @@ class TestDuration:
                     '--url and --api settings.')
         hint = PerfAdapter._api_error_hint(log_line)
         assert "HTTP 402" in hint and "Insufficient Balance" in hint
+        assert "Please check" not in hint
+        # evalscope 1.12 起提示语带 --model 前缀（429 余额不足等），一并剥掉
+        log_line = ('2026-11-23 22:25 - evalscope - ERROR: Non-retryable '
+                    'error (HTTP 429): {"error":{"code":"1113","message":'
+                    '"余额不足或无可用资源包,请充值。"}}. Please check your '
+                    '--model, --url and --api settings.')
+        hint = PerfAdapter._api_error_hint(log_line)
+        assert "HTTP 429" in hint and "余额不足" in hint
         assert "Please check" not in hint
         assert PerfAdapter._api_error_hint("no error here") == ""
 

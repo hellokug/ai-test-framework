@@ -59,6 +59,12 @@ TTFT/TPOT/ITL/吞吐原生分档），aite 负责编排与统一入库——不�
 ``number``）时 number 自动放大安全上限（防默认条数提前结束），否则缺省 8。
 中途熔断上游不支持（SLA 档间判定），backlog。
 
+连接预检：默认跳过 evalscope 的连接预检（``--no-test-connection``）——预检把
+429/402 等服务端拒绝当 4xx 配置错误直接判死进程（exit 1 → 任务失败），而那是
+请求级失败，应由统计承载（成功率 0%，逐请求响应码分布见详情页响应码图）；
+``no_test_connection: false`` 显式换回预检快速失败（仅连接级错误 DNS/拒连
+才有预检价值，服务端 HTTP 状态不应拦截）。
+
 **停止（两段式，任务域 ToolRunControl 通道）**：
 
 - 立即停止（``cancel_event``）：监督循环写协停请求文件，wrapper（
@@ -543,7 +549,10 @@ def _assemble_args(cfg: dict, *, url: str, model: str, api_key: str,
     if cfg.get("apply_chat_template") is not None:
         args.append("--apply-chat-template" if cfg["apply_chat_template"]
                     else "--no-apply-chat-template")
-    if cfg.get("no_test_connection"):
+    # 连接预检默认跳过：evalscope 预检把 429/402 等服务端拒绝当 4xx 配置错误
+    # 直接判死进程（exit 1 → 任务失败）；跳过后失败请求照常跑完进统计
+    # （成功率 0%，逐请求响应码分布见详情页响应码图）；显式 false 换回预检。
+    if cfg.get("no_test_connection", True):   # RISK: 默认值变更——服务端拒绝/配错 URL 不再快速失败，整场跑完以 0% 成功率呈现
         args.append("--no-test-connection")
     return args + probe_args
 
@@ -1186,8 +1195,8 @@ class PerfAdapter(ToolAdapter):
         if not hits:
             return ""
         code, msg = hits[-1]
-        msg = re.sub(r"\s*Please check your --url and --api settings\.?$", "",
-                     msg.strip())
+        # 剥掉 evalscope 提示语尾巴（1.12 起带 --model 前缀，泛化匹配）
+        msg = re.sub(r"\s*Please check your .+settings\.?$", "", msg.strip())
         return f"服务端拒绝（HTTP {code}）——{msg[:200]}。"
 
     def collect(self, req: ToolRunRequest,
