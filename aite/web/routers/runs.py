@@ -198,18 +198,22 @@ async def run_samples(run_id: str, state: Any = Depends(get_state),
 
 
 @router.get("/runs/{run_id}/logs")
-async def run_logs(run_id: str, state: Any = Depends(get_state)):
-    """执行日志（四域通用）：读 run.details.work_dir/logs/*.log 全文（尾部截断）。
+async def run_logs(run_id: str, scope: str = "logs", state: Any = Depends(get_state)):
+    """执行日志/产物（四域通用）：读 run.details.work_dir 下文件全文（尾部截断）。
 
-    pytest 域逐场景一个 log（场景 subprocess 结束即落盘）；evalscope/perf/
-    locust 同目录同口径。「场景启动前」fail-fast 的 run（如 spec 校验失败）
-    无日志文件 → 200 空 items，报错文本看任务详情错误横幅；极旧运行无
-    work_dir → 404。
+    scope=logs（缺省，旧口径）：仅 logs/*.log 执行日志——pytest 域逐场景一个
+    log（场景 subprocess 结束即落盘），evalscope/perf/locust 同目录同口径；
+    scope=all：work_dir 一层全产物分型（logs/junit/results/根目录散文件/其余
+    子目录），items 带 group 供前端分节渲染。「场景启动前」fail-fast 的 run
+    （如 spec 校验失败）无产物 → 200 空 items，报错文本看任务详情错误横幅；
+    极旧运行无 work_dir → 404。
     """
+    if scope not in ("logs", "all"):
+        raise HTTPException(422, "scope 仅支持 logs | all")
     run = await state.repo.get_run(run_id)
     if not run:
         raise HTTPException(404, "run not found")
-    data = load_run_logs(run)
+    data = load_run_logs(run, scope=scope)
     if data is None:
         raise HTTPException(404, "no work_dir for this run")
     data["run_id"] = run_id

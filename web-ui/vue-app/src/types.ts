@@ -203,12 +203,16 @@ export interface RunRecord {
   } & Record<string, unknown>;
 }
 
-/** GET /runs/{id}/logs：四域执行日志（work_dir/logs/*.log，超 200KB 留尾部并标注） */
+/** GET /runs/{id}/logs：执行日志/产物（单文件超 200KB 留尾部并标注）。
+ * scope=logs 只有 logs 组；scope=all 收 work_dir 一层全产物并标 group */
 export interface RunLogFile {
   name: string;
   path: string;
   size: number;
   content: string;
+  /** 产物分组：logs（执行日志）/ junit（报告）/ results（用例原始留痕）/
+   * root（根目录散文件）/ 其余子目录名 */
+  group?: string;
 }
 
 export interface RunLogs {

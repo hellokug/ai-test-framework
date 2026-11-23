@@ -1,8 +1,10 @@
 """GET /runs/{id}/logs 执行日志端点集成测试（四域通用）。
 
 pytest 逐场景 stdout/stderr 落 work_dir/logs/*.log；evalscope/perf/locust 同
-目录同口径。「场景启动前」fail-fast 的 run 无日志文件 → 200 空 items（错误
-文本由任务详情错误横幅兜底）；极旧运行无 work_dir → 404。
+目录同口径。scope=logs（缺省）只收执行日志；scope=all 收 work_dir 一层全
+产物（logs/junit/results/根目录散文件），items 带 group。「场景启动前」
+fail-fast 的 run 无产物 → 200 空 items（错误文本由任务详情错误横幅兜底）；
+极旧运行无 work_dir → 404。
 """
 
 import asyncio
@@ -16,12 +18,17 @@ from aite.storage.repositories import SqlAlchemyRepository
 
 @pytest.fixture()
 def seeded(tmp_path):
-    """种四个 run：双场景日志 / 200KB+ 大日志（截断）/ 无 logs 目录 / 无 work_dir。"""
+    """种四个 run：双场景日志+全产物 / 200KB+ 大日志（截断）/ 无 logs 目录 / 无 work_dir。"""
     work_dir = tmp_path / "work"
     logs = work_dir / "logs"
     logs.mkdir(parents=True)
     (logs / "s1_chat.log").write_text("场景 s1_chat 日志\n第二行\n", encoding="utf-8")
     (logs / "s2_json.log").write_text("PASS\n", encoding="utf-8")
+    (work_dir / "junit").mkdir()
+    (work_dir / "junit" / "s1_chat.xml").write_text("<testsuite/>", encoding="utf-8")
+    (work_dir / "results").mkdir()
+    (work_dir / "results" / "s1_chat.jsonl").write_text('{"external_key": "TC_1"}\n', encoding="utf-8")
+    (work_dir / "run_state.json").write_text("{}", encoding="utf-8")
     big_dir = tmp_path / "big" / "logs"
     big_dir.mkdir(parents=True)
     big = big_dir / "big.log"
@@ -83,6 +90,26 @@ class TestRunLogsApi:
         resp = client.get(f"/api/v1/runs/{fail_id}/logs")
         assert resp.status_code == 200
         assert resp.json()["items"] == []
+        # scope=all 同口径：无任何产物 → 空 items（fail-fast 本来就没跑起来）
+        assert client.get(f"/api/v1/runs/{fail_id}/logs",
+                          params={"scope": "all"}).json()["items"] == []
+
+    def test_scope_all_groups_and_order(self, seeded):
+        """scope=all 收全产物并按 logs→junit→results→root 分组排序，items 带 group。"""
+        client, run_id, *_ = seeded
+        data = client.get(f"/api/v1/runs/{run_id}/logs", params={"scope": "all"}).json()
+        groups = [i["group"] for i in data["items"]]
+        names = [i["name"] for i in data["items"]]
+        assert groups == ["logs", "logs", "junit", "results", "root"]
+        assert names == ["s1_chat.log", "s2_json.log", "s1_chat.xml",
+                         "s1_chat.jsonl", "run_state.json"]
+        assert data["items"][0]["content"].startswith("场景 s1_chat 日志")
+        assert data["items"][-1]["path"].endswith("run_state.json")
+
+    def test_bad_scope_422(self, seeded):
+        client, run_id, *_ = seeded
+        assert client.get(f"/api/v1/runs/{run_id}/logs",
+                          params={"scope": "nope"}).status_code == 422
 
     def test_run_without_workdir_404(self, seeded):
         client, _, _, _, bare_id = seeded

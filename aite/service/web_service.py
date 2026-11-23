@@ -264,21 +264,37 @@ def load_run_samples(run: dict, *, limit: int = 200, offset: int = 0,
             "datasets": sorted({r["dataset"] for r in rows})}
 
 
-def load_run_logs(run: dict, *, max_bytes: int = 200_000) -> dict | None:
-    """读 run.details.work_dir/logs/*.log（四域通用执行日志）。
+def load_run_logs(run: dict, *, scope: str = "logs", max_bytes: int = 200_000) -> dict | None:
+    """读 run.details.work_dir 执行日志/产物（四域通用），按 group 分型。
 
-    返回 {items: [{name, path, size, content}], work_dir}：content 为日志全文
-    （超 max_bytes 从头截断只留尾部并标注——诊断看尾部足够，pytest 场景日志
-    通常几 KB～几百 KB）。run 无 work_dir 返回 None（404 语义由路由定——极旧
-    运行无 details）；logs 目录不存在/为空返回空 items（200：build_config 等
-    「场景启动前」fail-fast 的 run 本来就没有场景日志，报错文本走任务详情
-    错误横幅）。单个坏文件读取失败跳过，不拖垮其余。
+    scope="logs"（缺省，兼容旧口径）：只收 logs/*.log 执行日志，group 恒为
+    "logs"。scope="all"：work_dir 一层全产物分型——logs/（执行日志）、
+    junit/（junit 报告）、results/（用例原始留痕）、根目录散文件（run_state.json
+    等，组 root）、其余子目录以目录名为组兜底；只走一层不递归。
+
+    返回 {items: [{name, path, size, content, group}], work_dir}：content 为
+    文件全文（超 max_bytes 从头截断只留尾部并标注——诊断看尾部足够）。run 无
+    work_dir 返回 None（404 语义由路由定——极旧运行无 details）；目录不存在/
+    为空返回空 items（200：「场景启动前」fail-fast 的 run 本来就没有产物，
+    报错文本走任务详情错误横幅）。单个坏文件读取失败跳过，不拖垮其余。
     """
     work_dir = (run.get("details") or {}).get("work_dir")
     if not work_dir:
         return None
+    root = Path(work_dir)
+    picked: list[tuple[str, Path]] = []
+    if scope == "all":
+        for p in sorted(root.iterdir()):
+            if p.is_dir():
+                picked.extend((p.name, f) for f in sorted(p.iterdir()) if f.is_file())
+            elif p.is_file():
+                picked.append(("root", p))
+    else:
+        picked = [("logs", p) for p in sorted(root.glob("logs/*.log"))]
+    rank = {"logs": 0, "junit": 1, "results": 2, "root": 3}
+    picked.sort(key=lambda t: (rank.get(t[0], 9), t[0], t[1].name))
     items: list[dict] = []
-    for p in sorted(Path(work_dir).glob("logs/*.log")):
+    for group, p in picked:
         try:
             raw = p.read_bytes()
         except OSError:
@@ -290,7 +306,7 @@ def load_run_logs(run: dict, *, max_bytes: int = 200_000) -> dict | None:
             content = (f"（日志 {size} 字节，超过 {max_bytes}，仅保留尾部）\n"
                        + raw[-max_bytes:].decode("utf-8", errors="replace"))
         items.append({"name": p.name, "path": str(p), "size": size,
-                      "content": content})
+                      "content": content, "group": group})
     return {"items": items, "work_dir": str(work_dir)}
 
 
