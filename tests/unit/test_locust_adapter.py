@@ -113,6 +113,18 @@ class TestBuildConfig:
             with pytest.raises(ValueError, match=err):
                 LocustAdapter().build_config(make_request(perf=perf))
 
+    def test_custom_json_merges_into_extra_body(self):
+        # 表单兜底透传（v2 扩展参数卡）：custom_json 合并进请求体，同键覆盖 extra_body
+        cfg = LocustAdapter().build_config(make_request(
+            perf={"prompt": "p", "parallel": [4], "duration": 60,
+                  "extra_body": {"min_tokens": 4},
+                  "custom_json": {"ignore_eos": True, "min_tokens": 8}}))
+        assert cfg["extra_body"] == {"min_tokens": 8, "ignore_eos": True}
+        with pytest.raises(ValueError, match="custom_json"):
+            LocustAdapter().build_config(make_request(
+                perf={"prompt": "p", "parallel": [4], "duration": 60,
+                      "custom_json": "x"}))
+
     def test_validation_errors(self):
         cases = [
             ({"prompt": "p", "parallel": [4]}, "时长"),               # 缺时长

@@ -23,6 +23,9 @@ TTFT/TPOT/ITL/吞吐原生分档），aite 负责编排与统一入库——不�
 ``repetition_penalty`` / ``seed`` / ``stop``（标量或数组）/
 ``query_template``（请求体 JSON 模板，``messages`` 由负载填充，``@file``
 引用文件）/ ``apply_chat_template``（bool；chat 与 completions 端点二选）。
+``custom_json``：表单兜底透传（对象，键 snake → ``--kebab`` CLI 旗标，
+值标量/标量数组/bool；展开在显式旗标之后，同键兜底覆盖，见
+``expand_extra_flags``）。
 
 **模式**（``perf.mode`` 四选一；省略 = 兼容直配 ``parallel``/``number``）：
 
@@ -109,7 +112,9 @@ from aite.tools.perf_common import (
     DEFAULT_TIMEOUT,
     DURATION_DRIVEN_NUMBER_CAP,
     append_metric_rows,
+    attach_threshold_verdict,
     dataset_output_tokens,
+    expand_extra_flags,
     expand_gradient,
     export_prompts,
     generate_synthetic_prompts,
@@ -554,6 +559,8 @@ def _assemble_args(cfg: dict, *, url: str, model: str, api_key: str,
     # （成功率 0%，逐请求响应码分布见详情页响应码图）；显式 false 换回预检。
     if cfg.get("no_test_connection", True):   # RISK: 默认值变更——服务端拒绝/配错 URL 不再快速失败，整场跑完以 0% 成功率呈现
         args.append("--no-test-connection")
+    # custom_json 兜底透传：展开在显式旗标之后（同键兜底覆盖语义）
+    args += expand_extra_flags(cfg)
     return args + probe_args
 
 
@@ -1220,13 +1227,17 @@ class PerfAdapter(ToolAdapter):
         level_points, min_raw, max_raw = _level_timeseries_points(grouped, bucket)
         epoch_base = (time.time() - max_raw - 1.0) if max_raw else 0.0
 
+        level_metrics: list[tuple[dict, int]] = []
         for label, items in sorted(grouped.items(), key=_level_sort_key):
             metrics, total = _level_metrics(items)
+            level_metrics.append((metrics, total))
             append_metric_rows(out.rows, req.metric_thresholds, label,
-                               metrics, total)
+                               metrics, total, rules=req.metric_rules)
             tps = metrics.get("output_tps")
             if tps is not None:
                 out.raw_score[label] = float(tps)
+        # 低代码阈值规则组：overall 加权图上判 and/or/! 结论（result.perf 持久化）
+        attach_threshold_verdict(out, req.metric_rules, level_metrics)
         for label, users, points, raw_t0 in level_points:
             for pt in points:
                 pt["ts"] = round(epoch_base + raw_t0 + pt["t"], 3)

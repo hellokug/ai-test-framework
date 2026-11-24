@@ -22,8 +22,9 @@ evalscope-perf 的分工：后者 LLM 原生指标（TPOT/ITL/吞吐分档）更
   ``arrival``：到达模型
   poisson（泊松到达）/spike（浪涌）/custom（自定义 QPS 曲线，现网流量形状）
   ——全局节拍器接管限速，并发数退化为在途上限；``extra_body``：请求体扩展
-  （vLLM ignore_eos/min_tokens 定长输出等）；``number`` 对 locust 无语义，
-  配了忽略
+  （vLLM ignore_eos/min_tokens 定长输出等）；``custom_json``：表单兜底透传
+  （对象，合并进请求体 extra_body，同键 custom_json 覆盖）；``number`` 对
+  locust 无语义，配了忽略
 
 **采集通道（全部走 jsonl 文件，不经 locust stats）**：每档一个
 ``locust_uN_metrics.jsonl``，每请求一条 {t, ok, error?, latency_ms, ttft_ms,
@@ -49,6 +50,7 @@ from aite.tools.base import (
 )
 from aite.tools.perf_common import (
     append_metric_rows,
+    attach_threshold_verdict,
     export_prompts,
     generate_synthetic_prompts,
     resolve_durations,
@@ -326,6 +328,13 @@ class LocustAdapter(ToolAdapter):
         if not isinstance(extra_body, dict):
             raise ValueError("perf.extra_body 须为对象（合并进请求体，"
                              "如 vLLM 的 {min_tokens, ignore_eos} 定长输出）")
+        custom_json = cfg.get("custom_json")
+        if custom_json is not None:
+            # 表单兜底透传（v2 表单扩展参数卡）：合并进请求体，同键覆盖 extra_body
+            if not isinstance(custom_json, dict):
+                raise ValueError("perf.custom_json 须为对象"
+                                 "（locust 引擎兜底 = 合并进请求体）")
+            extra_body = {**extra_body, **custom_json}
 
         spawn_rate = cfg.get("spawn_rate")
         output_dir = req.work_dir / "locust_raw"
@@ -492,15 +501,20 @@ class LocustAdapter(ToolAdapter):
             raise RuntimeError(f"未找到压测产出（{cfg['output_dir']}/locust_u*_metrics.jsonl），"
                                "查看 logs/locust.log")
         all_recs: list[dict] = []
+        level_metrics: list[tuple[dict, int]] = []
         for mf in metrics_files:
             # 档名 locust_u<users> 或重复档消歧 locust_u<users>_<执行序>
             stem = mf.name[len("locust_u"):-len("_metrics.jsonl")]
             users = int(stem.partition("_")[0])
             label = "locust:u" + stem.replace("_", "#")
             recs = self._read_recs(mf)
-            self._collect_level(req, out, recs, label)
+            metrics = self._collect_level(req, out, recs, label)
             self._collect_failures(out, recs, label)
+            if metrics is not None:
+                level_metrics.append((metrics, len(recs)))
             all_recs.extend({**r, "users": users} for r in recs)
+        # 低代码阈值规则组：overall 图上判 and/or/! 结论（result.perf 持久化）
+        attach_threshold_verdict(out, req.metric_rules, level_metrics)
 
         # ---- 秒级时序（请求完成时刻 epoch → 1s 桶）----
         series, combined = self._series_from_recs(all_recs)
@@ -533,11 +547,11 @@ class LocustAdapter(ToolAdapter):
         return recs
 
     def _collect_level(self, req: ToolRunRequest, out: ToolRunResult,
-                       recs: list[dict], label: str) -> None:
-        """单档 metrics jsonl → 指标行（全部请求级样本聚合，宁缺毋错）。"""
+                       recs: list[dict], label: str) -> dict | None:
+        """单档 metrics jsonl → 指标行，返回档级指标图（无请求记录时 None）。"""
         if not recs:
             logger.warning("locust %s: 无请求记录，跳过", label)
-            return
+            return None
         ok_recs = [r for r in recs if r.get("ok")]
         share = self._buffered_share(ok_recs)
         if share >= 0.9:
@@ -563,9 +577,10 @@ class LocustAdapter(ToolAdapter):
 
         metrics = self._aggregate_request_metrics(ok_recs, recs)
         append_metric_rows(out.rows, req.metric_thresholds, label,
-                           metrics, len(recs))
+                           metrics, len(recs), rules=req.metric_rules)
         if metrics.get("qps") is not None:
             out.raw_score[label] = metrics["qps"]
+        return metrics
 
     def _aggregate_request_metrics(self, ok_recs: list[dict],
                                    recs: list[dict]) -> dict:

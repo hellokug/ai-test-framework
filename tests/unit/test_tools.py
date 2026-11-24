@@ -330,6 +330,35 @@ class TestToolSuiteParsing:
             parse_tool_suite({"engine": "evalscope",
                               "tools": {"datasets": ["aime26"], "judge": "deepseek"}})
 
+    def test_parse_metric_rules_list_shape(self):
+        # 低代码阈值规则组（压测 v2 表单产物）：列表形状归一化进 req.metric_rules
+        req, _ = parse_tool_suite({"engine": "evalscope-perf",
+                                   "perf": {"prompt": "p"},
+                                   "tools": {"metric_thresholds": [
+                                       {"metric": "ttft_p95_ms", "op": "<",
+                                        "value": 800, "join": "and"},
+                                       {"metric": "qps", "op": ">=",
+                                        "value": 5, "not": True}]}})
+        assert req.metric_rules == [
+            {"metric": "ttft_p95_ms", "op": "<", "value": 800.0, "join": "and"},
+            {"metric": "qps", "op": ">=", "value": 5.0, "not": True}]
+        assert req.metric_thresholds == {}   # 列表形状不再进 dict 阈值
+
+    def test_parse_metric_rules_rejected_off_perf(self):
+        # 非压测引擎显式拒绝（原则 9：静默忽略会误导）
+        with pytest.raises(ValueError, match="仅压测域"):
+            parse_tool_suite({"engine": "evalscope",
+                              "tools": {"datasets": ["mmlu"],
+                                        "metric_thresholds": [
+                                            {"metric": "acc", "op": ">=",
+                                             "value": 0.5}]}})
+
+    def test_parse_metric_rules_bad_shape(self):
+        with pytest.raises(ValueError, match="op"):
+            parse_tool_suite({"engine": "evalscope-perf", "perf": {"prompt": "p"},
+                              "tools": {"metric_thresholds": [
+                                  {"metric": "x", "op": ">", "value": 1}]}})
+
     def test_parse_resume_reuses_latest_dir(self, tmp_path):
         """断点续推：resume=true 复用最新历史输出目录（时间戳名排序即时序）。"""
         base = tmp_path / "reports" / "tool" / "evalscope" / "aa_lcr"

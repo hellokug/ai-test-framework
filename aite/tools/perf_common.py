@@ -15,11 +15,12 @@ from __future__ import annotations
 
 import csv
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from aite.tools.base import ToolMetricRow
+from aite.tools.base import ToolMetricRow, ToolRunResult
 
 DEFAULT_TIMEOUT = 3600                 # 整场压测总超时（秒），extra.timeout 可覆盖
 DURATION_DRIVEN_NUMBER_CAP = 1_000_000  # 时长驱动安全上限（先到为准，防默认条数提前结束）
@@ -336,23 +337,189 @@ def generate_synthetic_prompts(count: int, prompt_length: int) -> list[str]:
 
 
 def append_metric_rows(rows: list[ToolMetricRow], thresholds: dict,
-                       label: str, metrics: dict, total: int) -> None:
+                       label: str, metrics: dict, total: int,
+                       rules: list[dict] | None = None) -> None:
     """档级指标 → ToolMetricRow 追加（两压测适配器共享的发射逻辑）。
 
     value 为 None 跳过（宁缺毋错）；thresholds 未配的指标 passed=None（仅
     记录不判定）；方向按 LOWER_IS_BETTER（<=），其余 >=。
+
+    rules（低代码阈值规则，tools.metric_thresholds 列表形状）配置时：命中
+    规则的指标按显式 op（>= / <）判定并发规则行（一条规则一行，同指标多条
+    规则即区间判定各发一行），未命中的指标照旧发普通行——值记录覆盖不变。
     """
+    rule_map: dict[str, list[dict]] = {}
+    if rules:
+        for rule in rules:
+            rule_map.setdefault(rule["metric"], []).append(rule)
     for name, value in metrics.items():
         if value is None:
             continue
-        thr = thresholds.get(name)
-        higher = name not in LOWER_IS_BETTER
-        rows.append(ToolMetricRow(
-            dataset=label, metric=name, value=float(value), count=total,
-            threshold=thr, higher_is_better=higher,
-            passed=((float(value) >= thr) if higher
-                    else (float(value) <= thr)) if thr is not None else None,
-        ))
+        hit = rule_map.get(name)
+        if hit is None:
+            thr = thresholds.get(name)
+            higher = name not in LOWER_IS_BETTER
+            rows.append(ToolMetricRow(
+                dataset=label, metric=name, value=float(value), count=total,
+                threshold=thr, higher_is_better=higher,
+                passed=((float(value) >= thr) if higher
+                        else (float(value) <= thr)) if thr is not None else None,
+            ))
+            continue
+        for rule in hit:   # 显式 op 判定（等于边界按 op 精确区分 >= 与 <）
+            observed = float(value)
+            cond = (observed >= rule["value"] if rule["op"] == ">="
+                    else observed < rule["value"])
+            rows.append(ToolMetricRow(
+                dataset=label, metric=name, value=observed, count=total,
+                threshold=rule["value"], passed=cond,
+                higher_is_better=(rule["op"] == ">="),
+            ))
+
+
+# ---- 低代码阈值规则 + custom_json 兜底透传（v2 表单，两适配器共用）----
+
+RULE_OPS = (">=", "<")
+RULE_JOINS = ("and", "or")
+_EXTRA_KEY_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+
+
+def validate_metric_rules(raw: Any) -> list[dict]:
+    """tools.metric_thresholds 列表形状 → 归一化规则列表（创建/运行前校验）。
+
+    每条 {metric, op, value, not?, join?}：op ∈ {">=", "<"}；not（表单的 !）
+    逐条取反；join 是本行与下一行的连接符（"and" / "or"，首行的 join 忽略）。
+    """
+    if not isinstance(raw, list) or not raw:
+        raise ValueError("阈值规则须为非空数组（低代码行编译产物）")
+    rules: list[dict] = []
+    for i, item in enumerate(raw, 1):
+        if not isinstance(item, dict):
+            raise ValueError(f"阈值规则第 {i} 条须为对象")
+        metric = str(item.get("metric") or "").strip()
+        if not metric:
+            raise ValueError(f"阈值规则第 {i} 条缺 metric（指标名）")
+        op = item.get("op")
+        if op not in RULE_OPS:
+            raise ValueError(f"阈值规则第 {i} 条（{metric}）op 须为 "
+                             f"{' / '.join(RULE_OPS)}，得到 {op!r}")
+        value = item.get("value")
+        if (not isinstance(value, (int, float)) or isinstance(value, bool)
+                or value != value or value in (float("inf"), float("-inf"))):
+            raise ValueError(f"阈值规则第 {i} 条（{metric}）value 须为有限数字")
+        rule: dict = {"metric": metric, "op": op, "value": float(value)}
+        if item.get("not"):
+            rule["not"] = True
+        join = item.get("join")
+        if join is not None:
+            if join not in RULE_JOINS:
+                raise ValueError(f"阈值规则第 {i} 条（{metric}）join 须为 "
+                                 f"{' / '.join(RULE_JOINS)}，得到 {join!r}")
+            rule["join"] = join
+        rules.append(rule)
+    return rules
+
+
+def eval_metric_rules(rules: list[dict],
+                      metrics: dict) -> tuple[bool | None, list[dict]]:
+    """阈值规则组 × 指标图 → (整组结论, 逐条观测明细)。
+
+    逐条 cond = observed OP value（等于边界按 op 精确区分）；not 取反该条；
+    and/or 从左到右结合（低代码行语义，不引入括号/优先级）；任一指标缺失
+    （None）→ 整组记 None（宁缺毋错——缺数据不误判，详情页显示「未判定」）。
+    明细 [{metric, op, value, observed, cond, not}] 供详情页逐条展示。
+    """
+    detail: list[dict] = []
+    result: bool | None = None
+    for i, rule in enumerate(rules, 1):
+        observed = metrics.get(rule["metric"])
+        cond: bool | None = None
+        if observed is not None:
+            cond = (float(observed) >= rule["value"] if rule["op"] == ">="
+                    else float(observed) < rule["value"])
+            if rule.get("not"):
+                cond = not cond
+        if cond is None:   # 缺指标：整组不判定，明细保留该条（observed=None）供展示
+            detail.append({"metric": rule["metric"], "op": rule["op"],
+                           "value": rule["value"], "observed": None,
+                           "cond": None, "not": bool(rule.get("not"))})
+            return None, detail
+        result = cond if result is None else (
+            (result and cond) if rules[i - 1].get("join", "and") == "and"
+            else (result or cond))
+        detail.append({"metric": rule["metric"], "op": rule["op"],
+                       "value": rule["value"], "observed": observed,
+                       "cond": cond, "not": bool(rule.get("not"))})
+    return result, detail
+
+
+def overall_metrics_map(level_metrics: list[tuple[dict, int]]) -> dict:
+    """各档 (指标图, 条数) → count 加权平均的 overall 指标图（规则判定输入）。"""
+    total = sum(c for _m, c in level_metrics)
+    if not total:
+        return {}
+    keys: set[str] = set()
+    for m, _c in level_metrics:
+        keys.update(k for k, v in m.items() if v is not None)
+    return {k: round(sum(m[k] * c for m, c in level_metrics
+                         if m.get(k) is not None)
+                     / sum(c for m, c in level_metrics
+                           if m.get(k) is not None), 4)
+            for k in keys}
+
+
+def attach_threshold_verdict(out: ToolRunResult, rules: list[dict],
+                             level_metrics: list[tuple[dict, int]]) -> None:
+    """overall 指标图上判定低代码阈值规则组，结论落 out.perf["threshold_verdict"]。
+
+    经 persist_tool_result 随 result.perf 持久化（详情页整组结论卡数据源）。
+    rules 未配不写字段（= 仅记录无判定的现状口径）；配置了但指标缺失 →
+    verdict="unset"（宁缺毋错）。逐档指标行仍由 append_metric_rows(rules=…)
+    按显式 op 发射，这里是整组 and/or/! 的最终结论。
+    """
+    if not rules:
+        return
+    verdict, detail = eval_metric_rules(rules, overall_metrics_map(level_metrics))
+    out.perf["threshold_verdict"] = {
+        "verdict": "unset" if verdict is None else ("pass" if verdict else "fail"),
+        "rules": detail,
+    }
+
+
+def expand_extra_flags(cfg: dict) -> list[str]:
+    """perf.custom_json 兜底透传 → evalscope perf CLI 旗标（仅 evalscope-perf）。
+
+    键 snake_case → --kebab-case；值规则：bool true = 裸旗标（false = 略过）、
+    list = 逐项重复旗标、标量 = 单值；dict/嵌套值不可命令行表达 → 显式报错。
+    键正则白名单（^[a-z][a-z0-9_]*$）拒绝 CLI 注入（如 "--outputs-dir" /
+    含空格键）。展开结果追加在显式映射旗标之后——同键 argparse 后值生效，
+    custom_json 即兜底覆盖语义（表单 tooltip 同口径）。
+    """
+    extra = cfg.get("custom_json")
+    if extra is None:
+        return []
+    if not isinstance(extra, dict):
+        raise ValueError("perf.custom_json 须为对象（键 → evalscope perf "
+                         "CLI 参数的兜底透传）")
+    args: list[str] = []
+    for key, value in extra.items():
+        if not isinstance(key, str) or not _EXTRA_KEY_RE.match(key):
+            raise ValueError(f"perf.custom_json 键 {key!r} 不合法"
+                             "（须 snake_case 标识符，如 ignore_eos）")
+        flag = "--" + key.replace("_", "-")
+        if isinstance(value, bool):
+            if value:
+                args.append(flag)
+        elif isinstance(value, (int, float, str)):
+            args += [flag, str(value)]
+        elif isinstance(value, list) and all(
+                isinstance(v, (int, float, str)) and not isinstance(v, bool)
+                for v in value) and value:
+            args += [x for v in value for x in (flag, str(v))]
+        else:
+            raise ValueError(f"perf.custom_json.{key} 值须为标量或标量数组"
+                             "（命令行无法表达对象/空数组）")
+    return args
 
 
 def write_timeseries(out: Any, work_dir: Path, timeseries: dict) -> None:

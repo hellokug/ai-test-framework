@@ -137,6 +137,17 @@ def parse_tool_suite(raw: dict) -> tuple[ToolRunRequest, dict]:
         # 目录级缓存身份一致性另由 evalscope 侧校验兜底（不符自动降级 rerun_review）。
         work_dir = _apply_resume_policy(work_dir, resume_mode, raw)
     mt = tools_cfg.get("metric_thresholds")
+    metric_rules: list[dict] = []
+    if isinstance(mt, list):
+        # 低代码阈值规则组（压测 v2 表单产物）：列表形状校验归一化后走
+        # req.metric_rules；dict 数值与 "auto" 旧形状原样兼容不受影响。
+        # 仅压测引擎消费——其他引擎在此显式拒绝（原则 9，静默忽略会误导）
+        if raw.get("engine") not in ("evalscope-perf", "locust"):
+            raise ValueError("tools.metric_thresholds 列表形状（低代码阈值"
+                             "规则组）仅压测域（evalscope-perf / locust）支持；"
+                             "其他引擎请用 {指标: 阈值} 对象或 \"auto\"")
+        from aite.tools.perf_common import validate_metric_rules
+        metric_rules = validate_metric_rules(mt)
     cases = tools_cfg.get("cases")
     if cases is not None and (not isinstance(cases, list)
                               or not all(isinstance(c, str) and c for c in cases)):
@@ -154,6 +165,7 @@ def parse_tool_suite(raw: dict) -> tuple[ToolRunRequest, dict]:
         extra=tools_cfg.get("extra_args") or {},
         metric_thresholds=mt if isinstance(mt, dict) else {},
         auto_thresholds=(mt == "auto"),
+        metric_rules=metric_rules,
         tests_dir=tests_dir,
         cases=cases,
         perf=perf_cfg or {},

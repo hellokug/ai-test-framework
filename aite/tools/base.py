@@ -46,6 +46,7 @@ class ToolRunRequest:
     extra: dict = field(default_factory=dict)          # 透传工具原生参数
     metric_thresholds: dict[str, float] = field(default_factory=dict)
     auto_thresholds: bool = False  # metric_thresholds: auto → 按基准推荐阈值
+    metric_rules: list[dict] = field(default_factory=list)  # metric_thresholds 列表形状（低代码规则组 {metric,op,value,not,join}，仅压测域消费）
     tests_dir: str | None = None    # pytest 引擎：用户自建功能测试目录（优先于内置场景）
     cases: list[str] | None = None  # pytest 引擎：用例 id 过滤（None = 全部；单用例复现场景）
     perf: dict = field(default_factory=dict)  # evalscope-perf 引擎：压测配置（prompt/parallel/number/...）
