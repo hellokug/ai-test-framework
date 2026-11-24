@@ -1,0 +1,150 @@
+// @vitest-environment jsdom
+/** PerfFormDrawer 挂载测试（v2 表单五分区）：版本行、数据集分区两类 chips、
+ * 扩展参数行式+custom_json、阈值低代码行回填/编译（op/join/not）与 spec 落形
+ * （version/custom_json/metric_thresholds 列表形状）。api 层全打桩，
+ * 捕获 patchTask spec 断言契约。 */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { flushPromises, mount } from "@vue/test-utils";
+
+const { liveStub, mockPerf, mockF } = vi.hoisted(() => ({
+  liveStub: { value: true },
+  mockPerf: {
+    listPerfDatasets: vi.fn(async () => ({
+      count: 1,
+      items: [{ file: "ds_a.jsonl", name: "场景A", path: "", created_at: "", stats: { count: 200, shared_ratio: 0.3 } }],
+    })),
+    createTask: vi.fn(async () => ({ id: "task-new-001", status: "pending" })),
+    runTask: vi.fn(async () => ({ id: "task-new-001", status: "running" })),
+    patchTask: vi.fn(async () => ({ id: "t-12345678", status: "pending" })),
+  },
+  mockF: {
+    loadModelSources: vi.fn(async () => [
+      { key: "common:deepseek-chat", label: "deepseek-chat（预制）", target: { profile: "deepseek-chat" } },
+    ]),
+    listVersions: vi.fn(async () => ({ count: 1, items: [{ version: "v1.3.0" }] })),
+    createVersion: vi.fn(async () => ({ version: "v2.0.0" })),
+  },
+}));
+
+vi.mock("../../api/client", () => ({
+  live: liveStub,
+  ensureLive: vi.fn(async () => true),
+}));
+vi.mock("../../api/perf", () => mockPerf);
+vi.mock("../../api/functional", () => mockF);
+vi.mock("../../stores/toast", () => ({ toast: vi.fn() }));
+
+import PerfFormDrawer from "../PerfFormDrawer.vue";
+import type { Task } from "../../types";
+
+function mkTask(specOver: Record<string, unknown> = {}): Task {
+  return {
+    id: "t-12345678",
+    name: "冒烟压测",
+    status: "succeeded",
+    spec: {
+      module: "perf",
+      engine: "evalscope-perf",
+      version: "v1.3.0",
+      target: { profile: "deepseek-chat" },
+      perf: { baseline: { parallel: 8 }, dataset: "场景A", custom_json: { ignore_eos: true } },
+      tools: {
+        metric_thresholds: [
+          { metric: "ttft_p95_ms", op: "<", value: 800, join: "and" },
+          { metric: "qps", op: ">=", value: 5, not: true },
+        ],
+      },
+      ...specOver,
+    },
+  } as Task;
+}
+
+async function newDrawer(props: Record<string, unknown> = {}) {
+  const w = mount(PerfFormDrawer, { props: { mode: "new", task: null, ...props } });
+  await flushPromises(); // onMounted 的 ensureLive + 三路并行取数
+  return w;
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  liveStub.value = true;
+});
+
+describe("PerfFormDrawer 挂载（v2 五分区）", () => {
+  it("分区标题齐全：引擎与模式/基础/数据集/扩展参数/压力/阈值判定", async () => {
+    const w = await newDrawer();
+    const heads = w.findAll(".sec-head b").map((h) => h.text());
+    expect(heads).toEqual(["引擎与模式", "基础", "数据集", "扩展参数", expect.stringContaining("压力"), "阈值判定"]);
+  });
+
+  it("基础分区含版本行（下拉带全局版本 + ＋ 新版本按钮）", async () => {
+    const w = await newDrawer();
+    const labels = w.findAll(".p-label").map((l) => l.text());
+    expect(labels.some((t) => t.startsWith("版本"))).toBe(true);
+    const verSel = w.findAll("select").find((s) => s.findAll("option").some((o) => o.text() === "v1.3.0"));
+    expect(verSel).toBeTruthy();
+    expect(w.findAll("button").some((b) => b.text() === "＋ 新版本")).toBe(true);
+  });
+
+  it("数据集分区两类 chips（个人数据集/固定输出），dataset 下拉来自 /perf/datasets", async () => {
+    const w = await newDrawer();
+    const chips = w.findAll(".chips-edit .chip").map((c) => c.text());
+    expect(chips).toContain("个人数据集");
+    expect(chips).toContain("固定输出");
+    const dsSel = w.findAll("select").find((s) => s.findAll("option").some((o) => o.text().includes("场景A")));
+    expect(dsSel).toBeTruthy();
+  });
+
+  it("扩展参数行式布局：参数名标签 + ? 说明徽标 + custom_json 输入", async () => {
+    const w = await newDrawer();
+    const labels = w.findAll(".p-label").map((l) => l.text());
+    for (const key of ["temperature", "top_p", "seed", "custom_json"]) {
+      expect(labels.some((t) => t.startsWith(key))).toBe(true);
+    }
+    expect(w.findAll(".p-label .q").length).toBeGreaterThanOrEqual(10); // ? 徽标成批存在
+    expect(w.findAll("textarea").length).toBeGreaterThanOrEqual(1); // custom_json 兜底
+  });
+
+  it("阈值判定：edit 态列表形状回填（指标/op/not 还原）", async () => {
+    const w = await newDrawer({ mode: "edit", task: mkTask() });
+    const metricInputs = w.findAll("input[list]");
+    expect(metricInputs.length).toBe(2); // 两行规则指标（baseline 模式无 SLA 输入）
+    expect((metricInputs[0].element as HTMLInputElement).value).toBe("ttft_p95_ms");
+    expect((metricInputs[1].element as HTMLInputElement).value).toBe("qps");
+    const ops = w.findAll("select").map((s) => (s.element as HTMLSelectElement).value);
+    expect(ops).toContain("<");
+    expect(w.findAll(".chip").some((c) => c.text() === "!" && c.classes().includes("on"))).toBe(true); // 第二行 not
+  });
+
+  it("阈值行回填再编译进 spec：列表形状 + version + custom_json 原样保真", async () => {
+    const w = await newDrawer({
+      mode: "edit",
+      task: mkTask({
+        version: "v9.9",
+        tools: { metric_thresholds: [{ metric: "error_rate", op: "<", value: 0.02 }] },
+      }),
+    });
+    await w.findAll("input[list]")[0].setValue("ttft_p95_ms");
+    await w.findAll("button").find((b) => b.text() === "保存配置")!.trigger("click");
+    await flushPromises();
+    expect(mockPerf.patchTask).toHaveBeenCalledTimes(1);
+    const [, body] = mockPerf.patchTask.mock.calls[0] as unknown as [string, { spec: Record<string, any> }];
+    const spec = body.spec;
+    expect(spec.version).toBe("v9.9");
+    expect(spec.perf.custom_json).toEqual({ ignore_eos: true });
+    expect(spec.tools.metric_thresholds).toEqual([{ metric: "ttft_p95_ms", op: "<", value: 0.02 }]);
+  });
+
+  it("阈值行成对校验：只填指标不填阈值 → 不发起请求", async () => {
+    const w = await newDrawer({
+      mode: "edit",
+      task: mkTask({ tools: { metric_thresholds: [{ metric: "ttft_p95_ms", op: "<", value: 800 }] } }),
+    });
+    const row = w.findAll(".p-row").find((r) => r.find("input[list]").exists());
+    const valInput = row!.findAll("input").find((i) => i.attributes("list") === undefined);
+    await valInput!.setValue("");
+    await w.findAll("button").find((b) => b.text() === "保存配置")!.trigger("click");
+    await flushPromises();
+    expect(mockPerf.patchTask).not.toHaveBeenCalled();
+  });
+});

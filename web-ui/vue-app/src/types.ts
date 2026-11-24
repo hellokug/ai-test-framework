@@ -42,6 +42,16 @@ export interface TargetSpec {
   api_key_env?: string;
 }
 
+/** 低代码阈值规则（tools.metric_thresholds 列表形状，仅压测域消费；
+ * join = 本行与下一行的连接符，not = 取反该条；后端 parse 于 aite/tools/__init__.py） */
+export interface PerfThresholdRule {
+  metric: string;
+  op: ">=" | "<";
+  value: number;
+  not?: boolean;
+  join?: "and" | "or";
+}
+
 export interface TaskSpec {
   module?: string;
   engine?: string;
@@ -61,7 +71,7 @@ export interface TaskSpec {
     cases?: string[];
     limit_per_subset?: number;
     resume?: string;
-    metric_thresholds?: Record<string, number> | "auto";
+    metric_thresholds?: Record<string, number> | "auto" | PerfThresholdRule[];
     judge?: { profile?: string; prompt_template?: string } & Record<string, unknown>;
   } & Record<string, unknown>;
   [key: string]: unknown;

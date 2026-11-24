@@ -1,15 +1,23 @@
 <script setup lang="ts">
-/** 新建/编辑压测抽屉（对齐 v1 newTaskDrawer + papiCollectSpec/papiFillSpec）：
- * 引擎（evalscope-perf/locust）× 模式（baseline/ramp/probe/soak，probe 对齐 SLA 契约）
- * × 负载（数据集 | synthetic 三项）+ 生成采样参数 + 模式压力字段 + 引擎附加 +
- * 强停分钟 + 阈值 JSON + 目标模型。edit 态原 spec 回填、未知键保留。 */
+/** 新建/编辑压测抽屉（v2 表单，对齐 owner 5 点反馈）：
+ * 基础（任务名/目标模型/版本）× 引擎与模式（baseline/ramp/probe/soak）
+ * × 数据集（个人数据集 | 固定输出）+ 扩展参数（行式说明 + custom_json 兜底）
+ * + 模式压力字段（行式，枚举走筛选框）+ 阈值判定低代码规则组（指标×op×值，
+ * and/or/! 组合）。edit 态原 spec 回填、未知键保留；旧 dict 阈值回填按方向
+ * 表副本（LOWER_IS_BETTER）推断 op。 */
 import { computed, onMounted, reactive, ref } from "vue";
 import { ensureLive, live } from "../api/client";
 import * as P from "../api/perf";
 import * as F from "../api/functional";
 import { mockPerfDatasets } from "../data/mock";
 import { toast } from "../stores/toast";
-import type { ModelSource, PerfDataset, Task, TaskSpec, TargetSpec } from "../types";
+import {
+  LOWER_IS_BETTER,
+  PERF_METRICS,
+  emptyRuleRow,
+  type PerfThresholdRuleRow,
+} from "../utils/perfMetrics";
+import type { ModelSource, PerfDataset, PerfThresholdRule, Task, TaskSpec, TargetSpec } from "../types";
 
 const props = defineProps<{ mode: "new" | "edit"; task?: Task | null }>();
 const emit = defineEmits<{ close: []; saved: [] }>();
@@ -21,7 +29,7 @@ const ENGINES = [
 const MODES = [
   { key: "baseline", label: "基准（固定并发）" },
   { key: "ramp", label: "爬坡（from→to 梯度）" },
-  { key: "probe", label: "摸高（SLA 二分搜索）" },
+  { key: "probe", label: "摸高（SLA 二分）" },
   { key: "soak", label: "长稳（duration 驱动）" },
 ] as const;
 
@@ -35,14 +43,15 @@ const form = reactive({
   perfMode: "baseline",
   name: "",
   modelKey: "",
-  // 负载
+  version: "",
+  // 数据集（个人数据集 | 固定输出）
   loadKind: "dataset" as "dataset" | "synthetic",
   dataset: "",
   maxTokens: "",
   synCount: "",
   synLen: "",
   synOut: "",
-  // 生成/采样参数
+  // 扩展参数
   temperature: "",
   topP: "",
   topK: "",
@@ -54,6 +63,9 @@ const form = reactive({
   chatTemplate: "",
   stop: "",
   tokenizerPath: "",
+  customJson: "",
+  // 阈值判定低代码规则行
+  ruleRows: [emptyRuleRow()] as PerfThresholdRuleRow[],
   // 模式压力字段（按模式启用）
   parallel: "",
   qps: "",
@@ -74,7 +86,6 @@ const form = reactive({
   jitter: "",
   // 其他
   forceStopMinutes: "",
-  thresholds: "",
 });
 const custom = reactive({ baseUrl: "", modelName: "", keyEnv: "" });
 
@@ -103,19 +114,54 @@ function buildTarget(): TargetSpec {
   return { ...src.target };
 }
 
+/** 阈值规则行 → spec 列表形状（后端 aite/tools/perf_common.validate_metric_rules
+ * 同构校验前置）；join = 本行与下一行的连接符（末行不编译），not 即「!」 */
+function compileRules(): PerfThresholdRule[] {
+  const out: PerfThresholdRule[] = [];
+  form.ruleRows.forEach((r, idx) => {
+    const metric = r.metric.trim();
+    const raw = r.value.trim();
+    if (!metric && !raw) return; // 空行跳过
+    if (!metric || !raw) throw new Error(`阈值规则第 ${idx + 1} 行：指标与阈值需成对填写`);
+    const value = Number(raw);
+    if (Number.isNaN(value)) throw new Error(`阈值规则第 ${idx + 1} 行阈值须为数字：${raw}`);
+    const rule: PerfThresholdRule = { metric, op: r.op, value };
+    if (r.not) rule.not = true;
+    if (idx < form.ruleRows.length - 1) rule.join = r.join;
+    out.push(rule);
+  });
+  return out;
+}
+
+const rulesPreview = computed(() => {
+  const rows = form.ruleRows.filter((r) => r.metric.trim() || r.value.trim());
+  if (!rows.length) return "";
+  return JSON.stringify(rows.map((r) => {
+    const v = Number(r.value);
+    const rule: Record<string, unknown> = {
+      metric: r.metric.trim(),
+      op: r.op,
+      value: r.value.trim() !== "" && !Number.isNaN(v) ? v : r.value.trim(),
+    };
+    if (r.not) rule.not = true;
+    if (r.join === "or") rule.join = "or"; // 预览省略默认 and
+    return rule;
+  }));
+});
+
 function collectSpec(): { spec: TaskSpec; name: string } {
   const perf: Record<string, unknown> = {};
   if (form.loadKind === "dataset") {
-    if (!form.dataset) throw new Error("请选择负载数据集（或切「合成负载」）");
+    if (!form.dataset) throw new Error("请选择个人数据集（或切「固定输出」）");
     perf.dataset = form.dataset;
-    const mt = num(form.maxTokens, "max_tokens（输出长度，支持 [min, max] 区间需手写高级场景）");
+    const mt = num(form.maxTokens, "max_tokens（输出长度，区间采样手写数组进 custom_json 场景）");
     if (mt !== undefined) perf.max_tokens = mt;
   } else {
-    const count = num(form.synCount, "synthetic.count");
-    if (count === undefined) throw new Error("合成负载需填 count（生成条数）");
-    const len = num(form.synLen, "synthetic.prompt_length");
+    const count = num(form.synCount, "生成条数 count");
+    if (count === undefined) throw new Error("固定输出需填生成条数（count）");
+    const len = num(form.synLen, "输入长度 prompt_length");
     perf.synthetic = { count, ...(len !== undefined ? { prompt_length: len } : {}) };
-    const out = num(form.synOut, "max_tokens");
+    const out = num(form.synOut, "输出长度 max_tokens");
     if (out !== undefined) perf.max_tokens = out;
   }
   const optNum = (v: string, key: string, o?: Parameters<typeof num>[2]) => {
@@ -133,6 +179,18 @@ function collectSpec(): { spec: TaskSpec; name: string } {
   if (form.chatTemplate) perf.apply_chat_template = form.chatTemplate === "true";
   if (form.stop.trim()) perf.stop = form.stop.split(/[,，]/).map((s) => s.trim()).filter(Boolean);
   if (form.tokenizerPath.trim()) perf.tokenizer_path = form.tokenizerPath.trim();
+  if (form.customJson.trim()) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(form.customJson);
+    } catch (e) {
+      throw new Error(`custom_json 不是合法 JSON：${(e as Error).message}`);
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error("custom_json 须为 JSON 对象（键值兜底透传）");
+    }
+    perf.custom_json = parsed;
+  }
 
   if (form.perfMode === "baseline") {
     const parallel = num(form.parallel, "baseline.parallel");
@@ -201,13 +259,9 @@ function collectSpec(): { spec: TaskSpec; name: string } {
   const spec: TaskSpec = { module: "perf", engine: form.engine, perf: perf as never };
   spec.target = buildTarget();
   if (form.name.trim()) spec.run_name = form.name.trim();
-  if (form.thresholds.trim()) {
-    try {
-      spec.tools = { metric_thresholds: JSON.parse(form.thresholds) };
-    } catch (e) {
-      throw new Error(`阈值 JSON 不合法：${(e as Error).message}`);
-    }
-  }
+  if (form.version.trim()) spec.version = form.version.trim();
+  const rules = compileRules();
+  if (rules.length) spec.tools = { metric_thresholds: rules };
   return { spec, name: form.name.trim() };
 }
 
@@ -215,6 +269,7 @@ function fillSpec(t: Task): void {
   const spec = t.spec || {};
   const p = (spec.perf || {}) as Record<string, unknown>;
   form.name = t.name || "";
+  form.version = String(spec.version || "");
   form.engine = String(spec.engine || "evalscope-perf");
   form.perfMode = p.probe ? "probe" : p.ramp || (p.rate && typeof p.rate === "object") ? "ramp" : p.soak ? "soak" : "baseline";
   if (p.synthetic) {
@@ -240,6 +295,32 @@ function fillSpec(t: Task): void {
   form.chatTemplate = p.apply_chat_template == null ? "" : String(p.apply_chat_template);
   form.stop = str(p.stop);
   form.tokenizerPath = str(p.tokenizer_path);
+  form.customJson = p.custom_json !== undefined ? JSON.stringify(p.custom_json) : "";
+  // 阈值判定：列表形状（低代码规则）直接回填；旧 dict 数值形状按方向表副本
+  // 推断 op 转 AND 规则行（近似同判：各指标独立达标 → 全部 AND）
+  const mt = (spec.tools as Record<string, unknown> | undefined)?.metric_thresholds;
+  if (Array.isArray(mt)) {
+    form.ruleRows = mt.map((raw) => {
+      const r = (raw || {}) as Record<string, unknown>;
+      return {
+        metric: String(r.metric ?? ""),
+        op: r.op === ">=" ? (">=" as const) : ("<" as const),
+        value: String(r.value ?? ""),
+        not: !!r.not,
+        join: r.join === "or" ? ("or" as const) : ("and" as const),
+      };
+    });
+  } else if (mt && typeof mt === "object") {
+    form.ruleRows = Object.entries(mt as Record<string, number>).map(([k, v]) => ({
+      metric: k,
+      op: LOWER_IS_BETTER.has(k) ? ("<" as const) : (">=" as const),
+      value: String(v),
+      not: false,
+      join: "and" as const,
+    }));
+  } else {
+    form.ruleRows = [emptyRuleRow()];
+  }
   if (form.perfMode === "baseline" || form.perfMode === "soak") {
     form.parallel = String((p.baseline as Record<string, unknown>)?.parallel ?? (p.soak as Record<string, unknown>)?.parallel ?? "");
     form.qps = typeof p.rate === "number" ? String(p.rate) : "";
@@ -275,9 +356,6 @@ function fillSpec(t: Task): void {
     form.jitter = str(p.jitter);
   }
   form.forceStopMinutes = str(p.force_stop_minutes);
-  form.thresholds = (spec.tools as Record<string, unknown> | undefined)?.metric_thresholds
-    ? JSON.stringify((spec.tools as Record<string, unknown>).metric_thresholds)
-    : "";
   const target = spec.target;
   const hit = modelSources.value.find((s) => target?.profile && s.target.profile === target.profile);
   if (hit) {
@@ -287,6 +365,19 @@ function fillSpec(t: Task): void {
     custom.baseUrl = target?.base_url || "";
     custom.modelName = target?.model || "";
     custom.keyEnv = target?.api_key_env || "";
+  }
+}
+
+async function createVersionInline(): Promise<void> {
+  const version = (prompt("输入版本号（如 v1.3.0）：") || "").trim();
+  if (!version) return;
+  try {
+    await F.createVersion(version);
+    versions.value = [version, ...versions.value.filter((v) => v !== version)];
+    form.version = version;
+    toast(`版本已创建：${version}（「公共 · 版本管理」页可管理）`);
+  } catch (err) {
+    toast(`创建版本失败：${(err as Error).message}`, true);
   }
 }
 
@@ -360,6 +451,9 @@ async function submit(runAfter = true): Promise<void> {
         <div class="crumb">压测客户端不自研（evalscope-perf / locust）· aite 编排与统一入库 · TTFT/TPOT/ITL/吞吐分档</div>
       </div>
       <div class="d-body">
+        <datalist id="perf-metric-opts">
+          <option v-for="m in PERF_METRICS" :key="m.k" :value="m.k">{{ m.label }}</option>
+        </datalist>
         <div class="form-sec">
           <div class="sec-head"><span class="sec-num">1</span><b>引擎与模式</b></div>
           <div class="chips-edit" style="margin-bottom: 10px">
@@ -400,13 +494,23 @@ async function submit(runAfter = true): Promise<void> {
               <input v-model="custom.keyEnv" class="in mono" placeholder="api_key_env（可空）" style="max-width: 300px" />
             </div>
           </div>
+          <div class="p-row">
+            <span class="p-label">版本<i class="q" title="被测版本号标注（进 spec.version，跨域共享的版本注册表；留空不标注）">?</i></span>
+            <div class="keyrow">
+              <select v-model="form.version" class="in" style="max-width: 300px">
+                <option value="">—（不标注版本）</option>
+                <option v-for="v in versions" :key="v" :value="v">{{ v }}</option>
+              </select>
+              <button class="btn sm" type="button" title="就地创建到全局版本管理" @click="createVersionInline">＋ 新版本</button>
+            </div>
+          </div>
         </div>
 
         <div class="form-sec">
-          <div class="sec-head"><span class="sec-num">3</span><b>负载</b><small>数据集逐行取 prompt / 合成固定输入</small></div>
+          <div class="sec-head"><span class="sec-num">3</span><b>数据集</b><small>个人数据集逐行取 prompt / 固定输出（可复现曲线）</small></div>
           <div class="chips-edit" style="margin-bottom: 10px">
-            <span class="chip" :class="{ on: form.loadKind === 'dataset' }" style="cursor: pointer" @click="form.loadKind = 'dataset'">负载数据集</span>
-            <span class="chip" :class="{ on: form.loadKind === 'synthetic' }" style="cursor: pointer" @click="form.loadKind = 'synthetic'">合成负载（固定输入）</span>
+            <span class="chip" :class="{ on: form.loadKind === 'dataset' }" style="cursor: pointer" @click="form.loadKind = 'dataset'">个人数据集</span>
+            <span class="chip" :class="{ on: form.loadKind === 'synthetic' }" style="cursor: pointer" @click="form.loadKind = 'synthetic'">固定输出</span>
           </div>
           <template v-if="form.loadKind === 'dataset'">
             <div class="p-row">
@@ -418,46 +522,99 @@ async function submit(runAfter = true): Promise<void> {
                 </option>
               </select>
             </div>
+            <div class="hint" style="font-size: 11.5px; color: var(--tx3)">
+              列表来自「压测数据集」页生成/上传的个人数据集（逐行取 prompt 打流）
+            </div>
             <div class="p-row">
-              <span class="p-label">max_tokens</span>
-              <input v-model="form.maxTokens" class="in" placeholder="输出长度（区间采样手写数组进高级场景）" style="max-width: 320px" />
+              <span class="p-label">输出长度<i class="q" title="max_tokens：标量 = 定长输出；留空 = 端点缺省">?</i></span>
+              <input v-model="form.maxTokens" class="in" placeholder="max_tokens（可空）" style="max-width: 320px" />
             </div>
           </template>
           <template v-else>
-            <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px 14px; margin-left: 0">
-              <div class="ns-field"><label>count<i class="req">*</i></label><input v-model="form.synCount" class="in" placeholder="生成条数" /></div>
-              <div class="ns-field"><label>prompt_length</label><input v-model="form.synLen" class="in" placeholder="输入长度（可空）" /></div>
-              <div class="ns-field"><label>max_tokens</label><input v-model="form.synOut" class="in" placeholder="输出长度" /></div>
+            <div class="p-row">
+              <span class="p-label">生成条数<i class="req">*</i></span>
+              <input v-model="form.synCount" class="in" placeholder="count：合成固定输入条数" style="max-width: 220px" />
+            </div>
+            <div class="p-row">
+              <span class="p-label">输入长度<i class="q" title="prompt_length：合成 prompt 的目标字符长度（可空 = 内置骨架默认）">?</i></span>
+              <input v-model="form.synLen" class="in" placeholder="prompt_length（可空）" style="max-width: 220px" />
+            </div>
+            <div class="p-row">
+              <span class="p-label">输出长度<i class="q" title="max_tokens：标量 = 定长输出；留空 = 端点缺省">?</i></span>
+              <input v-model="form.synOut" class="in" placeholder="max_tokens（可空）" style="max-width: 220px" />
+            </div>
+            <div class="hint" style="font-size: 11.5px; color: var(--tx3)">
+              固定输出 = 确定性合成固定输入 + 输出定长——输入一致则输出分布一致，曲线可比
             </div>
           </template>
         </div>
 
         <div class="form-sec">
-          <div class="sec-head"><span class="sec-num">4</span><b>生成 / 采样参数</b><small>显式填写才透传</small></div>
-          <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px 12px">
-            <div class="ns-field"><label>temperature</label><input v-model="form.temperature" class="in" /></div>
-            <div class="ns-field"><label>top_p</label><input v-model="form.topP" class="in" /></div>
-            <div class="ns-field"><label>top_k</label><input v-model="form.topK" class="in" /></div>
-            <div class="ns-field"><label>seed</label><input v-model="form.seed" class="in" /></div>
-            <div class="ns-field"><label>min_tokens</label><input v-model="form.minTokens" class="in" /></div>
-            <div class="ns-field"><label>frequency_penalty</label><input v-model="form.freqPenalty" class="in" /></div>
-            <div class="ns-field"><label>repetition_penalty</label><input v-model="form.repPenalty" class="in" /></div>
-            <div class="ns-field"><label>apply_chat_template</label>
-              <select v-model="form.chatTemplate" class="in"><option value="">—</option><option value="true">true</option><option value="false">false</option></select>
-            </div>
-            <div class="ns-field" style="grid-column: span 2"><label>query_template</label><input v-model="form.queryTemplate" class="in" placeholder="{prompt} 模板（可空）" /></div>
-            <div class="ns-field"><label>stop（逗号分隔）</label><input v-model="form.stop" class="in" /></div>
-            <div class="ns-field"><label>tokenizer_path</label><input v-model="form.tokenizerPath" class="in" /></div>
+          <div class="sec-head"><span class="sec-num">4</span><b>扩展参数</b><small>逐行显式填写才透传（留空 = 端点缺省）</small></div>
+          <div class="p-row">
+            <span class="p-label">temperature<i class="q" title="采样温度 0~2，越高越随机">?</i></span>
+            <input v-model="form.temperature" class="in" style="max-width: 300px" />
+          </div>
+          <div class="p-row">
+            <span class="p-label">top_p<i class="q" title="核采样概率质量 0~1（只保留累计概率前 top_p 的候选）">?</i></span>
+            <input v-model="form.topP" class="in" style="max-width: 300px" />
+          </div>
+          <div class="p-row">
+            <span class="p-label">top_k<i class="q" title="top-k 采样候选数（整数）">?</i></span>
+            <input v-model="form.topK" class="in" style="max-width: 300px" />
+          </div>
+          <div class="p-row">
+            <span class="p-label">seed<i class="q" title="随机种子，固定后同负载结果可复现">?</i></span>
+            <input v-model="form.seed" class="in" style="max-width: 300px" />
+          </div>
+          <div class="p-row">
+            <span class="p-label">min_tokens<i class="q" title="最少生成 token 数（防短输出）">?</i></span>
+            <input v-model="form.minTokens" class="in" style="max-width: 300px" />
+          </div>
+          <div class="p-row">
+            <span class="p-label">frequency_penalty<i class="q" title="频率惩罚 -2~2，越高越抑制已出现的 token">?</i></span>
+            <input v-model="form.freqPenalty" class="in" style="max-width: 300px" />
+          </div>
+          <div class="p-row">
+            <span class="p-label">repetition_penalty<i class="q" title="重复惩罚 >1 抑制重复（常见 1.0~1.3）">?</i></span>
+            <input v-model="form.repPenalty" class="in" style="max-width: 300px" />
+          </div>
+          <div class="p-row">
+            <span class="p-label">apply_chat_template<i class="q" title="是否套用端点对话模板（chat 与 completions 端点二选一）">?</i></span>
+            <select v-model="form.chatTemplate" class="in" style="max-width: 300px"><option value="">—</option><option value="true">true</option><option value="false">false</option></select>
+          </div>
+          <div class="p-row">
+            <span class="p-label">query_template<i class="q" title="请求体 JSON 模板，messages 由负载填充，支持 @file 引用文件">?</i></span>
+            <input v-model="form.queryTemplate" class="in mono" placeholder="{prompt} 模板（可空）" style="max-width: 420px" />
+          </div>
+          <div class="p-row">
+            <span class="p-label">stop<i class="q" title="停止词，逗号分隔，命中即截断输出">?</i></span>
+            <input v-model="form.stop" class="in" placeholder="逗号分隔（可空）" style="max-width: 300px" />
+          </div>
+          <div class="p-row">
+            <span class="p-label">tokenizer_path<i class="q" title="分词器路径（按真实 token 数过滤输入长度）">?</i></span>
+            <input v-model="form.tokenizerPath" class="in mono" style="max-width: 420px" />
+          </div>
+          <div class="p-row">
+            <span class="p-label">custom_json<i class="q" title="兜底透传：evalscope-perf 按键展开为 CLI 参数（snake_case 键，如 {&quot;ignore_eos&quot;: true}，同键覆盖上方显式参数）；locust 合并进请求体 extra_body。可空">?</i></span>
+            <textarea v-model="form.customJson" class="in mono" rows="2" spellcheck="false" placeholder='JSON 对象兜底，如 {"ignore_eos": true, "min_tokens": 8}' style="max-width: 420px" />
           </div>
         </div>
 
         <div class="form-sec">
-          <div class="sec-head"><span class="sec-num">5</span><b>压力（{{ form.perfMode }}）</b></div>
+          <div class="sec-head"><span class="sec-num">5</span><b>压力（{{ form.perfMode }}）</b><small>每项一行 · 枚举走筛选框</small></div>
           <template v-if="form.perfMode === 'baseline'">
-            <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px 14px">
-              <div class="ns-field"><label>并发数<i class="req">*</i></label><input v-model="form.parallel" class="in" placeholder="如 8" /></div>
-              <div class="ns-field"><label>QPS（开环限速）</label><input v-model="form.qps" class="in" placeholder="填则并发被忽略" /></div>
-              <div class="ns-field"><label>duration 总时长（秒）</label><input v-model="form.duration" class="in" placeholder="如 300" /></div>
+            <div class="p-row">
+              <span class="p-label">并发数<i class="req">*</i><i class="q" title="固定并发基准（--parallel）">?</i></span>
+              <input v-model="form.parallel" class="in" placeholder="如 8" style="max-width: 220px" />
+            </div>
+            <div class="p-row">
+              <span class="p-label">QPS<i class="q" title="开环限速（--rate）：填写则并发数被忽略">?</i></span>
+              <input v-model="form.qps" class="in" placeholder="开环限速（填则并发被忽略）" style="max-width: 220px" />
+            </div>
+            <div class="p-row">
+              <span class="p-label">duration 总时长（秒）<i class="q" title="整场压测总时长，多档梯度自动均分">?</i></span>
+              <input v-model="form.duration" class="in" placeholder="如 300" style="max-width: 220px" />
             </div>
           </template>
           <template v-else-if="form.perfMode === 'ramp'">
@@ -465,47 +622,114 @@ async function submit(runAfter = true): Promise<void> {
               <span class="chip" :class="{ on: form.gradAxis === 'parallel' }" style="cursor: pointer" @click="form.gradAxis = 'parallel'">并发维度</span>
               <span class="chip" :class="{ on: form.gradAxis === 'rate' }" style="cursor: pointer" @click="form.gradAxis = 'rate'">QPS 维度（开环，仅 evalscope-perf）</span>
             </div>
-            <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px 14px">
-              <div class="ns-field"><label>最小{{ form.gradAxis === 'rate' ? 'QPS' : '并发' }}<i class="req">*</i></label><input v-model="form.gradFrom" class="in" /></div>
-              <div class="ns-field"><label>最大{{ form.gradAxis === 'rate' ? 'QPS' : '并发' }}<i class="req">*</i></label><input v-model="form.gradTo" class="in" /></div>
-              <div class="ns-field"><label>每档跨度<i class="req">*</i></label><input v-model="form.gradStep" class="in" /></div>
-              <div class="ns-field"><label>SLA 指标</label><input v-model="form.slaMetric" class="in mono" placeholder="如 ttft_p95_ms" /></div>
-              <div class="ns-field"><label>SLA 阈值</label><input v-model="form.slaValue" class="in" placeholder="逐档熔断（成对填写）" /></div>
-              <div class="ns-field"><label>每档时长（秒）</label><input v-model="form.levelDuration" class="in" /></div>
+            <div class="p-row">
+              <span class="p-label">最小{{ form.gradAxis === 'rate' ? 'QPS' : '并发' }}<i class="req">*</i></span>
+              <input v-model="form.gradFrom" class="in" style="max-width: 220px" />
+            </div>
+            <div class="p-row">
+              <span class="p-label">最大{{ form.gradAxis === 'rate' ? 'QPS' : '并发' }}<i class="req">*</i></span>
+              <input v-model="form.gradTo" class="in" style="max-width: 220px" />
+            </div>
+            <div class="p-row">
+              <span class="p-label">每档跨度<i class="req">*</i><i class="q" title="档位自动展开：from 起、每档加 step，直到 to">?</i></span>
+              <input v-model="form.gradStep" class="in" style="max-width: 220px" />
+            </div>
+            <div class="p-row">
+              <span class="p-label">SLA 指标<i class="q" title="逐档收口判定，首次违反即停（不再升档）；可选常用指标或手填">?</i></span>
+              <input v-model="form.slaMetric" class="in mono" list="perf-metric-opts" placeholder="选择或手填，如 ttft_p95_ms" style="max-width: 300px" />
+            </div>
+            <div class="p-row">
+              <span class="p-label">SLA 阈值<i class="q" title="与 SLA 指标成对填写；不配则跑满全部档位">?</i></span>
+              <input v-model="form.slaValue" class="in" placeholder="逐档熔断（成对填写）" style="max-width: 220px" />
+            </div>
+            <div class="p-row">
+              <span class="p-label">每档时长（秒）</span>
+              <input v-model="form.levelDuration" class="in" placeholder="level_duration（可空）" style="max-width: 220px" />
             </div>
           </template>
           <template v-else-if="form.perfMode === 'probe'">
-            <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px 14px">
-              <div class="ns-field"><label>SLA 指标<i class="req">*</i></label><input v-model="form.slaMetric" class="in mono" placeholder="如 ttft_p95_ms" /></div>
-              <div class="ns-field"><label>SLA 上限<i class="req">*</i></label><input v-model="form.slaValue" class="in" /></div>
-              <div class="ns-field"><label>并发上界<i class="req">*</i></label><input v-model="form.gradTo" class="in" placeholder="max_parallel" /></div>
-              <div class="ns-field"><label>搜索起点</label><input v-model="form.probeFrom" class="in" placeholder="from（可空）" /></div>
-              <div class="ns-field"><label>每档重复</label><input v-model="form.probeRuns" class="in" placeholder="runs（可空）" /></div>
-              <div class="ns-field"><label>总预算（秒）</label><input v-model="form.duration" class="in" placeholder="duration 看门狗" /></div>
+            <div class="p-row">
+              <span class="p-label">SLA 指标<i class="req">*</i><i class="q" title="二分搜索的合规约束（引擎按上限 AND 组判）">?</i></span>
+              <input v-model="form.slaMetric" class="in mono" list="perf-metric-opts" placeholder="选择或手填，如 ttft_p95_ms" style="max-width: 300px" />
+            </div>
+            <div class="p-row">
+              <span class="p-label">SLA 上限<i class="req">*</i></span>
+              <input v-model="form.slaValue" class="in" style="max-width: 220px" />
+            </div>
+            <div class="p-row">
+              <span class="p-label">并发上界<i class="req">*</i><i class="q" title="max_parallel：二分搜索的并发上限">?</i></span>
+              <input v-model="form.gradTo" class="in" style="max-width: 220px" />
+            </div>
+            <div class="p-row">
+              <span class="p-label">搜索起点<i class="q" title="probe.from（可空，缺省从 1 起）">?</i></span>
+              <input v-model="form.probeFrom" class="in" placeholder="from（可空）" style="max-width: 220px" />
+            </div>
+            <div class="p-row">
+              <span class="p-label">每档重复<i class="q" title="probe.runs：每档采样轮数（可空）">?</i></span>
+              <input v-model="form.probeRuns" class="in" placeholder="runs（可空）" style="max-width: 220px" />
+            </div>
+            <div class="p-row">
+              <span class="p-label">总预算（秒）<i class="q" title="duration 看门狗：到点截断，收已完成轮（不报错）">?</i></span>
+              <input v-model="form.duration" class="in" placeholder="duration 看门狗" style="max-width: 220px" />
             </div>
           </template>
           <template v-else>
-            <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px 14px">
-              <div class="ns-field"><label>并发数<i class="req">*</i></label><input v-model="form.parallel" class="in" /></div>
-              <div class="ns-field"><label>duration 总时长（秒）<i class="req">*</i></label><input v-model="form.duration" class="in" placeholder="长稳窗口" /></div>
+            <div class="p-row">
+              <span class="p-label">并发数<i class="req">*</i></span>
+              <input v-model="form.parallel" class="in" style="max-width: 220px" />
+            </div>
+            <div class="p-row">
+              <span class="p-label">duration 总时长（秒）<i class="req">*</i><i class="q" title="长稳窗口总时长">?</i></span>
+              <input v-model="form.duration" class="in" placeholder="长稳窗口" style="max-width: 220px" />
             </div>
           </template>
-          <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px 14px; margin-top: 10px">
-            <div v-if="form.engine === 'evalscope-perf'" class="ns-field"><label>warmup_num</label><input v-model="form.warmup" class="in" /></div>
-            <template v-else>
-              <div class="ns-field"><label>spawn_rate（起压速率）</label><input v-model="form.spawnRate" class="in" /></div>
-              <div class="ns-field"><label>arrival（到达模型）</label>
-                <select v-model="form.arrival" class="in"><option value="">无</option><option value="constant">constant</option><option value="constant_pacing">constant_pacing</option></select>
-              </div>
-              <div class="ns-field"><label>jitter（到达抖动）</label><input v-model="form.jitter" class="in" /></div>
-            </template>
-            <div class="ns-field"><label>强制停止（分钟）</label><input v-model="form.forceStopMinutes" class="in" placeholder="到点杀树，未返回不计入" /></div>
+          <div v-if="form.engine === 'evalscope-perf'" class="p-row" style="margin-top: 10px">
+            <span class="p-label">warmup_num<i class="q" title="预热请求数，不计入统计">?</i></span>
+            <input v-model="form.warmup" class="in" style="max-width: 220px" />
+          </div>
+          <template v-else>
+            <div class="p-row" style="margin-top: 10px">
+              <span class="p-label">spawn_rate<i class="q" title="每秒拉起用户数（缺省瞬时拉满）">?</i></span>
+              <input v-model="form.spawnRate" class="in" style="max-width: 220px" />
+            </div>
+            <div class="p-row">
+              <span class="p-label">arrival<i class="q" title="到达模型：constant / constant_pacing（全局节拍器接管限速，并发退化为在途上限）">?</i></span>
+              <select v-model="form.arrival" class="in" style="max-width: 220px"><option value="">无</option><option value="constant">constant</option><option value="constant_pacing">constant_pacing</option></select>
+            </div>
+            <div class="p-row">
+              <span class="p-label">jitter<i class="q" title="到达抖动秒数（每请求前随机等待，打散同步波次）">?</i></span>
+              <input v-model="form.jitter" class="in" style="max-width: 220px" />
+            </div>
+          </template>
+          <div class="p-row">
+            <span class="p-label">强制停止（分钟）<i class="q" title="到点杀进程树；未返回请求不计入统计">?</i></span>
+            <input v-model="form.forceStopMinutes" class="in" placeholder="到点杀树，未返回不计入" style="max-width: 220px" />
           </div>
         </div>
 
         <div class="form-sec">
-          <div class="sec-head"><span class="sec-num">6</span><b>阈值判定</b><small>JSON（可空 = 仅记录）</small></div>
-          <textarea v-model="form.thresholds" class="in" rows="3" spellcheck="false" placeholder='如 {"ttft_p95_ms": 1500, "error_rate": 0.02}（性能绝对阈值换环境即失效，慎配）' />
+          <div class="sec-head"><span class="sec-num">6</span><b>阈值判定</b><small>低代码规则组 · and / or / ! 组合（可空 = 仅记录不判定）</small></div>
+          <div v-for="(r, i) in form.ruleRows" :key="i" class="p-row" style="gap: 8px; flex-wrap: wrap; align-items: center">
+            <span class="p-label" style="min-width: 72px">
+              <select v-if="i > 0" v-model="form.ruleRows[i - 1].join" class="in" style="width: 84px; padding: 2px 4px" title="本条与上一条的连接符">
+                <option value="and">AND</option>
+                <option value="or">OR</option>
+              </select>
+              <template v-else>当</template>
+            </span>
+            <span class="chip" :class="{ on: r.not }" style="cursor: pointer" title="取反该条（!）" @click="r.not = !r.not">!</span>
+            <input v-model="r.metric" class="in mono" list="perf-metric-opts" placeholder="指标（如 ttft_p95_ms）" style="width: 220px" />
+            <select v-model="r.op" class="in" style="width: 132px">
+              <option value=">=">≥（大于等于）</option>
+              <option value="<">＜（小于）</option>
+            </select>
+            <input v-model="r.value" class="in" placeholder="阈值" style="width: 130px" />
+            <span class="op" title="删除该行" style="cursor: pointer" @click="form.ruleRows.splice(i, 1)">✕</span>
+          </div>
+          <div style="margin-top: 10px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap">
+            <button class="btn sm" type="button" @click="form.ruleRows.push(emptyRuleRow())">＋ 添加指标</button>
+            <span class="hint mono" style="font-size: 11px; color: var(--tx3)">{{ rulesPreview || "未配置规则 = 仅记录不判定；缺指标的整组记「未判定」" }}</span>
+          </div>
         </div>
       </div>
       <div class="d-foot">
@@ -516,3 +740,17 @@ async function submit(runAfter = true): Promise<void> {
     </aside>
   </div>
 </template>
+
+<style scoped>
+/* 参数/字段行内「?」悬浮说明徽标（title 属性承载文案） */
+.q {
+  cursor: help;
+  font-style: normal;
+  margin-left: 5px;
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 11px;
+  color: var(--tx3);
+}
+</style>

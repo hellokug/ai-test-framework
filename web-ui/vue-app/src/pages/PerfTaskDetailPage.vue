@@ -48,6 +48,22 @@ const stopInfo = computed(() => run.value?.details?.perf ? (run.value.details.pe
 const slaInfo = computed(() =>
   run.value?.details?.perf ? (run.value.details.perf as Record<string, unknown>).sla : ts.value?.sla,
 );
+/** 低代码阈值规则组整组结论（result.perf.threshold_verdict，collect 收口判定：
+ * and/or/! 组合，缺指标 = unset 宁缺毋错）；spec 规则文本旁证配置原样 */
+const thresholdVerdict = computed(() =>
+  run.value?.details?.perf
+    ? ((run.value.details.perf as Record<string, unknown>).threshold_verdict as
+        | { verdict: "pass" | "fail" | "unset"; rules?: Array<{ metric: string; op: string; value: number; observed: number | null; cond: boolean | null; not?: boolean }> }
+        | undefined)
+    : undefined,
+);
+const thresholdRulesText = computed(() => {
+  const mt = task.value?.spec?.tools?.metric_thresholds;
+  if (!Array.isArray(mt)) return "";
+  return mt
+    .map((r, i) => `${i > 0 ? (mt[i - 1].join === "or" ? " OR " : " AND ") : ""}${r.not ? "!" : ""}${r.metric} ${r.op} ${r.value}`)
+    .join("");
+});
 const runError = computed(() => task.value?.error || (run.value?.status === "error" ? run.value.error : "") || "");
 const reports = computed(() => run.value?.details?.reports || {});
 
@@ -405,6 +421,19 @@ const fmtSize = (n: number): string =>
           <div v-if="slaInfoTyped.violated_label" class="mstat bad"><b>{{ slaInfoTyped.violated_label }}</b><span>违反档（{{ slaInfoTyped.violated_metric }}）</span></div>
           <div class="mstat"><b>{{ (slaInfoTyped.levels_run || []).length }}/{{ (slaInfoTyped.values || []).length || "?" }}</b><span>已执行档位</span></div>
           <div class="mstat"><b>{{ (slaInfoTyped.values || []).join("→") || "—" }}</b><span>计划梯度</span></div>
+        </div>
+      </section>
+
+      <section v-if="thresholdVerdict" class="card">
+        <div class="card-head">
+          <h3>阈值判定</h3>
+          <span class="sub">{{ thresholdVerdict.verdict === "pass" ? "规则组满足（and / or / ! 组合判定，仅记录不熔断）" : thresholdVerdict.verdict === "fail" ? "规则组不通过" : "指标缺失，整组未判定" }}</span>
+          <span class="tag mono">{{ thresholdRulesText || "—" }}</span>
+        </div>
+        <div v-if="(thresholdVerdict.rules || []).length" class="mini-stats" style="grid-template-columns: repeat(auto-fit, minmax(170px, 1fr))">
+          <div v-for="(r, i) in thresholdVerdict.rules" :key="i" class="mstat" :class="r.cond == null ? '' : r.cond ? 'ac' : 'bad'">
+            <b>{{ r.observed ?? "—" }}</b><span>{{ r.not ? "!" : "" }}{{ r.metric }} {{ r.op }} {{ r.value }}</span>
+          </div>
         </div>
       </section>
 

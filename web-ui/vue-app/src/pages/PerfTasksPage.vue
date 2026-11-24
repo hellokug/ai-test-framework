@@ -1,9 +1,9 @@
 <script setup lang="ts">
 /** 性能任务列表（对齐 v1 perf2 tasks 页 + api-perf wirePerfTasks）：
  * 列模型化对齐功能域任务列表——TasksFilterBar（状态/模型/搜索 + 执行人高级条件；
- * perf spec 无 version，不暴露被测版本死条件）+ ⚙ 列显隐/拖宽表格（PerfTaskTable）
- * + 图标化操作列；5s 签名去抖轮询、停止双档（立即=排空收口计入统计 /
- * 强停=在途取消不计入）/重试/编辑/删除（终态）。 */
+ * v2 表单起 perf spec 支持 version 标注，ver 筛选条件仍未暴露=属功能域主场景）
+ * + ⚙ 列显隐/拖宽表格（PerfTaskTable）+ 图标化操作列；5s 签名去抖轮询、
+ * 停止双档（立即=排空收口计入统计 / 强停=在途取消不计入）/重试/编辑/删除（终态）。 */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { ensureLive, live } from "../api/client";
