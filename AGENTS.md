@@ -203,6 +203,21 @@ tests/integration/test_accuracy_assets_api.py -q`；功能资产层 →
   `tests/unit/test_cli_datasets.py`、`tests/integration/test_datasets_api.py`。
   IAB 已知坑补充：设置/导入卡的按钮 Playwright locator click 会卡 actionability（坐标
   cua.click 可用），chips 同理；IAB 文件选择器不支持，精度上传的文件路径只能接口级验证。
+- **压测任务表单（v2 五分区，2026-11-25 起）**：抽屉
+  `web-ui/vue-app/src/components/PerfFormDrawer.vue`（基础含版本→`spec.version` +
+  「＋ 新版本」就地创建；数据集=个人数据集/固定输出两类 chips；扩展参数行式+custom_json
+  兜底；压力行式枚举走筛选框；阈值判定低代码规则行 [!]/指标 datalist/op/值/行间连接符，
+  连接符 select 在下行行首绑上一行 join）+ 指标清单与规则行模型
+  `src/utils/perfMetrics.ts`（LOWER_IS_BETTER 前端副本——与后端 perf_common 漂移会
+  把旧 dict 回填方向搞反，改任一侧搜另一侧同步）→ spec 形状 types.ts
+  `PerfThresholdRule` → 后端解析 `aite/tools/__init__.py` parse_tool_suite（
+  metric_thresholds 列表形状仅压测引擎，非压测显式拒绝）→ 共享判定
+  `aite/tools/perf_common.py`（validate/eval_metric_rules 左结合、overall_metrics_map、
+  attach_threshold_verdict 落 result.perf.threshold_verdict、expand_extra_flags 把
+  custom_json 展开为 CLI 旗标键白名单防注入；locust 侧 custom_json 合并进
+  extra_body）→ 结论卡 `PerfTaskDetailPage.vue` thresholdVerdict（详情页整组
+  and/or/! 判定）→ 测试 `tests/unit/test_perf_common.py`、
+  `src/components/__tests__/PerfFormDrawer.mount.test.ts`。
 
 ## 改动收尾必答：要不要重启（2026-11-11 owner 要求，长期有效）
 
