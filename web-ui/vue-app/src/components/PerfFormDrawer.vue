@@ -1,10 +1,10 @@
 <script setup lang="ts">
-/** 新建/编辑压测抽屉（v2 表单，对齐 owner 5 点反馈）：
+/** 新建/编辑/复制压测抽屉（v2 表单，对齐 owner 5 点反馈）：
  * 基础（任务名/目标模型/版本）× 引擎与模式（baseline/ramp/probe/soak）
  * × 数据集（个人数据集 | 固定输出）+ 扩展参数（行式说明 + custom_json 兜底）
  * + 模式压力字段（行式，枚举走筛选框）+ 阈值判定低代码规则组（指标×op×值，
- * and/or/! 组合）。edit 态原 spec 回填、未知键保留；旧 dict 阈值回填按方向
- * 表副本（LOWER_IS_BETTER）推断 op。 */
+ * and/or/! 组合）。edit/copy 态原 spec 回填、未知键保留；copy 提交走 duplicate 真建副本再
+ * PATCH（名字冲突时副本已按「· 副本」名留在列表）；旧 dict 阈值回填按方向表副本（LOWER_IS_BETTER）推断 op。 */
 import { computed, onMounted, reactive, ref } from "vue";
 import { ensureLive, live } from "../api/client";
 import * as P from "../api/perf";
@@ -21,7 +21,7 @@ import {
 } from "../utils/perfMetrics";
 import type { ModelSource, PerfDataset, PerfThresholdRule, Task, TaskSpec, TargetSpec } from "../types";
 
-const props = defineProps<{ mode: "new" | "edit"; task?: Task | null }>();
+const props = defineProps<{ mode: "new" | "edit" | "copy"; task?: Task | null }>();
 const emit = defineEmits<{ close: []; saved: [] }>();
 
 const ENGINES = [
@@ -93,7 +93,9 @@ const form = reactive({
 });
 const custom = reactive({ baseUrl: "", modelName: "", keyEnv: "" });
 
+const isEditState = computed(() => props.mode !== "new"); // edit/copy mount 时按源任务 spec 打底回填
 const isEdit = computed(() => props.mode === "edit");
+const isCopy = computed(() => props.mode === "copy");
 
 const num = (raw: string, what: string, o: { int?: boolean; min?: number; exclusive?: boolean } = {}): number | undefined => {
   const s = raw.trim();
@@ -429,8 +431,10 @@ onMounted(async () => {
     ];
     versions.value = [];
   }
-  if (isEdit.value && props.task) {
+  if (isEditState.value && props.task) {
     fillSpec(props.task);
+    // copy 态源任务名打底 +「· 副本」后缀（与后端 duplicate 默认名同款，PATCH 时覆盖副本名）
+    if (isCopy.value) form.name = `${props.task.name || "任务"} · 副本`;
   } else {
     form.modelKey = modelSources.value[0]?.key ?? "__custom__";
     if (perfDatasets.value[0]) form.dataset = perfDatasets.value[0].name || perfDatasets.value[0].file;
@@ -445,7 +449,14 @@ async function submit(runAfter = true): Promise<void> {
   try {
     const { spec, name } = collectSpec();
     busy.value = true;
-    if (isEdit.value && props.task) {
+    if (isCopy.value && props.task) {
+      // RISK: 网络 duplicate + PATCH——副本真建后才写表单改动；409 名字冲突时副本
+      // 已按「· 副本」名留在列表（不静默回滚），修正后到编辑里重存即补写
+      const nt = await P.duplicateTask(props.task.id);
+      await P.patchTask(nt.id, { name: name || undefined, spec });
+      if (runAfter) await P.runTask(nt.id);
+      toast(`已复制为「${name}」（${nt.id.slice(0, 8)}，pending）`);
+    } else if (isEdit.value && props.task) {
       // RISK: 网络 PATCH——pending 改首发配置 / 终态改完以新配置重跑
       const updated = await P.patchTask(props.task.id, { name: name || undefined, spec });
       toast(
@@ -475,7 +486,7 @@ async function submit(runAfter = true): Promise<void> {
     <aside class="drawer drawer-xl">
       <div class="d-head">
         <div class="row">
-          <h2>{{ isEdit ? `编辑压测配置 · ${(task?.id || "").slice(0, 8)}` : "新建压测任务" }}</h2>
+          <h2>{{ isCopy ? `复制压测任务 · ${(task?.id || "").slice(0, 8)}` : isEdit ? `编辑压测配置 · ${(task?.id || "").slice(0, 8)}` : "新建压测任务" }}</h2>
           <div class="op" @click="$emit('close')">✕</div>
         </div>
         <div class="crumb">压测客户端不自研（evalscope-perf / locust）· aite 编排与统一入库 · TTFT/TPOT/ITL/吞吐分档</div>
@@ -774,8 +785,8 @@ async function submit(runAfter = true): Promise<void> {
       </div>
       <div class="d-foot">
         <button class="btn" :disabled="busy" @click="$emit('close')">取消</button>
-        <button v-if="isEdit" class="btn" :disabled="busy" @click="submit(false)">保存配置</button>
-        <button class="btn primary" :disabled="busy" @click="submit(true)">{{ isEdit ? "保存并运行" : "启动压测" }}</button>
+        <button v-if="isEditState" class="btn" :disabled="busy" @click="submit(false)">{{ isCopy ? "创建副本" : "保存配置" }}</button>
+        <button class="btn primary" :disabled="busy" @click="submit(true)">{{ isCopy ? "创建并运行" : isEdit ? "保存并运行" : "启动压测" }}</button>
       </div>
     </aside>
   </div>

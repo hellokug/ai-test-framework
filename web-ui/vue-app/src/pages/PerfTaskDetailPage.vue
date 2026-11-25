@@ -43,7 +43,7 @@ const selRunId = ref<number | null>(null);
 const logsCache = new Map<number | string, RunLogs | null>();
 const loading = ref(true);
 const loadError = ref("");
-const drawer = ref<{} | null>(null);
+const drawer = ref<{ mode: "edit" | "copy" } | null>(null);
 
 /** 各 tab 说明文案（DetailTabs 尾部 hint） */
 const tabHint = computed(
@@ -475,7 +475,8 @@ const fmtNum = (v: number): string => (Number.isInteger(v) ? String(v) : v.toFix
             <button class="btn danger" @click="stopTask('graceful')">立即停止</button>
             <button class="btn danger" @click="stopTask('force')">强制停止</button>
           </template>
-          <button v-if="!running" class="btn" @click="drawer = {}">编辑</button>
+          <button v-if="!running" class="btn" @click="drawer = { mode: 'edit' }">编辑</button>
+          <button class="btn" @click="drawer = { mode: 'copy' }">复制</button>
           <button class="btn" @click="fetchDetail">刷新</button>
           <button class="btn" @click="router.push('/perf/runs')">← 任务列表</button>
         </div>
@@ -669,7 +670,7 @@ const fmtNum = (v: number): string => (Number.isInteger(v) ? String(v) : v.toFix
       </template>
     </template>
   </div>
-  <PerfFormDrawer v-if="drawer && task" mode="edit" :task="task" @close="drawer = null" @saved="fetchDetail" />
+  <PerfFormDrawer v-if="drawer && task" :mode="drawer.mode" :task="task" @close="drawer = null" @saved="fetchDetail" />
 </template>
 
 <style scoped>

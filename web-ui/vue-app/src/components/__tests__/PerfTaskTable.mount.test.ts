@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /** PerfTaskTable 挂载测试：列模型注册（⚙ 弹层数据面）/列显隐、停止双档文本按钮
- * （running/stopping）与次操作图标化、action 事件（stop/stop-force/retry/delete）。 */
+ * （running/stopping）与次操作图标化、action 事件（stop/stop-force/retry/copy/delete）。 */
 import { beforeEach, describe, expect, it } from "vitest";
 import { mount } from "@vue/test-utils";
 import PerfTaskTable from "../PerfTaskTable.vue";
@@ -64,14 +64,15 @@ describe("PerfTaskTable 挂载", () => {
     expect(w.findAll(".acts-txt .btn").map((b) => b.text())).toEqual(["停止", "强停"]);
   });
 
-  it("排队中：运行文本按钮 + 编辑图标；action 事件为 run", async () => {
+  it("排队中：运行文本按钮 + 编辑/复制图标；action 事件为 run/copy", async () => {
     const t = mkTask({ status: "pending" });
     const w = mount(PerfTaskTable, { props: { tasks: [t] } });
     expect(w.findAll(".acts-txt .btn").map((b) => b.text())).toEqual(["运行"]);
-    expect(w.findAll(".acts-txt .act")).toHaveLength(1); // 编辑
+    expect(w.findAll(".acts-txt .act")).toHaveLength(2); // 编辑 + 复制
     await w.find(".acts-txt .btn").trigger("click");
+    await w.findAll(".acts-txt .act")[1].trigger("click"); // 复制图标
     const emits = w.emitted("action") as Array<[string, Task]>;
-    expect(emits[emits.length - 1]).toEqual(["run", t]);
+    expect(emits.map((e) => e[0])).toEqual(["run", "copy"]);
   });
 
   it("运行中点强停：action 事件为 stop-force；停止为 stop", async () => {
@@ -84,15 +85,16 @@ describe("PerfTaskTable 挂载", () => {
     expect(emits.map((e) => e[0])).toEqual(["stop", "stop-force"]);
   });
 
-  it("终态任务：无文本按钮，重试/编辑/删除图标齐全", async () => {
+  it("终态任务：无文本按钮，重试/编辑/复制/删除图标齐全", async () => {
     const t = mkTask({ status: "failed" });
     const w = mount(PerfTaskTable, { props: { tasks: [t] } });
     expect(w.findAll(".acts-txt .btn")).toHaveLength(0);
     const icons = w.findAll(".acts-txt .act");
-    expect(icons).toHaveLength(3);
+    expect(icons).toHaveLength(4);
     await icons[0].trigger("click");
+    await icons[2].trigger("click"); // 复制
     const emits = w.emitted("action") as Array<[string, Task]>;
-    expect(emits[emits.length - 1]).toEqual(["retry", t]);
+    expect(emits.map((e) => e[0])).toEqual(["retry", "copy"]);
   });
 
   it("th 拖拽：mousemove 写 store 宽度，mouseup 落盘 localStorage", async () => {

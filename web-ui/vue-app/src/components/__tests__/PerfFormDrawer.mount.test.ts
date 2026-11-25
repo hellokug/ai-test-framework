@@ -2,7 +2,7 @@
 /** PerfFormDrawer 挂载测试（v2 表单五分区）：版本行、数据集分区两类 chips、
  * 扩展参数行式+custom_json、阈值低代码行回填/编译（op/join/not）与 spec 落形
  * （version/custom_json/metric_thresholds 列表形状）。api 层全打桩，
- * 捕获 patchTask spec 断言契约。 */
+ * 捕获 patchTask spec 断言契约；copy 三态断言 duplicate→PATCH 真建链路。 */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
 
@@ -16,6 +16,7 @@ const { liveStub, mockPerf, mockF } = vi.hoisted(() => ({
     createTask: vi.fn(async () => ({ id: "task-new-001", status: "pending" })),
     runTask: vi.fn(async () => ({ id: "task-new-001", status: "running" })),
     patchTask: vi.fn(async () => ({ id: "t-12345678", status: "pending" })),
+    duplicateTask: vi.fn(async () => ({ id: "task-copy-001", status: "pending" })),
   },
   mockF: {
     loadModelSources: vi.fn(async () => [
@@ -194,5 +195,29 @@ describe("PerfFormDrawer 挂载（v2 五分区）", () => {
     const ops = w.findAll("select").map((s) => (s.element as HTMLSelectElement).value);
     expect(ops).toContain("<");   // ttft_ms → LOWER_IS_BETTER → ＜
     expect(ops).toContain(">=");  // qps → ≥
+  });
+
+  it("copy 态：名字自动「· 副本」，提交走 duplicateTask→patchTask（不走 createTask）", async () => {
+    const w = await newDrawer({ mode: "copy", task: mkTask() });
+    const nameInput = w.findAll("input").find((i) => (i.element as HTMLInputElement).value.includes("· 副本"));
+    expect(nameInput).toBeTruthy(); // 名字预填「冒烟压测 · 副本」
+    await w.findAll("button").find((b) => b.text() === "创建副本")!.trigger("click");
+    await flushPromises();
+    expect(mockPerf.duplicateTask).toHaveBeenCalledTimes(1);
+    expect(mockPerf.duplicateTask).toHaveBeenCalledWith("t-12345678");
+    expect(mockPerf.patchTask).toHaveBeenCalledTimes(1);
+    const [id, body] = mockPerf.patchTask.mock.calls[0] as unknown as [string, { name?: string }];
+    expect(id).toBe("task-copy-001"); // PATCH 打在副本上
+    expect(body.name).toBe("冒烟压测 · 副本");
+    expect(mockPerf.createTask).not.toHaveBeenCalled();
+    expect(mockPerf.runTask).not.toHaveBeenCalled(); // 「创建副本」不触发运行
+  });
+
+  it("copy 态「创建并运行」：runTask 打在副本 id 上", async () => {
+    const w = await newDrawer({ mode: "copy", task: mkTask() });
+    await w.findAll("button").find((b) => b.text() === "创建并运行")!.trigger("click");
+    await flushPromises();
+    expect(mockPerf.runTask).toHaveBeenCalledTimes(1);
+    expect(mockPerf.runTask).toHaveBeenCalledWith("task-copy-001");
   });
 });

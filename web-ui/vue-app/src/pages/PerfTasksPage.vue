@@ -3,7 +3,7 @@
  * 列模型化对齐功能域任务列表——TasksFilterBar（状态/模型/搜索 + 执行人高级条件；
  * v2 表单起 perf spec 支持 version 标注，ver 筛选条件仍未暴露=属功能域主场景）
  * + ⚙ 列显隐/拖宽表格（PerfTaskTable）+ 图标化操作列；5s 签名去抖轮询、
- * 停止双档（立即=排空收口计入统计 / 强停=在途取消不计入）/重试/编辑/删除（终态）。 */
+ * 停止双档（立即=排空收口计入统计 / 强停=在途取消不计入）/重试/编辑/复制/删除（终态）。 */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { ensureLive, live } from "../api/client";
@@ -35,7 +35,7 @@ const kw = computed({
 });
 const pageNum = ref(1);
 const pageSize = ref(15);
-const drawer = ref<{ mode: "new" | "edit"; task: Task | null } | null>(null);
+const drawer = ref<{ mode: "new" | "edit" | "copy"; task: Task | null } | null>(null);
 
 function targetLabel(t: Task): string {
   return t.spec?.target?.profile || t.spec?.target?.model || "—";
@@ -129,23 +129,24 @@ async function stopTask(t: Task, mode: "graceful" | "force"): Promise<void> {
 }
 
 async function onAction(
-  action: "run" | "stop" | "stop-force" | "retry" | "delete" | "edit",
+  action: "run" | "stop" | "stop-force" | "retry" | "delete" | "edit" | "copy",
   t: Task,
 ): Promise<void> {
   if (action === "stop" || action === "stop-force") {
     await stopTask(t, action === "stop-force" ? "force" : "graceful");
     return;
   }
-  if (action === "edit") {
+  if (action === "edit" || action === "copy") {
     if (!live.value) {
       toast("该操作需 live 模式（后端启动后）可用", true);
       return;
     }
-    if (["running", "stopping"].includes(t.status)) {
+    // 仅编辑拦运行中（副本 = 开分支变体，任意状态可复制；后端 taskkit.duplicate 同口径）
+    if (action === "edit" && ["running", "stopping"].includes(t.status)) {
       toast(`运行中/停止中不可编辑（当前 ${t.status}）`, true);
       return;
     }
-    drawer.value = { mode: "edit", task: t };
+    drawer.value = { mode: action, task: t };
     return;
   }
   const ok = await taskAction(action, t, { api: P });
