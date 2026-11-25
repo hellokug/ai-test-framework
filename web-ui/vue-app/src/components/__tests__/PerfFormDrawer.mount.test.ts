@@ -132,6 +132,7 @@ describe("PerfFormDrawer 挂载（v2 五分区）", () => {
     const spec = body.spec;
     expect(spec.version).toBe("v9.9");
     expect(spec.perf.custom_json).toEqual({ ignore_eos: true });
+    expect(spec.perf.mode).toBe("baseline"); // 模式自描述（后端 mode 分派依赖）
     expect(spec.tools.metric_thresholds).toEqual([{ metric: "ttft_p95_ms", op: "<", value: 0.02 }]);
   });
 
@@ -177,6 +178,7 @@ describe("PerfFormDrawer 挂载（v2 五分区）", () => {
       { metric: "ttft_ms", op: "<", value: 3000 },
       { metric: "qps", op: ">=", value: 5 },
     ]);
+    expect(body.spec.perf.mode).toBe("ramp"); // 模式自描述（后端 mode 分派依赖）
   });
 
   it("爬坡 SLA 旧 dict 回填：方向表副本推断 op 转规则行", async () => {

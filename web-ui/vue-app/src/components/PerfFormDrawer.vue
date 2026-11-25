@@ -171,6 +171,7 @@ const rulesPreview = computed(() => {
 
 function collectSpec(): { spec: TaskSpec; name: string } {
   const perf: Record<string, unknown> = {};
+  perf.mode = form.perfMode;   // 模式自描述：后端 mode 分派依赖——曾因缺 mode 全场静默按并发 1 空跑
   if (form.loadKind === "dataset") {
     if (!form.dataset) throw new Error("请选择个人数据集（或切「固定输出」）");
     perf.dataset = form.dataset;
