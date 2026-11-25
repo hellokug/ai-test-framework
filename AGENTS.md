@@ -113,6 +113,8 @@ token、单工具请求占比、最慢的调用和撑大上下文的输出。
 - **定位**（2026-11-11）：改前先跑符号索引拿函数清单 + 行号，Python 用
   `rg -n "^(class |def |    def )" <文件>`（mockup JS 用 `scripts/mockup_symbols.py`），
   拿到 offset 直接精读目标区段；不要 rg 定位后再整段读，更不要盲猜 offset（读错区段纯浪费一轮）。
+  改名（computed/函数/变量）先 rg 旧名全部引用（含同文件模板与后续脚本引用）确认清零再删旧名，
+  别靠脑内 usage 清单——2026-11-25 PerfFormDrawer 删 isEdit 名漏了 3 处引用，门禁红一轮返工约 3 分钟。
 - **后端 REST 前缀**（2026-11-21）：aite serve 全部路由挂在 `/api/v1` 下（app.py 唯一
   include_router 前缀），httpx/curl 冒烟直接写 `/api/v1/...`，别用 `/api/...` 猜——404 空转一轮。
 - **并行编辑**（2026-11-11）：互不依赖的**不同文件** Edit/Write 同一轮并行发出（2026-11-11
@@ -351,7 +353,12 @@ tests/integration/test_accuracy_assets_api.py -q`；功能资产层 →
   别跟 vite CLI 较劲。
 - **vue-app（web-ui/vue-app）dev 交互验证坑**（2026-11-19）：路由是 hash 路由，IAB 直导航
   `http://localhost:5173/perf/datasets`（不带 `#`）会命中 catch-all 重定向回默认页——页面 URL
-  一律写 `http://localhost:5173/#/perf/datasets`（2026-11-25 为此空转两轮）。旧 vite 实例占着 5173 时新起
+  一律写 `http://localhost:5173/#/perf/datasets`（2026-11-25 为此空转两轮）。**巡检截图别按固定
+  时长等**：卡片入场动画（.card rise 0.55s+0.22s delay）在数据到达才开始播，等 5 秒仍会截到
+  空白/半透明中间帧——先 `evaluate` 断言数据行/表格渲染完成再 `screenshot`（2026-11-25 全域巡检
+  为此空转约 8 轮）。**改全局表格样式前先量再改**：`evaluate` 一次抓齐 td 的 whiteSpace、
+  overflow-wrap、table/wrap/card 各级宽度与父链 overflow（td 全局 nowrap 时 anywhere 无效；
+  `.tbl-wrap` 本就有 overflow-x:auto 兜底——2026-11-25 排查表格裁列绕弯约 4 轮）。旧 vite 实例占着 5173 时新起
   `npm run dev` 静默换到 5174+，用户按文档访问 5173 看到的可能是旧实例——排查先
   `netstat -ano | rg ':517\d.*LISTEN'` 对 PID 与启动时刻。行内操作按钮 hover 才显示
   （`.acts` opacity:0，locator click 卡 actionability，用 `evaluate(() => el.click())`）；
