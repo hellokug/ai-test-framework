@@ -762,7 +762,7 @@ async function submit(runAfter = true): Promise<void> {
           <div class="sec-head"><span class="sec-num">6</span><b>阈值判定</b><small>低代码规则组 · and / or / ! 组合（可空 = 仅记录不判定）</small></div>
           <div v-for="(r, i) in form.ruleRows" :key="i" class="p-row" style="gap: 8px; flex-wrap: wrap; align-items: center">
             <span class="p-label" style="min-width: 72px">
-              <select v-if="i > 0" v-model="form.ruleRows[i - 1].join" class="in" style="width: 84px; padding: 2px 4px" title="本条与上一条的连接符">
+              <select v-if="i > 0" v-model="form.ruleRows[i - 1].join" class="in" style="width: 84px" title="本条与上一条的连接符">
                 <option value="and">AND</option>
                 <option value="or">OR</option>
               </select>
