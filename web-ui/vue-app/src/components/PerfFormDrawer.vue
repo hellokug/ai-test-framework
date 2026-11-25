@@ -742,15 +742,31 @@ async function submit(runAfter = true): Promise<void> {
 </template>
 
 <style scoped>
+/* 本抽屉 label 均为「文本 + 图标」单行结构，压成 row：红星/问号不再掉到文字下一行 */
+.p-label {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 4px;
+}
 /* 参数/字段行内「?」悬浮说明徽标（title 属性承载文案） */
 .q {
   cursor: help;
   font-style: normal;
-  margin-left: 5px;
-  padding: 0 5px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  font-size: 11px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--line2);
+  border-radius: 50%;
+  font-size: 10px;
+  line-height: 1;
   color: var(--tx3);
+  transition: color 0.15s, border-color 0.15s;
+}
+.q:hover {
+  color: var(--ac);
+  border-color: var(--ac);
 }
 </style>
