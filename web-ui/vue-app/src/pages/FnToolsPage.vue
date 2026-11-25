@@ -97,7 +97,7 @@ function paramsOf(t: ToolEntry): string {
             <td colspan="5" class="empty">{{ loading ? "加载中…" : "工具库为空 —— 「＋ 新建工具」定义第一个 tool_calls 工具" }}</td>
           </tr>
           <tr v-for="t in tools" :key="t.name">
-            <td><b class="mono">{{ t.name }}</b></td>
+            <td class="nw"><b class="mono">{{ t.name }}</b></td>
             <td class="dim">{{ t.description || "—" }}</td>
             <td class="mono dim">{{ paramsOf(t) }}</td>
             <td>

@@ -75,8 +75,8 @@ function isCal(t: Task): boolean {
               <span class="sub">#{{ t.id.slice(0, 8) }} · {{ t.spec?.version || "未标注版本" }}</span>
             </div>
           </td>
-          <td v-if="show('engine')" class="dim mono">{{ isCal(t) ? "judge_calibration" : `evalscope · ${dsLabel(t)}` }}</td>
-          <td v-if="show('target')" class="mono dim">{{ targetLabel(t) }}</td>
+          <td v-if="show('engine')" class="dim mono nw">{{ isCal(t) ? "judge_calibration" : `evalscope · ${dsLabel(t)}` }}</td>
+          <td v-if="show('target')" class="mono dim nw">{{ targetLabel(t) }}</td>
           <td v-if="show('owner')" class="dim">—</td>
           <td v-if="show('status')"><StatusLamp :status="t.status" /></td>
           <td v-if="show('score')">

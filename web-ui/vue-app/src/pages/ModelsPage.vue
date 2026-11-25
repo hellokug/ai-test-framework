@@ -147,11 +147,11 @@ async function delModel(m: DbModel): Promise<void> {
         <tbody>
           <tr v-if="!models.length && !commonExtra.length"><td colspan="6" class="empty">{{ loading ? "加载中…" : "暂无注册模型 —— 「＋ 注册模型」添加网关别名" }}</td></tr>
           <tr v-for="m in models" :key="m.id">
-            <td><b>{{ m.name }}</b></td>
-            <td><span class="tag">注册</span></td>
+            <td class="nw"><b>{{ m.name }}</b></td>
+            <td class="nw"><span class="tag">注册</span></td>
             <td class="mono dim">{{ m.base_url || "—" }}</td>
             <td class="mono">{{ m.model || "—" }}</td>
-            <td class="mono dim">{{ m.api_key_env || "—" }}</td>
+            <td class="mono dim nw">{{ m.api_key_env || "—" }}</td>
             <td style="text-align: right; white-space: nowrap">
               <div class="acts-txt">
                 <button class="btn sm" @click="openDrawer(m)">编辑</button>
@@ -160,11 +160,11 @@ async function delModel(m: DbModel): Promise<void> {
             </td>
           </tr>
           <tr v-for="c in commonExtra" :key="`common-${c.name}`">
-            <td><b>{{ c.name }}</b></td>
-            <td><span class="tag" style="color: var(--ac)">预制</span></td>
+            <td class="nw"><b>{{ c.name }}</b></td>
+            <td class="nw"><span class="tag" style="color: var(--ac)">预制</span></td>
             <td class="mono dim">{{ c.base_url || "—" }}</td>
             <td class="mono">{{ c.model || "—" }}</td>
-            <td class="mono dim">{{ c.api_key_env || "—" }}</td>
+            <td class="mono dim nw">{{ c.api_key_env || "—" }}</td>
             <td class="r"></td>
           </tr>
         </tbody>

@@ -340,7 +340,7 @@ async function submit(runAfter: boolean): Promise<void> {
           </div>
           <div class="p-row">
             <span class="p-label">目标模型</span>
-            <select v-model="form.modelKey" class="in" style="max-width: 380px">
+            <select v-model="form.modelKey" class="in">
               <option v-for="m in modelSources" :key="m.key" :value="m.key">{{ m.label }}</option>
               <option value="__custom__">自定义（手填端点）</option>
             </select>
@@ -348,11 +348,11 @@ async function submit(runAfter: boolean): Promise<void> {
           <div v-if="form.modelKey === '__custom__'" class="subpane">
             <div class="p-row">
               <span class="p-label">模型访问 url</span>
-              <input v-model="custom.baseUrl" class="in" placeholder="如 http://10.1.2.3:8000/v1" style="max-width: 380px" />
+              <input v-model="custom.baseUrl" class="in" placeholder="如 http://10.1.2.3:8000/v1" />
             </div>
             <div class="p-row">
               <span class="p-label">模型名称</span>
-              <input v-model="custom.modelName" class="in" placeholder="请求体 model 字段" style="max-width: 300px" />
+              <input v-model="custom.modelName" class="in" placeholder="请求体 model 字段" />
             </div>
             <div class="p-row">
               <span class="p-label">鉴权密钥</span>
@@ -386,7 +386,7 @@ async function submit(runAfter: boolean): Promise<void> {
           </div>
           <div class="p-row">
             <span class="p-label">超时（秒）</span>
-            <input v-model="form.timeout" class="in" placeholder="缺省用引擎默认" style="max-width: 200px" />
+            <input v-model="form.timeout" class="in" placeholder="缺省用引擎默认" />
           </div>
         </div>
         <div class="form-sec">
@@ -437,3 +437,11 @@ async function submit(runAfter: boolean): Promise<void> {
     </aside>
   </div>
 </template>
+
+<style scoped>
+/* 输入件统一撑满标签列右侧（与 PerfGenDrawer 同规）：右缘对齐、占位符不再截断；
+ * keyrow 内 select/输入均分剩余宽（被测版本＋新版本按钮、鉴权密钥组合行） */
+.p-row > .in,
+.p-row > .keyrow { flex: 1 1 auto; min-width: 0; width: 100%; }
+.p-row > .keyrow .in { flex: 1 1 auto; min-width: 0; }
+</style>

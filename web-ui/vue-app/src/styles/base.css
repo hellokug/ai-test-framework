@@ -140,7 +140,9 @@ body {
 
 /* ============ 任务表 ============ */
 .card {
-  background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); overflow: hidden;
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--r);
+  /* overflow-x auto 兜底：表格列实在放不下时出横向滚动条，不再静默裁掉右缘操作列 */
+  overflow: auto hidden;
   animation: rise 0.55s 0.22s both cubic-bezier(0.2, 0.7, 0.3, 1);
 }
 .toolbar { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
@@ -160,18 +162,26 @@ body {
 .toolbar .gap { flex: 1; }
 
 table { width: 100%; border-collapse: collapse; }
+/* 长串（URL/参数清单）允许在单元格内断行收缩 min-content，防宽表顶破卡片右缘
+ * （.card overflow:hidden 会把操作列整列裁掉，2026-11-25 模型/工具/精度列表实测） */
+th, td { overflow-wrap: anywhere; }
 thead th {
   font: 600 12px var(--disp); letter-spacing: 0.08em; color: var(--tx3); text-align: left;
-  padding: 10px 14px 9px; border-bottom: 1px solid var(--line); background: var(--panel2); white-space: nowrap;
+  padding: 10px 11px 9px; border-bottom: 1px solid var(--line); background: var(--panel2); white-space: nowrap;
 }
 thead th.r { text-align: right; }
-tbody td { padding: 11px 14px; border-bottom: 1px solid var(--line-soft); vertical-align: middle; white-space: nowrap; }
+/* tbody td 不再全局 nowrap：nowrap 会把 min-content 撑到全内容宽，宽表被卡片右缘直接裁掉
+ * 操作列（模型/工具/精度列表实测）。配合 anywhere 断行，窄视口时长列折行、短列不受影响；
+ * 语义上必须单行的列（ID/名称/标签）逐个加 .nw。卡片 overflow-x:auto 是兜底：列确实
+ * 放不下时出横向滚动条而不是静默裁切。 */
+tbody td { padding: 11px 11px; border-bottom: 1px solid var(--line-soft); vertical-align: middle; }
+tbody td.nw { white-space: nowrap; }
 tbody tr { transition: background 0.12s; }
 tbody tr:hover { background: var(--hov); }
 tbody tr:last-child td { border-bottom: none; }
 td.r { text-align: right; }
 
-.lamp { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; }
+.lamp { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; white-space: nowrap; }
 .lamp i { width: 7px; height: 7px; border-radius: 99px; flex: none; }
 .lamp.run i { background: var(--run); box-shadow: 0 0 8px color-mix(in srgb, var(--run) 80%, transparent); animation: pulse 1.6s ease-in-out infinite; }
 .lamp.ok i { background: var(--ok); box-shadow: 0 0 7px color-mix(in srgb, var(--ok) 55%, transparent); }
@@ -200,7 +210,8 @@ td.r { text-align: right; }
 }
 
 .score { display: inline-flex; align-items: center; gap: 9px; }
-.score .bar { width: 86px; height: 5px; border-radius: 99px; background: var(--track); overflow: hidden; }
+.score .bar { width: 86px; height: 5px; border-radius: 99px; background: var(--track); overflow: hidden; flex: none; }
+.score .num { white-space: nowrap; }
 .score .bar i { display: block; height: 100%; border-radius: 99px; }
 .score b { font-family: var(--mono); font-size: 12px; font-weight: 600; }
 .score.hi .bar i { background: var(--ok); }
@@ -380,7 +391,7 @@ h1.dh { display: flex; align-items: center; gap: 12px; }
   width: 110px; flex: none; font-size: 12px; color: var(--tx2); padding-top: 6px;
   line-height: 1.5;
 }
-.p-label small { font-weight: 400; }
+.p-label small { display: block; font-weight: 400; }
 .req { color: var(--bad); font-style: normal; margin-left: 2px; }
 .subpane {
   border-left: 2px solid color-mix(in srgb, var(--ac) 35%, transparent);
