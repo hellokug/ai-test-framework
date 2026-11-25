@@ -58,7 +58,9 @@ TTFT/TPOT/ITL/吞吐原生分档），aite 负责编排与统一入库——不�
 - ``level_duration``：每档固定秒数。多档直传；probe = 每轮墙钟上限（每轮采样
   数仍由 SLA 逻辑强制 = 并发×2）；单档模式与 duration 等价
 
-采样：``warmup_num`` 预热不计入；``stream: true``（默认）才有真 TTFT；
+采样：``warmup_num`` 预热不计入（整数为条数、小数为 ``number`` 占比；引擎侧不进
+summary/分位/db——开局冷启动尖峰污染 TTFT 统计与 SLA 判定时用它排除，SLA 逐档
+进程每档各自生效）；``stream: true``（默认）才有真 TTFT；
 ``number``/``--duration`` 先到为准；时长驱动（配了任一时长键且未显式配
 ``number``）时 number 自动放大安全上限（防默认条数提前结束），否则缺省 8。
 中途熔断上游不支持（SLA 档间判定），backlog。
@@ -523,7 +525,10 @@ def _assemble_args(cfg: dict, *, url: str, model: str, api_key: str,
     elif max_tokens:
         args += ["--max-tokens", str(int(max_tokens))]
     if cfg.get("warmup_num"):
-        args += ["--warmup-num", str(int(cfg["warmup_num"]))]
+        # 小数比例（0<x<1 = number 占比）按 float 透传——int() 会把 0.1 截成 0，
+        # 静默丢预热（冷启动尖峰漏回统计/判定）
+        # RISK: float() 对非数值 spec 直接 ValueError（与原 int() 同为快速失败）
+        args += ["--warmup-num", f"{float(cfg['warmup_num']):g}"]
     if cfg.get("tokenizer_path"):
         args += ["--tokenizer-path", str(cfg["tokenizer_path"])]
     for key, flag in (("min_prompt_length", "--min-prompt-length"),

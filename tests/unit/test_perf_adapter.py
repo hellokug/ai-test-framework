@@ -80,6 +80,14 @@ class TestBuildConfig:
         assert "--no-stream" in args and "--stream" not in args
         assert "--no-test-connection" in args
 
+    def test_warmup_ratio_passthrough(self):
+        """warmup_num 小数比例（0<x<1 = number 占比）按 float 透传——int() 截断
+        会把 0.1 变 0，静默丢预热（冷启动尖峰漏回统计与 SLA 判定）。"""
+        cfg = PerfAdapter().build_config(make_request(perf={
+            "prompt": "p", "parallel": [2], "number": [5], "warmup_num": 0.1}))
+        args = cfg["args"]
+        assert args[args.index("--warmup-num") + 1] == "0.1"
+
     def test_no_test_connection_defaults_skipped(self):
         """连接预检默认跳过——429 等请求级失败由统计承载（成功率 0%），
         不再判死整场任务；显式 no_test_connection: false 换回预检快速失败。"""

@@ -723,7 +723,7 @@ async function submit(runAfter = true): Promise<void> {
             </div>
           </template>
           <div v-if="form.engine === 'evalscope-perf'" class="p-row" style="margin-top: 10px">
-            <span class="p-label">warmup_num<i class="q" title="预热请求数，不计入统计">?</i></span>
+            <span class="p-label">warmup_num<i class="q" title="预热请求数，不计入统计（summary/分位/db 均排除）；支持小数比例（0.1 = number 的 10%）。开局冷启动尖峰污染 TTFT 统计与 SLA 判定时用它排除">?</i></span>
             <input v-model="form.warmup" class="in" style="max-width: 220px" />
           </div>
           <template v-else>
