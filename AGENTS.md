@@ -367,3 +367,6 @@ tests/integration/test_accuracy_assets_api.py -q`；功能资产层 →
   playwright click 也会卡 actionability（2026-11-21 实测），一律 `evaluate(() => el.click())`；
   IAB **带 clip 的截图在页面滚动后会出左右拼贴/镜像伪影**（2026-11-21 实测误判一轮），
   视觉判读一律整屏 `screenshot()` 再自行裁看，别用 clip。
+  原生 `select`/datalist **展开弹层是 OS 级合成，截图抓不到**（2026-11-25 为确认「下拉
+  风格不符」绕约 3 轮）：弹层观感只能靠 color-scheme + `select option` 规则推断，验证
+  控件样式看收起态即可，别试图点开截图。
