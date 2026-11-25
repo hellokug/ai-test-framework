@@ -674,9 +674,20 @@ export function mockPerfRun(runId: number): RunRecord | null {
     summaries: [
       mk("perf:c8", "ttft_p95_ms", 920, 200, 1500),
       mk("perf:c8", "qps", 4.2, 200),
+      mk("perf:c8", "output_tps", 760.5, 200),
+      mk("perf:c8", "avg_input_tokens", 1820, 200),
+      mk("perf:c8", "avg_output_tokens", 512, 200),
       mk("perf:c8", "error_rate", 0, 200),
+      mk(undefined, "latency_avg_ms", 2400, 200),
+      mk(undefined, "latency_p50_ms", 2200, 200),
+      mk(undefined, "latency_p95_ms", 3600, 200),
+      mk(undefined, "latency_p99_ms", 4100, 200),
+      mk(undefined, "latency_max_ms", 4880, 200),
       mk(undefined, "ttft_p95_ms", 920, 200, 1500),
       mk(undefined, "qps", 4.2, 200),
+      mk(undefined, "output_tps", 760.5, 200),
+      mk(undefined, "avg_input_tokens", 1820, 200),
+      mk(undefined, "avg_output_tokens", 512, 200),
     ],
     details: {
       work_dir: `./reports/tool/perf/${t.name}/${runId}`,
@@ -706,7 +717,7 @@ export function mockPerfTimeseries(runId: number): PerfTimeseries {
       itl_p95: 52 + (i % 4),
       rps: Number((3.8 + Math.sin(i / 4) * 0.6).toFixed(2)),
       tok_s: Math.round(760 + wave * 3),
-      users: 8,
+      users: i < 2 ? 2 : i < 4 ? 4 : 8,   // mock 给梯度形状（并发曲线演示）
       resp_ok: 3 + (i % 2),
       cache_hit: Number((i < 2 ? 4.5 : 95 + Math.sin(i / 5) * 1.5).toFixed(1)),
       resp_codes: codes,
@@ -723,6 +734,7 @@ export function mockPerfTimeseries(runId: number): PerfTimeseries {
       { key: "timeout", count: 1 },
     ],
     summaries: mockPerfRun(runId)?.summaries || [],
+    load: { axis: "parallel", levels: ["perf:c8"], max_concurrency: 8 },
     stop: null,
     sla: null,
   };

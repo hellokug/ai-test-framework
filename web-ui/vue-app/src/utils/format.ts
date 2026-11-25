@@ -55,3 +55,10 @@ export function pct(v: number | null | undefined, digits = 1): string {
 export function shortId(id: string): string {
   return id.slice(0, 8);
 }
+
+/** 数值显示：非整数保留 1 位小数（40860.89399998309 → 40860.9），整数原样；
+ * null/undefined → null（调用方模板兜底 —） */
+export function fmtNum(v: number | null | undefined): string | null {
+  if (v == null) return null;
+  return Number.isInteger(v) ? String(v) : v.toFixed(1);
+}

@@ -9,6 +9,7 @@ import * as P from "../api/perf";
 import { mockPerfRun, mockPerfTimeseries } from "../data/mock";
 import type { PerfTimeseries, RunRecord, RunSummary } from "../types";
 import { baseAxis, baseTooltip, clockAxis, getChartTheme } from "../utils/chart";
+import { fmtNum } from "../utils/format";
 import EChart from "../components/EChart.vue";
 
 const route = useRoute();
@@ -158,7 +159,7 @@ const errorsOpt = computed(() => {
             <tr v-for="(s, i) in dashRows" :key="i" :style="{ fontWeight: s.dataset ? 400 : 650 }">
               <td class="mono">{{ s.dataset || "overall" }}</td>
               <td class="mono dim">{{ s.metric }}</td>
-              <td class="num mono">{{ s.value ?? "—" }}</td>
+              <td class="num mono">{{ fmtNum(s.value) ?? "—" }}</td>
               <td class="num dim">{{ s.threshold ?? "—" }}</td>
               <td class="num">{{ s.count ?? "—" }}</td>
               <td>

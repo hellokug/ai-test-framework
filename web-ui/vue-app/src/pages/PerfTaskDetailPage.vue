@@ -4,7 +4,8 @@
  * 精简表 + 报告产物）、详情（指标图单列全宽逐行下排 timeseries.combined）、日志
  * （work_dir 全产物 scope=all + 关键行抽取，仅激活时拉取并按 run 缓存）、执行记录
  * （任务定义快照 + 全部轮次明细，点行切轮——selRunId 覆盖默认取最新）。运行中 5s
- * 自轮询只打当前 tab。 */
+ * 自轮询只打当前 tab。整体统计条两段：端到端时延 + 吞吐与负载（RPS/TPS/平均输入
+ * 输出长度/最大并发）；详情图首位为并发梯度阶梯。 */
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ensureLive, live } from "../api/client";
@@ -13,7 +14,7 @@ import { mockPerfRun, mockPerfTask, mockPerfTimeseries } from "../data/mock";
 import { toast } from "../stores/toast";
 import type { HistoryRound, PerfLoadInfo, PerfTimeseries, RunLogs, RunRecord, RunSummary, Task } from "../types";
 import { baseAxis, baseTooltip, clockAxis, getChartTheme, type ChartTheme } from "../utils/chart";
-import { roundDur, shortTime } from "../utils/format";
+import { fmtNum, roundDur, shortTime } from "../utils/format";
 import StatusLamp from "../components/StatusLamp.vue";
 import EChart from "../components/EChart.vue";
 import PerfFormDrawer from "../components/PerfFormDrawer.vue";
@@ -268,9 +269,14 @@ interface MetricDef {
   colorIdx?: number;
   avgName?: string;
   pct?: boolean;
+  /** 阶梯线（并发梯度图）：step="end" + 轻面积填充 */
+  step?: boolean;
 }
 
 const CHART_DEFS: MetricDef[] = [
+  { id: "users", title: "并发数（梯度变化）",
+    sub: () => "桶内并发阶梯 · 并发爬坡（ramp）呈台阶、固定并发呈平线",
+    avgKey: "users", step: true, colorIdx: 1, avgName: "并发" },
   { id: "ttft", title: "TTFT（ms）",
     sub: (b) => `${b}s 桶 · avg/p95 · 完整档级对比进「压测大屏」`,
     avgKey: "ttft_avg", p95Key: "ttft_p95", colorIdx: 1 },
@@ -313,6 +319,7 @@ function lineOpt(def: MetricDef, t: ChartTheme): ChartOption | null {
   const color = t.palette[(def.colorIdx ?? 0) % t.palette.length];
   const series: ChartOption[] = [
     { name: def.avgName ?? "avg", type: "line", symbol: "none",
+      ...(def.step ? { step: "end", areaStyle: { opacity: 0.1, color } } : {}),
       lineStyle: { width: 2, color }, data: avg },
   ];
   if (p95Key && data.some((p) => pick(p, p95Key) != null)) {
@@ -422,8 +429,8 @@ const slaCriteriaText = computed(() => {
 
 /* ---------------- 整体统计（仅端到端）与精简统计表（结果统计 tab） ---------------- */
 
-/** 图示上方整体统计条：只展示端到端时延 overall 行（avg/p50/p95/p99/max），
- * 其余指标归精简统计表；上游 None 值不发行 → 显示 — */
+/** 整体统计条第一段：端到端时延 overall 行（avg/p50/p95/p99/max）；上游 None
+ * 值不发行 → 显示 —；第二段吞吐与负载见 THRUPUT_STATS */
 const E2E_STATS = [
   { k: "latency_avg_ms", label: "端到端 avg（ms）" },
   { k: "latency_p50_ms", label: "端到端 p50（ms）" },
@@ -432,19 +439,28 @@ const E2E_STATS = [
   { k: "latency_max_ms", label: "端到端 max（ms）" },
 ] as const;
 
-/** 精简统计表：overall 行核心指标（端到端族已在整体统计条展示，不再重复；
- * 档级明细与全部分位进「压测大屏」） */
+/** 吞吐与负载大数（整体统计条第二段）：取 overall 行（perf_adapter
+ * _SUMMARY_METRICS 两适配器同名产出），TPS 即输出吞吐 output_tps */
+const THRUPUT_STATS = [
+  { k: "qps", label: "RPS（请求/秒）" },
+  { k: "output_tps", label: "TPS（tokens/s）" },
+  { k: "avg_input_tokens", label: "平均输入长度（tokens）" },
+  { k: "avg_output_tokens", label: "平均输出长度（tokens）" },
+] as const;
+
+/** 精简统计表：overall 行核心指标的阈值判定（qps/吞吐族与上方大数条同源：
+ * 条=概览无阈值、表=达标判定；档级明细与全部分位进「压测大屏」） */
 const OVERALL_ROWS = [
   { k: "qps", label: "QPS（请求/秒）" },
+  { k: "output_tps", label: "TPS（tokens/s）" },
+  { k: "avg_input_tokens", label: "平均输入长度（tokens）" },
+  { k: "avg_output_tokens", label: "平均输出长度（tokens）" },
   { k: "error_rate", label: "错误率" },
   { k: "ttft_ms", label: "TTFT avg（ms）" },
   { k: "ttft_p95_ms", label: "TTFT p95（ms）" },
   { k: "tpot_ms", label: "TPOT avg（ms）" },
   { k: "itl_ms", label: "ITL avg（ms）" },
 ] as const;
-
-/** 大数显示：非整数保留 1 位小数（40860.89399998309 → 40860.9），整数原样 */
-const fmtNum = (v: number): string => (Number.isInteger(v) ? String(v) : v.toFixed(1));
 </script>
 
 <template>
@@ -500,8 +516,8 @@ const fmtNum = (v: number): string => (Number.isInteger(v) ? String(v) : v.toFix
       <template v-if="activeTab === 'stats'">
         <section class="card">
           <div class="card-head">
-            <h3>{{ running ? "执行状态" : "整体统计（端到端）" }}</h3>
-            <span class="sub">{{ running ? "压测为子进程整跑（逐秒数据 collect 时落盘）· 本卡 5s 轮询" : "overall 行 · 仅端到端时延，其余指标见下方精简表 · 指标曲线进「详情」标签页" }}</span>
+            <h3>{{ running ? "执行状态" : "整体统计" }}</h3>
+            <span class="sub">{{ running ? "压测为子进程整跑（逐秒数据 collect 时落盘）· 本卡 5s 轮询" : "overall 行 · 端到端时延 + 吞吐与负载（TPS=输出吞吐）· 阈值判定见下方精简表 · 指标曲线进「详情」标签页" }}</span>
             <span class="tag mono">{{ task.spec?.engine }} · {{ modeLabel }}</span>
           </div>
           <div v-if="running" class="mini-stats">
@@ -510,9 +526,17 @@ const fmtNum = (v: number): string => (Number.isInteger(v) ? String(v) : v.toFix
             <div class="mstat ac"><b>{{ slaPairs }}</b><span>SLA 判据</span></div>
             <div class="mstat"><b>{{ gradText }}</b><span>并发 / QPS 梯度</span></div>
           </div>
-          <div v-else class="mini-stats" style="grid-template-columns: repeat(5, 1fr)">
-            <div v-for="st in E2E_STATS" :key="st.k" class="mstat">
-              <b>{{ byMetric(st.k)?.value != null ? fmtNum(byMetric(st.k)!.value!) : "—" }}</b><span>{{ st.label }}</span>
+          <div v-else>
+            <div class="mini-stats" style="grid-template-columns: repeat(5, 1fr)">
+              <div v-for="st in E2E_STATS" :key="st.k" class="mstat">
+                <b>{{ fmtNum(byMetric(st.k)?.value) ?? "—" }}</b><span>{{ st.label }}</span>
+              </div>
+            </div>
+            <div class="mini-stats" style="grid-template-columns: repeat(5, 1fr); margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line)">
+              <div v-for="st in THRUPUT_STATS" :key="st.k" class="mstat">
+                <b>{{ fmtNum(byMetric(st.k)?.value) ?? "—" }}</b><span>{{ st.label }}</span>
+              </div>
+              <div class="mstat"><b>{{ runLoad?.max_concurrency ?? "—" }}</b><span>最大并发</span></div>
             </div>
           </div>
         </section>
@@ -559,7 +583,7 @@ const fmtNum = (v: number): string => (Number.isInteger(v) ? String(v) : v.toFix
                 <tr v-if="!summaries.length"><td colspan="4" class="empty">暂无指标摘要（运行结束 collect 后产出）</td></tr>
                 <tr v-for="row in OVERALL_ROWS" :key="row.k">
                   <td>{{ row.label }}</td>
-                  <td class="num mono">{{ byMetric(row.k)?.value != null ? fmtNum(byMetric(row.k)!.value!) : "—" }}</td>
+                    <td class="num mono">{{ fmtNum(byMetric(row.k)?.value) ?? "—" }}</td>
                   <td class="num dim">{{ byMetric(row.k)?.threshold ?? "—" }}</td>
                   <td>
                     <span v-if="byMetric(row.k)?.passed == null" class="faint">—</span>
