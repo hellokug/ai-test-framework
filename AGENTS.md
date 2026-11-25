@@ -349,7 +349,9 @@ tests/integration/test_accuracy_assets_api.py -q`；功能资产层 →
 - **vite preview 不认 `--root`**（2026-11-19）：报 `Unknown option --root` 起不来（2026-11-19
   为此废一轮）；预览构建产物直接 `python -m http.server <端口> --directory <dist 目录>`，
   别跟 vite CLI 较劲。
-- **vue-app（web-ui/vue-app）dev 交互验证坑**（2026-11-19）：旧 vite 实例占着 5173 时新起
+- **vue-app（web-ui/vue-app）dev 交互验证坑**（2026-11-19）：路由是 hash 路由，IAB 直导航
+  `http://localhost:5173/perf/datasets`（不带 `#`）会命中 catch-all 重定向回默认页——页面 URL
+  一律写 `http://localhost:5173/#/perf/datasets`（2026-11-25 为此空转两轮）。旧 vite 实例占着 5173 时新起
   `npm run dev` 静默换到 5174+，用户按文档访问 5173 看到的可能是旧实例——排查先
   `netstat -ano | rg ':517\d.*LISTEN'` 对 PID 与启动时刻。行内操作按钮 hover 才显示
   （`.acts` opacity:0，locator click 卡 actionability，用 `evaluate(() => el.click())`）；
