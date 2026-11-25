@@ -6,6 +6,7 @@
  * and/or/! 组合）。edit/copy 态原 spec 回填、未知键保留；copy 提交走 duplicate 真建副本再
  * PATCH（名字冲突时副本已按「· 副本」名留在列表）；旧 dict 阈值回填按方向表副本（LOWER_IS_BETTER）推断 op。 */
 import { computed, onMounted, reactive, ref } from "vue";
+import SelBox from "./SelBox.vue";
 import { ensureLive, live } from "../api/client";
 import * as P from "../api/perf";
 import * as F from "../api/functional";
@@ -34,6 +35,15 @@ const MODES = [
   { key: "probe", label: "摸高（SLA 二分）" },
   { key: "soak", label: "长稳（duration 驱动）" },
 ] as const;
+/** 规则行下拉选项（SelBox 用；v-model 值与后端 perf_common op/join 词汇一致） */
+const OP_OPTS = [
+  { value: ">=", label: "≥（大于等于）" },
+  { value: "<", label: "＜（小于）" },
+];
+const JOIN_OPTS = [
+  { value: "and", label: "AND" },
+  { value: "or", label: "OR" },
+];
 
 const busy = ref(false);
 const perfDatasets = ref<PerfDataset[]>([]);
@@ -681,10 +691,7 @@ async function submit(runAfter = true): Promise<void> {
                 <template v-else>SLA 判据<i class="q" title="逐档收口判定，首次违反即停（不再升档）；多行 AND——全部合规才继续升档；不配则跑满全部档位">?</i></template>
               </span>
               <input v-model="r.metric" class="in mono" list="perf-metric-opts" placeholder="指标（如 ttft_p95_ms）" style="width: 200px" />
-              <select v-model="r.op" class="in" style="width: 132px">
-                <option value=">=">≥（大于等于）</option>
-                <option value="<">＜（小于）</option>
-              </select>
+              <SelBox v-model="r.op" :options="OP_OPTS" width="132px" />
               <input v-model="r.value" class="in" placeholder="阈值" style="width: 120px" />
               <span class="op" title="删除该行" style="cursor: pointer" @click="form.slaRows.splice(i, 1)">✕</span>
             </div>
@@ -762,18 +769,12 @@ async function submit(runAfter = true): Promise<void> {
           <div class="sec-head"><span class="sec-num">6</span><b>阈值判定</b><small>低代码规则组 · and / or / ! 组合（可空 = 仅记录不判定）</small></div>
           <div v-for="(r, i) in form.ruleRows" :key="i" class="p-row" style="gap: 8px; flex-wrap: wrap; align-items: center">
             <span class="p-label" style="min-width: 72px">
-              <select v-if="i > 0" v-model="form.ruleRows[i - 1].join" class="in" style="width: 84px" title="本条与上一条的连接符">
-                <option value="and">AND</option>
-                <option value="or">OR</option>
-              </select>
+              <SelBox v-if="i > 0" v-model="form.ruleRows[i - 1].join" :options="JOIN_OPTS" width="84px" title="本条与上一条的连接符" />
               <template v-else>当</template>
             </span>
             <span class="chip" :class="{ on: r.not }" style="cursor: pointer" title="取反该条（!）" @click="r.not = !r.not">!</span>
             <input v-model="r.metric" class="in mono" list="perf-metric-opts" placeholder="指标（如 ttft_p95_ms）" style="width: 220px" />
-            <select v-model="r.op" class="in" style="width: 132px">
-              <option value=">=">≥（大于等于）</option>
-              <option value="<">＜（小于）</option>
-            </select>
+            <SelBox v-model="r.op" :options="OP_OPTS" width="132px" />
             <input v-model="r.value" class="in" placeholder="阈值" style="width: 130px" />
             <span class="op" title="删除该行" style="cursor: pointer" @click="form.ruleRows.splice(i, 1)">✕</span>
           </div>

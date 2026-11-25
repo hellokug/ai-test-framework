@@ -112,7 +112,7 @@ describe("PerfFormDrawer 挂载（v2 五分区）", () => {
     expect(metricInputs.length).toBe(2); // 两行规则指标（baseline 模式无 SLA 输入）
     expect((metricInputs[0].element as HTMLInputElement).value).toBe("ttft_p95_ms");
     expect((metricInputs[1].element as HTMLInputElement).value).toBe("qps");
-    const ops = w.findAll("select").map((s) => (s.element as HTMLSelectElement).value);
+    const ops = w.findAllComponents({ name: "SelBox" }).map((c) => c.props("modelValue"));
     expect(ops).toContain("<");
     expect(w.findAll(".chip").some((c) => c.text() === "!" && c.classes().includes("on"))).toBe(true); // 第二行 not
   });
@@ -192,7 +192,7 @@ describe("PerfFormDrawer 挂载（v2 五分区）", () => {
     const metricInputs = w.findAll("input[list]");
     expect((metricInputs[0].element as HTMLInputElement).value).toBe("ttft_ms");
     expect((metricInputs[1].element as HTMLInputElement).value).toBe("qps");
-    const ops = w.findAll("select").map((s) => (s.element as HTMLSelectElement).value);
+    const ops = w.findAllComponents({ name: "SelBox" }).map((c) => c.props("modelValue"));
     expect(ops).toContain("<");   // ttft_ms → LOWER_IS_BETTER → ＜
     expect(ops).toContain(">=");  // qps → ≥
   });
