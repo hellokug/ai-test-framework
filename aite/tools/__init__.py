@@ -478,7 +478,9 @@ async def run_tool_suite(raw: dict, repo: Any,
 
         async def _write():
             with contextlib.suppress(Exception):
-                fields: dict[str, Any] = {"details": {"progress": ev}}
+                # details 整体替换语义——work_dir 必须随身带，否则首条 progress 抹掉它
+                fields: dict[str, Any] = {"details": {
+                    "work_dir": str(req.work_dir), "progress": ev}}
                 if first_total:
                     fields["total_cases"] = int(total)
                 await repo.update_run(run_id, **fields)
@@ -490,6 +492,8 @@ async def run_tool_suite(raw: dict, repo: Any,
     req.progress_cb = progress_cb
     req.control = control
     _write_run_state(req.work_dir, "running", raw)
+    # RISK: 运行中即回写 work_dir——running 期 /logs 与部分时序端点靠它定位产物
+    await repo.update_run(run_id, details={"work_dir": str(req.work_dir)})
     try:
         adapter = get_tool(engine_name)
         result = await adapter.run(req)

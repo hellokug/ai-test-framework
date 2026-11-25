@@ -116,6 +116,10 @@ const thresholdRulesText = computed(() => {
 const runError = computed(() => task.value?.error || (run.value?.status === "error" ? run.value.error : "") || "");
 const reports = computed(() => run.value?.details?.reports || {});
 
+/** 当前 ts 归属的 run 键：保留旧图仅限同一 run（切轮换 run 必须清图防串图）；
+ * 同 run 轮询瞬断（运行中读库撞写锁 404/5xx）不清图，下一轮 5s 轮询自动恢复 */
+const tsRunKey = ref<string>("");
+
 async function fetchDetail(): Promise<void> {
   await ensureLive();
   loading.value = !task.value;
@@ -149,7 +153,9 @@ async function fetchDetail(): Promise<void> {
           P.getRunTimeseries(runId.value).catch(() => null),
         ]);
         run.value = r;
-        ts.value = tsv;
+        const ridKey = String(runId.value);
+        if (tsRunKey.value !== ridKey || tsv) ts.value = tsv;
+        tsRunKey.value = ridKey;
         await loadTabData(true); // 轮询/切轮后强制最新（带 run_id 缓存穿透）
       } else {
         run.value = mockPerfRun(runId.value);
@@ -188,7 +194,9 @@ async function loadTabData(force: boolean): Promise<void> {
   // RISK: 404（旧 run 无 work_dir / 旧后端无 logs 路由）静默降级 null；scope=all
   // 全产物单文件尾部 ≤200KB×文件数——靠「仅日志 tab 激活才拉」控量
   const data = await P.getRunLogs(rid, true).catch(() => null);
-  logsCache.set(rid, data);
+  // null（运行中起跑前段 404 / 瞬断）不缓存——5s 轮询下一轮重试，别把
+  // 「暂时没有」永久缓存成「没有」
+  if (data) logsCache.set(rid, data);
   runLogs.value = data;
 }
 
@@ -241,6 +249,7 @@ watch(taskId, async () => {
   task.value = null;
   run.value = null;
   ts.value = null;
+  tsRunKey.value = "";
   runLogs.value = null;
   selRunId.value = null;
   logsCache.clear();
@@ -481,6 +490,7 @@ const OVERALL_ROWS = [
             #{{ task.id.slice(0, 8) }} · engine={{ task.spec?.engine || "—" }} · {{ modeLabel }}
             · {{ task.spec?.target?.profile || task.spec?.target?.model || "—" }}
             <template v-if="runId"> · run #{{ String(runId).slice(0, 8) }}</template>
+            <template v-if="ts?.partial"> · 运行中实时曲线</template>
             · {{ shortTime(task.started_at) || "未开始" }}
             <template v-if="rounds.length"> · 第 {{ (rounds.findIndex((r) => String(r.run_id) === String(runId)) + 1) || rounds.length }} / {{ rounds.length }} 轮</template>
           </div>
@@ -517,7 +527,7 @@ const OVERALL_ROWS = [
         <section class="card">
           <div class="card-head">
             <h3>{{ running ? "执行状态" : "整体统计" }}</h3>
-            <span class="sub">{{ running ? "压测为子进程整跑（逐秒数据 collect 时落盘）· 本卡 5s 轮询" : "overall 行 · 端到端时延 + 吞吐与负载（TPS=输出吞吐）· 阈值判定见下方精简表 · 指标曲线进「详情」标签页" }}</span>
+            <span class="sub">{{ running ? "压测运行中——曲线随请求完成实时刷新（「详情」标签页 / 压测大屏）· 本卡 5s 轮询" : "overall 行 · 端到端时延 + 吞吐与负载（TPS=输出吞吐）· 阈值判定见下方精简表 · 指标曲线进「详情」标签页" }}</span>
             <span class="tag mono">{{ task.spec?.engine }} · {{ modeLabel }}</span>
           </div>
           <div v-if="running" class="mini-stats">
@@ -624,7 +634,7 @@ const OVERALL_ROWS = [
           </section>
         </template>
         <section v-else class="card">
-          <div class="empty">{{ running ? "压测运行中——逐秒数据 collect 时落盘，跑完出图" : "暂无时序产物（旧版运行或引擎未落 timeseries.json）" }}</div>
+          <div class="empty">{{ running ? "压测运行中——已完成请求的曲线实时生成中（首个请求完成后出图）" : "暂无时序产物（旧版运行或引擎未落 timeseries.json）" }}</div>
         </section>
       </template>
 

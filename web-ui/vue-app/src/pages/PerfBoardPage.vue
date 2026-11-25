@@ -1,8 +1,9 @@
 <script setup lang="ts">
 /** 压测大屏页（对齐 v1 showPerfDashboard）：?run=<runId> → timeseries 全量八图
  * （TTFT/端到端/TPOT/ITL/RPS/吞吐/并发阶梯/错误统计）+ 统计结果表（overall 与
- * 档级 chips 过滤）。运行中无逐秒数据，终态自动出图。 */
-import { computed, onMounted, ref, watch } from "vue";
+ * 档级 chips 过滤）。运行中 5s 轮询部分时序（partial）动态刷新曲线，终态自动
+ * 切换为收口全量产物（timeseries.json）。 */
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ensureLive, live } from "../api/client";
 import * as P from "../api/perf";
@@ -16,10 +17,16 @@ const route = useRoute();
 const router = useRouter();
 const runIdParam = computed(() => String(route.query.run || ""));
 const ts = ref<PerfTimeseries | null>(null);
+/** 当前 ts 归属的 run 键：保留旧图仅限同一 run（换 run 必须清图防串图）；
+ * 同 run 轮询瞬断（运行中读库撞写锁）不清图，下一轮 5s 轮询自动恢复 */
+const tsRunKey = ref("");
 const run = ref<RunRecord | null>(null);
 const loading = ref(true);
 const loadError = ref("");
 const dashSel = ref("all");
+
+const runningNow = computed(() =>
+  ["running", "stopping", "pending"].includes(run.value?.status || ts.value?.status || ""));
 
 async function load(): Promise<void> {
   await ensureLive();
@@ -29,23 +36,49 @@ async function load(): Promise<void> {
   }
   try {
     if (live.value) {
-      ts.value = await P.getRunTimeseries(runIdParam.value);
-      run.value = await P.getRun(runIdParam.value).catch(() => null);
+      const [nts, r] = await Promise.all([
+        P.getRunTimeseries(runIdParam.value).catch(() => null),
+        P.getRun(runIdParam.value).catch(() => null),
+      ]);
+      if (tsRunKey.value !== runIdParam.value || nts) ts.value = nts;
+      tsRunKey.value = runIdParam.value;
+      run.value = r;
     } else {
       const rid = Number(runIdParam.value) || 6200;
       ts.value = mockPerfTimeseries(rid);
       run.value = mockPerfRun(rid);
     }
   } catch (err) {
-    loadError.value = `该 run 无压测时序（timeseries.json 未落盘或非压测 run）：${(err as Error).message}`;
+    // live 分支逐调用已降级 null，走到这里多为 mock 数据异常；已有曲线时瞬断
+    // 不清屏（partial 轮询期间任何一次抖动都不该闪错误卡）
+    if (!ts.value) {
+      loadError.value = `加载压测时序失败：${(err as Error).message}`;
+    }
   } finally {
     loading.value = false;
   }
+  scheduleRefresh();
+}
+
+let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+/** 运行中 5s 轮询动态刷新（load 末尾续挂，终态自然停轮） */
+function scheduleRefresh(): void {
+  if (refreshTimer) clearTimeout(refreshTimer);
+  refreshTimer = null;
+  const st = run.value?.status || ts.value?.status;
+  if (st !== "running" && st !== "stopping" && st !== "pending") return;
+  refreshTimer = setTimeout(() => void load(), 5000);
 }
 
 onMounted(load);
 // hash query 变化（6200 → 真实 runId）时组件被复用，onMounted 不重跑——显式 watch
-watch(runIdParam, () => void load());
+watch(runIdParam, () => {
+  tsRunKey.value = "";
+  void load();
+});
+onBeforeUnmount(() => {
+  if (refreshTimer) clearTimeout(refreshTimer);
+});
 
 const summaries = computed<RunSummary[]>(() => run.value?.summaries?.length ? run.value.summaries : ts.value?.summaries || []);
 const dashLabels = computed(() => [...new Set((ts.value?.summaries || []).map((s) => s.dataset).filter(Boolean))] as string[]);
@@ -133,7 +166,7 @@ const errorsOpt = computed(() => {
     <header class="phead">
       <div>
         <h1>压测大屏</h1>
-        <div class="crumb" v-if="ts">run {{ runIdParam }} · engine={{ ts.engine || "—" }} · {{ ts.bucket_seconds }}s 桶 · {{ (ts.combined || []).length }} 点 · {{ ts.status }}</div>
+        <div class="crumb" v-if="ts">run {{ runIdParam }} · engine={{ ts.engine || "—" }} · {{ ts.bucket_seconds }}s 桶 · {{ (ts.combined || []).length }} 点<template v-if="ts.partial"> · 运行中实时</template> · {{ ts.status }}</div>
         <div class="crumb" v-else>run {{ runIdParam || "—" }}</div>
       </div>
       <div class="phead-r">
@@ -210,5 +243,7 @@ const errorsOpt = computed(() => {
         <div style="padding: 10px 12px"><EChart :option="errorsOpt" height="180px" /></div>
       </section>
     </template>
+    <section v-else-if="runningNow" class="card"><div class="empty">压测运行中——首个请求完成后曲线实时生成（本页 5s 自动刷新）</div></section>
+    <section v-else class="card"><div class="empty">该 run 无压测时序（非压测 run，或收口产物未落盘）</div></section>
   </div>
 </template>

@@ -1420,3 +1420,67 @@ def rebuild_timeseries(work_dir: Path, bucket: float) -> dict | None:
     except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
         logger.warning("timeseries 自愈重建跳过（%s）：%s", work_dir, exc)
         return None
+
+
+def _partial_summaries(grouped: dict) -> list[dict]:
+    """运行中部分统计行（partial summaries）：逐档合成、无 overall 行。
+
+    阈值/达标语义要等收口产物（append_metric_rows/attach_threshold_verdict
+    在 collect 内、依赖 spec 规则），运行中给不出就置 None 宁缺毋错；统计
+    口径与终态一致（未返回的请求不计入）。"""
+    rows: list[dict] = []
+    for label, items in sorted(grouped.items(), key=_level_sort_key):
+        metrics, total = _level_metrics(items)
+        for name, v in metrics.items():
+            if v is None:
+                continue
+            rows.append({"metric": name, "dataset": label, "value": float(v),
+                         "count": int(total), "threshold": None, "passed": None,
+                         "higher_is_better": name not in LOWER_IS_BETTER})
+    return rows
+
+
+def partial_timeseries(work_dir: Path, bucket: float) -> dict | None:
+    """运行中部分时序合成（实时曲线数据源）：timeseries.json 只在 collect 收口
+    写盘，运行中据 perf_raw 下流式落库的逐请求 benchmark_data.db（完成一条写
+    一条）现算部分曲线——已完成请求全部计入、未返回不计（与终态统计口径一致）。
+
+    与 collect 同款管线：_group_summaries（有 db 无 summary 的档自动按库兜底
+    合成）→ _level_timeseries_points → combined 拼接；epoch 基准同款公式
+    （time.time() - max_raw - 1.0），轮询逐次整条重算（幂等，天然随进度增长）。
+    响应带 partial=True 标记；summaries 为逐档行（无 overall 行，threshold/
+    passed=None——收口后终态产物接替）。非 evalscope-perf 布局 / 无已完成请求
+    / 读库撞写锁 → None（调用方保持 404 语义，下一轮轮询自然重试）。
+    """
+    out_dir = work_dir / "perf_raw"
+    if not out_dir.is_dir():
+        return None
+    try:
+        grouped, _truncated = _group_summaries(out_dir)
+        level_points, min_raw, max_raw = _level_timeseries_points(grouped, bucket)
+        if not level_points:
+            return None
+        epoch_base = (time.time() - max_raw - 1.0) if max_raw else 0.0
+        data: dict = {
+            "engine": "evalscope-perf", "run_name": work_dir.name,
+            "bucket_seconds": bucket, "version": 3, "partial": True,
+            "series": [{"users": u, "run": 0, "label": lb, "points": pts}
+                       for lb, u, pts, _t0 in level_points],
+            "combined": [], "errors": [], "sla": None, "stop": None,
+            "load": None, "summaries": _partial_summaries(grouped),
+        }
+        for _label, users, points, raw_t0 in level_points:
+            for pt in points:
+                pt["ts"] = round(epoch_base + raw_t0 + pt["t"], 3)
+                data["combined"].append({
+                    **pt, "t": round(raw_t0 + pt["t"] - (min_raw or 0), 3),
+                    "users": users})
+        total_failed = sum(int(d.get("Failed Requests") or 0)
+                           for items in grouped.values()
+                           for d, _p, _path, _u in items)
+        if total_failed:
+            data["errors"] = [{"key": "failed", "count": total_failed}]
+        return data
+    except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
+        logger.warning("运行中部分时序合成跳过（%s）：%s", work_dir, exc)
+        return None

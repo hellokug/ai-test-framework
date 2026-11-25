@@ -502,6 +502,8 @@ export interface PerfTimeseries {
   engine?: string;
   run_name?: string;
   bucket_seconds?: number;
+  /** 运行中部分时序（逐请求 db 现算）：true = 曲线实时刷新中，收口后终态产物接替 */
+  partial?: boolean;
   combined?: {
     t: number;
     ttft?: number | null;

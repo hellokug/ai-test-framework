@@ -1544,3 +1544,86 @@ class TestTimeseriesRebuild:
         (dead / "timeseries.json").write_text(json.dumps(raw), encoding="utf-8")
         got = load_run_timeseries({"details": {"work_dir": str(dead)}})
         assert got == raw
+
+
+class TestPartialTimeseries:
+    """运行中部分时序（实时曲线）：逐请求 db 现算 + 读路径 running 态降级。"""
+
+    @staticmethod
+    def _mk_running_level(tmp_path):
+        """db-only 档（运行中形态：evalscope 子进程流式写库，summary 未收口）。"""
+        import sqlite3
+
+        d = tmp_path / "perf_raw" / "m" / "parallel_16_number_16"
+        d.mkdir(parents=True)
+        conn = sqlite3.connect(d / "benchmark_data.db")
+        conn.execute(
+            "CREATE TABLE result (start_time REAL, completed_time REAL,"
+            " latency REAL, first_chunk_latency REAL, success INT,"
+            " completion_tokens INT, prompt_tokens INT,"
+            " time_per_output_token REAL, inter_token_latencies TEXT)")
+        conn.executemany("INSERT INTO result VALUES (?,?,?,?,?,?,?,?,?)", [
+            (0.0, 2.0, 1.0, 0.1, 1, 40, 20, 0.02, json.dumps([0.02, 0.03])),
+            (0.1, 2.5, 2.5, 0.4, 1, 40, 20, 0.05, json.dumps([0.05, 0.04])),
+            (0.2, 3.0, None, None, 0, None, 20, None, None),   # 失败请求
+        ])
+        conn.commit()
+        conn.close()
+
+    def test_partial_timeseries_from_db(self, tmp_path):
+        from aite.tools.perf_adapter import partial_timeseries
+
+        self._mk_running_level(tmp_path)
+        data = partial_timeseries(tmp_path, 5.0)
+        assert data is not None and data["partial"] is True
+        assert data["version"] == 3 and data["engine"] == "evalscope-perf"
+        assert data["series"][0]["label"] == "perf:c16"
+        assert data["series"][0]["users"] == 16
+        # combined 同源拼接（全场重定基）+ ts 墙钟换算（epoch 基准 = now - max_raw - 1）
+        assert len(data["combined"]) == len(data["series"][0]["points"])
+        pt = data["combined"][0]
+        assert pt["users"] == 16 and pt["ts"] > 0
+        # 桶点统计口径：0-5s 桶 3 条（含 1 失败），rps = 桶内完成数 / 桶时长
+        assert pt["errors"] == 1 and pt["resp_ok"] == 2
+        assert pt["rps"] == pytest.approx(3 / 5.0)
+        # summaries 逐档行：无 overall（dataset=None）行、threshold/passed=None
+        assert all(r["dataset"] == "perf:c16" for r in data["summaries"])
+        by_metric = {r["metric"]: r for r in data["summaries"]}
+        assert by_metric["qps"]["count"] == 3
+        assert by_metric["ttft_ms"]["value"] == pytest.approx((100 + 400) / 2)
+        assert by_metric["qps"]["threshold"] is None
+        assert by_metric["qps"]["passed"] is None
+        # 失败请求计 errors（与终态同键 failed）
+        assert data["errors"] == [{"key": "failed", "count": 1}]
+
+    def test_partial_timeseries_zero_row_db_skipped(self, tmp_path):
+        """0 行库（无任何请求完成）档位跳过，有数据的档照常产出部分时序。"""
+        import sqlite3
+
+        from aite.tools.perf_adapter import partial_timeseries
+
+        self._mk_running_level(tmp_path)
+        d = tmp_path / "perf_raw" / "m" / "parallel_1_number_1"
+        d.mkdir(parents=True)
+        conn = sqlite3.connect(d / "benchmark_data.db")
+        conn.execute("CREATE TABLE result (start_time REAL)")
+        conn.commit()
+        conn.close()
+        data = partial_timeseries(tmp_path, 5.0)
+        assert data is not None
+        assert [s["label"] for s in data["series"]] == ["perf:c16"]
+
+    def test_loader_partial_only_when_running(self, tmp_path):
+        """load_run_timeseries：running → partial 降级；终态缺产物保持 None
+        （404 语义不变）；bucket_seconds 从 run.config.perf 取。"""
+        from aite.service.web_service import load_run_timeseries
+
+        self._mk_running_level(tmp_path)
+        run = {"status": "running", "details": {"work_dir": str(tmp_path)}}
+        data = load_run_timeseries(run)
+        assert data is not None and data["partial"] is True
+        assert load_run_timeseries({**run, "status": "succeeded"}) is None
+        assert load_run_timeseries({**run, "status": "error"}) is None
+        run_cfg = {**run, "config": {"perf": {"bucket_seconds": 10}}}
+        data10 = load_run_timeseries(run_cfg)
+        assert data10 is not None and data10["bucket_seconds"] == 10.0

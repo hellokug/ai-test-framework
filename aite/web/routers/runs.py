@@ -159,7 +159,9 @@ async def run_timeseries(run_id: str, state: Any = Depends(get_state)):
     timeline 无缓存字段时 null）；combined
     为各档按 ts 排序的全场阶梯曲线（t 重定基全场首秒）；summaries 为统计表
     数据源（overall 行 dataset=None 与 CLI 汇总同源 + 档级行）。非压测 run
-    或未产出 → 404。
+    或未产出 → 404。运行中（running/stopping/pending）未收口时降级部分时序：
+    partial=true（逐请求 db 现算，summaries 仅逐档行无 overall、threshold/
+    passed=None），前端 5s 轮询动态刷新曲线。
     """
     run = await state.repo.get_run(run_id)
     if not run:

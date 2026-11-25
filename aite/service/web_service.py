@@ -149,7 +149,17 @@ def load_run_timeseries(run: dict) -> dict | None:
     work_dir = (run.get("details") or {}).get("work_dir")
     ts_path = Path(work_dir) / "timeseries.json" if work_dir else None
     if not ts_path or not ts_path.is_file():
-        return None
+        # 运行中降级：timeseries.json 只在 collect 收口写盘；evalscope-perf 布局
+        # 已流式落库逐请求 db → 现算部分时序（partial=True），前端 5s 轮询动态
+        # 刷新曲线。仅在跑动态启用——终态 run 缺产物保持 None（404 语义不变）。
+        if run.get("status") not in ("running", "stopping", "pending") or not work_dir:
+            return None
+        from aite.tools.perf_adapter import DEFAULT_BUCKET_SECONDS, partial_timeseries  # 懒导入，见 docstring
+        cfg = run.get("config") if isinstance(run.get("config"), dict) else {}
+        bs = (cfg.get("perf") or {}).get("bucket_seconds")
+        bucket = (float(bs) if isinstance(bs, (int, float))
+                  and not isinstance(bs, bool) and bs > 0 else DEFAULT_BUCKET_SECONDS)
+        return partial_timeseries(Path(work_dir), bucket)
     try:
         data = json.loads(ts_path.read_text(encoding="utf-8"))
     except ValueError as exc:
@@ -283,6 +293,11 @@ def load_run_logs(run: dict, *, scope: str = "logs", max_bytes: int = 200_000) -
     if not work_dir:
         return None
     root = Path(work_dir)
+    if not root.is_dir():
+        # work_dir 已登记但目录尚未创建（起跑极早窗口）/已被清理 → 空产物
+        # （docstring 口径本就承诺目录不存在返回空 items；scope=all 的 iterdir
+        # 不兜住会 500）
+        return {"items": [], "work_dir": str(work_dir)}
     picked: list[tuple[str, Path]] = []
     if scope == "all":
         for p in sorted(root.iterdir()):
