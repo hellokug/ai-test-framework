@@ -558,7 +558,7 @@ const fmtNum = (v: number): string => (Number.isInteger(v) ? String(v) : v.toFix
                 <tr v-if="!summaries.length"><td colspan="4" class="empty">暂无指标摘要（运行结束 collect 后产出）</td></tr>
                 <tr v-for="row in OVERALL_ROWS" :key="row.k">
                   <td>{{ row.label }}</td>
-                  <td class="num mono">{{ byMetric(row.k)?.value ?? "—" }}</td>
+                  <td class="num mono">{{ byMetric(row.k)?.value != null ? fmtNum(byMetric(row.k)!.value!) : "—" }}</td>
                   <td class="num dim">{{ byMetric(row.k)?.threshold ?? "—" }}</td>
                   <td>
                     <span v-if="byMetric(row.k)?.passed == null" class="faint">—</span>
