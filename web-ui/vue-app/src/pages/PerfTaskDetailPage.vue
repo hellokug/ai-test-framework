@@ -11,7 +11,7 @@ import { ensureLive, live } from "../api/client";
 import * as P from "../api/perf";
 import { mockPerfRun, mockPerfTask, mockPerfTimeseries } from "../data/mock";
 import { toast } from "../stores/toast";
-import type { HistoryRound, PerfTimeseries, RunLogs, RunRecord, RunSummary, Task } from "../types";
+import type { HistoryRound, PerfLoadInfo, PerfTimeseries, RunLogs, RunRecord, RunSummary, Task } from "../types";
 import { baseAxis, baseTooltip, clockAxis, getChartTheme, type ChartTheme } from "../utils/chart";
 import { roundDur, shortTime } from "../utils/format";
 import StatusLamp from "../components/StatusLamp.vue";
@@ -78,6 +78,24 @@ const stopInfo = computed(() => run.value?.details?.perf ? (run.value.details.pe
 const slaInfo = computed(() =>
   run.value?.details?.perf ? (run.value.details.perf as Record<string, unknown>).sla : ts.value?.sla,
 );
+/** 实际负载档案（collect 落 run.details.perf.load / timeseries.load）：档位标签与
+ * 最大并发取自实际产出（档位目录名 parallel_N），配置被静默忽略/截断时如实反映
+ * 实际执行的负载形状 */
+const runLoad = computed((): PerfLoadInfo | null => {
+  const fromRun = (run.value?.details?.perf as Record<string, unknown> | undefined)?.load;
+  const direct = (fromRun as PerfLoadInfo | undefined) ?? ts.value?.load;
+  if (direct) return direct;
+  // 老运行兜底（collect 旧版产出无 load）：从时序 series 档位推导实际执行的负载形状
+  const series = ts.value?.series || [];
+  if (!series.length) return null;
+  const users = series.map((s) => s.users ?? -1);
+  const maxUsers = Math.max(...users);
+  const levels = [...series]
+    .sort((a, b) => (a.users ?? 0) - (b.users ?? 0))
+    .map((s) => s.label || "—");
+  return { axis: maxUsers >= 0 ? "parallel" : "rate", levels,
+           max_concurrency: maxUsers >= 0 ? maxUsers : null };
+});
 /** 低代码阈值规则组整组结论（result.perf.threshold_verdict，collect 收口判定：
  * and/or/! 组合，缺指标 = unset 宁缺毋错）；spec 规则文本旁证配置原样 */
 const thresholdVerdict = computed(() =>
@@ -527,10 +545,16 @@ const fmtNum = (v: number): string => (Number.isInteger(v) ? String(v) : v.toFix
 
         <div class="grid2" style="align-items: start; margin-bottom: 14px">
           <section class="card" style="margin-bottom: 0">
-            <div class="card-head"><h3>统计结果表</h3><span class="sub">overall 行 · 总请求 {{ overall?.count ?? "—" }}</span></div>
+            <div class="card-head"><h3>统计结果表</h3><span class="sub">overall 行 · 总请求 {{ overall?.count ?? "—" }}<template v-if="runLoad"> · 实际档位 {{ runLoad.levels.join("→") }} · 最大并发 {{ runLoad.max_concurrency ?? "—" }}</template></span></div>
             <table>
               <thead><tr><th>指标</th><th>值</th><th>阈值</th><th>结果</th></tr></thead>
               <tbody>
+                <tr v-if="runLoad">
+                  <td>实际最大并发</td>
+                  <td class="num mono">{{ runLoad.max_concurrency ?? "—" }}</td>
+                  <td class="num dim">—</td>
+                  <td><span class="faint">—</span></td>
+                </tr>
                 <tr v-if="!summaries.length"><td colspan="4" class="empty">暂无指标摘要（运行结束 collect 后产出）</td></tr>
                 <tr v-for="row in OVERALL_ROWS" :key="row.k">
                   <td>{{ row.label }}</td>

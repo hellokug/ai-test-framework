@@ -487,6 +487,15 @@ export interface HfSearchItem {
 
 /* ---------------- 性能域 ---------------- */
 
+/** 实际负载档案（perf/locust collect 落 timeseries.load 与 run.details.perf.load） */
+export interface PerfLoadInfo {
+  axis: "parallel" | "rate";
+  /** 实际执行的档位标签（perf:cN / perf:qR） */
+  levels: string[];
+  /** 实际最大并发（开环 QPS 档为 null） */
+  max_concurrency: number | null;
+}
+
 /** 压测时序（GET /runs/{id}/timeseries；evalscope-perf 逐请求事后桶聚合 / locust 1s 打点） */
 export interface PerfTimeseries {
   status?: string;
@@ -516,9 +525,13 @@ export interface PerfTimeseries {
     resp_codes?: Record<string, number>;
     [k: string]: unknown;
   }[];
+  /** 逐档时序（档位标签 + 计划并发；老运行无 load 时前端由此推导负载档案） */
+  series?: { users?: number | null; run?: number; label?: string; points: unknown[] }[];
   errors?: { key: string; count: number }[];
   summaries?: RunSummary[];
   stop?: { graceful?: boolean; reason?: string; force_stop_minutes?: number | null } | null;
+  /** 实际负载档案（collect 落盘）：实际执行档位标签 + 最大并发（开环 rate 档为 null） */
+  load?: PerfLoadInfo;
   sla?: {
     axis?: string;
     verdict?: string;
