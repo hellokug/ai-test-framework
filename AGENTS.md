@@ -353,7 +353,9 @@ tests/integration/test_accuracy_assets_api.py -q`；功能资产层 →
   别跟 vite CLI 较劲。
 - **vue-app（web-ui/vue-app）dev 交互验证坑**（2026-11-19）：路由是 hash 路由，IAB 直导航
   `http://localhost:5173/perf/datasets`（不带 `#`）会命中 catch-all 重定向回默认页——页面 URL
-  一律写 `http://localhost:5173/#/perf/datasets`（2026-11-25 为此空转两轮）。**巡检截图别按固定
+  一律写 `http://localhost:5173/#/perf/datasets`（2026-11-25 为此空转两轮）。带 `#` 也会因猜错
+  路径静默落回默认页：perf 详情页是 `/perf/tasks/:id`（不是 `/perf/:id`），写前先查
+  `src/router.ts` 路由表，别靠记忆猜段名（2026-11-26 为此空转一轮）。**巡检截图别按固定
   时长等**：卡片入场动画（.card rise 0.55s+0.22s delay）在数据到达才开始播，等 5 秒仍会截到
   空白/半透明中间帧——先 `evaluate` 断言数据行/表格渲染完成再 `screenshot`（2026-11-25 全域巡检
   为此空转约 8 轮）。**改全局表格样式前先量再改**：`evaluate` 一次抓齐 td 的 whiteSpace、
