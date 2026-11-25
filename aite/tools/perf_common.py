@@ -232,10 +232,21 @@ def resolve_mode_parallel(cfg: dict, *, allow_probe: bool) -> tuple[str | None, 
 
     baseline/ramp/soak/直配(v1) 公共解析；probe 仅 perf 支持（allow_probe=False
     时配置即报错）。probe_cfg 为 probe 段原 dict，供 perf 拼装 SLA 参数。
+    mode 缺失但配了唯一模式段 → 按段推断（旧规格兼容）；歧义显式报错。
     """
     mode = cfg.get("mode")
     if mode is not None and mode not in MODES:
         raise ValueError(f"perf.mode 须 ∈ {sorted(MODES)}")
+    if mode is None:
+        # 旧规格兼容推断：表单曾漏写 perf.mode（mode 分派不识别段配置 → 全场
+        # 静默按并发 1 空跑，test1~test4 实踩）；配了模式段时按唯一段推断；
+        # 多段/段与 parallel 直配并存 = 解析歧义，显式报错不猜。
+        sections = [name for name in MODES if isinstance(cfg.get(name), dict)]
+        if len(sections) > 1 or (sections and cfg.get("parallel")):
+            raise ValueError("perf.mode 缺失但配了多个模式段（或段与 parallel 直配"
+                             "并存）——解析歧义，spec 须显式写 perf.mode")
+        if sections:
+            mode = sections[0]   # RISK: 旧规格行为变更——缺 mode 的存量 spec 由「静默 c1」改为按段执行；歧义改为显式报错
     if mode == "probe" and not allow_probe:
         raise ValueError("该引擎不支持 probe 模式（SLA 二分搜索是 evalscope perf"
                          " 专有）——如需摸高请用 engine: evalscope-perf")
