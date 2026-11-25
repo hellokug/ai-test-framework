@@ -110,31 +110,36 @@ async function generate(): Promise<void> {
           <div class="sec-head"><span class="sec-num">1</span><b>生成参数</b></div>
           <div class="p-row">
             <span class="p-label">场景名</span>
-            <input v-model="form.name" class="in mono" placeholder="如 chat_prompts_200（缺省按语料池命名）" style="max-width: 380px" />
+            <input v-model="form.name" class="in mono stretch" placeholder="如 chat_prompts_200（缺省按语料池命名）" />
           </div>
           <div class="p-row">
             <span class="p-label">语料池<i class="req">*</i></span>
-            <input v-model="form.corpus" class="in mono" placeholder="目录或 .txt/.md/.jsonl 文件路径" style="max-width: 420px" />
+            <input v-model="form.corpus" class="in mono stretch" placeholder="目录或 .txt/.md/.jsonl 文件路径" />
           </div>
           <div class="p-row">
             <span class="p-label">count<i class="req">*</i></span>
-            <input v-model="form.count" class="in" placeholder="生成条数" style="max-width: 200px" />
+            <input v-model="form.count" class="in stretch" placeholder="生成条数" />
           </div>
           <div class="p-row">
             <span class="p-label">输入长度分桶<i class="req">*</i></span>
-            <div>
-              <input v-model="form.lengths" class="in mono" placeholder="如 80, 320, 640" style="max-width: 380px" />
-              <div style="display: flex; gap: 10px; margin-top: 8px; align-items: center">
-                <span class="p-label" style="width: auto; padding: 0">权重</span>
-                <input v-model="form.weights" class="in mono" placeholder="与分桶同长，如 0.3, 0.45, 0.25（缺省均分）" style="max-width: 340px" />
+            <div class="stretch">
+              <input v-model="form.lengths" class="in mono stretch" placeholder="如 80, 320, 640" />
+              <div class="subpane">
+                <div class="p-row">
+                  <span class="p-label">权重</span>
+                  <input v-model="form.weights" class="in mono stretch" placeholder="与分桶同长，如 0.3, 0.45, 0.25（缺省均分）" />
+                </div>
               </div>
             </div>
           </div>
-          <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px 12px; margin-top: 6px">
-            <div class="ns-field"><label>前缀共享率</label><input v-model="form.sharing" class="in" placeholder="0~1" /></div>
-            <div class="ns-field"><label>prefix_groups</label><input v-model="form.groups" class="in" /></div>
-            <div class="ns-field"><label>输出定长</label><input v-model="form.output" class="in" placeholder="output_tokens" /></div>
-            <div class="ns-field"><label>seed</label><input v-model="form.seed" class="in" placeholder="可复现" /></div>
+          <div class="p-row">
+            <span class="p-label">高级参数</span>
+            <div class="gen-grid stretch">
+              <div class="ns-field"><label>前缀共享率</label><input v-model="form.sharing" class="in" placeholder="0~1" /></div>
+              <div class="ns-field"><label>prefix_groups</label><input v-model="form.groups" class="in" /></div>
+              <div class="ns-field"><label>输出定长</label><input v-model="form.output" class="in" placeholder="output_tokens" /></div>
+              <div class="ns-field"><label>seed</label><input v-model="form.seed" class="in" placeholder="可复现" /></div>
+            </div>
           </div>
           <div class="hint" style="font-size: 11.5px; color: var(--tx3); margin-top: 8px">
             前缀共享 0 = 零命中（synthetic 语义）· 1 = 同前缀全命中（RAG/Agent 场景）；输出定长走 vLLM min_tokens+ignore_eos，一般端点退化为区间
@@ -153,3 +158,15 @@ async function generate(): Promise<void> {
     </aside>
   </div>
 </template>
+
+<style scoped>
+/* 输入件统一撑满标签列右侧空间：右缘对齐，替换原 inline max-width 的参差宽度 */
+.p-row > .in,
+.p-row > .stretch { flex: 1 1 auto; min-width: 0; width: 100%; }
+.stretch .in { width: 100%; }
+.stretch .subpane { margin-bottom: 0; }
+/* 可选高级参数四列；minmax(0,1fr) 压住 input 固有宽度，防把 d-body 撑出横向滚动 */
+.gen-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 12px; }
+.gen-grid .ns-field { margin-bottom: 0; }
+.gen-grid .in { min-width: 0; }
+</style>
