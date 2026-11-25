@@ -772,6 +772,19 @@ def _level_sort_key(item) -> tuple:
             else (1, float(label.rsplit("q", 1)[1])))
 
 
+def _load_profile(grouped: dict, cfg: dict) -> dict | None:
+    """实际负载档案（详情页「实际档位/最大并发」数据源）：档位与最大并发取自
+    实际产出（档位目录名 parallel_N / rate_R——配置被静默忽略或截断时，这里
+    如实反映实际执行的负载形状）。开环 QPS 档并发无界 → max_concurrency=None。"""
+    levels = [label for label, _items in sorted(grouped.items(), key=_level_sort_key)]
+    max_users = max((users for items in grouped.values()
+                     for _d, _p, _s, users in items if users >= 0), default=None)
+    if not levels:
+        return None
+    return {"axis": "rate" if cfg["open_loop"] else "parallel",
+            "levels": levels, "max_concurrency": max_users}
+
+
 def _level_timeseries_points(grouped: dict, bucket: float) -> tuple[
         list[tuple[str, int, list[dict], float]], float | None, float]:
     """各档 db → 桶级时序点（档序遍历）+ epoch 换算用的 raw 时钟跨度。
@@ -1223,9 +1236,10 @@ class PerfAdapter(ToolAdapter):
         """解析各档 benchmark_summary/percentile → 指标行（dataset=perf:c<并发>）。
 
         统一 glob ``**/benchmark_summary.json``：sweep/摸高/SLA 爬坡逐档进程三种
-        布局都覆盖；同并发多 run 按均值聚合、count 求和；截断档位（有 db 无
+        布局都覆盖；同并发多 run 轮次聚合、count 求和；截断档位（有 db 无
         summary）按库兜底合成。stop_info/sla_info 经 _stop/sla 标记随结果与
-        timeseries 双落（前端截断口径卡与 SLA 结论卡数据源）。"""
+        timeseries 双落（前端截断口径卡与 SLA 结论卡数据源）；load 档案（实际
+        档位标签与最大并发）同双落（详情页统计表「实际档位/最大并发」数据源）。"""
         cfg = self.build_config(req)   # 纯函数，重复调用拿 output_dir
         out = ToolRunResult()
         grouped, partial_labels = _group_summaries(Path(cfg["output_dir"]))
@@ -1249,6 +1263,10 @@ class PerfAdapter(ToolAdapter):
                 out.raw_score[label] = float(tps)
         # 低代码阈值规则组：overall 加权图上判 and/or/! 结论（result.perf 持久化）
         attach_threshold_verdict(out, req.metric_rules, level_metrics)
+        load = _load_profile(grouped, cfg)   # 实际负载档案：perf.load / timeseries.load 双落
+        if load:
+            out.perf["load"] = load
+            timeseries["load"] = load
         for label, users, points, raw_t0 in level_points:
             for pt in points:
                 pt["ts"] = round(epoch_base + raw_t0 + pt["t"], 3)
@@ -1343,6 +1361,7 @@ def rebuild_timeseries(work_dir: Path, bucket: float) -> dict | None:
                        for label, users, pts, _raw_t0 in level_points],
             "combined": [], "errors": old.get("errors") or [],
             "sla": old.get("sla"), "stop": old.get("stop"),
+            "load": old.get("load"),
             "summaries": old.get("summaries") or [],
         }
         for _label, users, points, raw_t0 in level_points:

@@ -214,6 +214,31 @@ class TestModes:
         i = cfg["args"].index("--parallel")
         assert cfg["args"][i + 1:i + 3] == ["1", "4"]
 
+    def test_missing_mode_infers_from_section(self):
+        """旧规格缺 mode（表单曾漏写 → 段配置被静默忽略、全场按并发 1 空跑）：
+        唯一模式段按段推断，重试历史任务即按配置正确执行。"""
+        cfg = PerfAdapter().build_config(make_request(perf={
+            "prompt": "p", "number": 8, "ramp": {"from": 1, "to": 9, "step": 4}}))
+        i = cfg["args"].index("--parallel")
+        assert cfg["args"][i + 1:i + 4] == ["1", "5", "9"]
+        cfg = PerfAdapter().build_config(make_request(perf={
+            "prompt": "p", "baseline": {"parallel": 10}}))
+        assert cfg["args"][cfg["args"].index("--parallel") + 1] == "10"
+        cfg = PerfAdapter().build_config(make_request(perf={
+            "prompt": "p", "soak": {"parallel": 8}, "duration": 60}))
+        assert cfg["args"][cfg["args"].index("--parallel") + 1] == "8"
+
+    def test_missing_mode_ambiguous_raises(self):
+        """mode 缺失且模式段不唯一 / 段与 parallel 直配并存 → 显式报错不猜。"""
+        for perf in [
+            {"prompt": "p", "baseline": {"parallel": 4},
+             "ramp": {"from": 1, "to": 9, "step": 4}},
+            {"prompt": "p", "soak": {"parallel": 4}, "probe": {"max_parallel": 8}},
+            {"prompt": "p", "baseline": {"parallel": 4}, "parallel": [1]},
+        ]:
+            with pytest.raises(ValueError, match="显式写 perf.mode"):
+                PerfAdapter().build_config(make_request(perf=perf))
+
 
 class TestDuration:
     """时长层：duration（整场总时长）/ level_duration（每档秒数）各模式语义。"""
@@ -1094,6 +1119,29 @@ class TestCollect:
         rate = {r.metric: r for r in result.rows}["error_rate"]
         assert rate.value == pytest.approx(0.25)
 
+    def test_collect_load_profile(self, tmp_path):
+        """实际负载档案（perf.load / timeseries.load 双落）：档位与最大并发取自
+        实际产出（档位目录名），配置被忽略/截断时如实反映实际执行形状。"""
+        self._write_level(tmp_path, "parallel_4_number_8", dict(SUMMARY, Concurrency=4))
+        self._write_level(tmp_path, "parallel_16_number_8", dict(SUMMARY, Concurrency=16))
+        result = PerfAdapter().collect(make_request(work_dir=tmp_path))
+        load = result.perf["load"]
+        assert load == {"axis": "parallel",
+                        "levels": ["perf:c4", "perf:c16"],
+                        "max_concurrency": 16}
+        # 开环 QPS 档：axis=rate，并发无界不可知 → null（先清上一场景的档位产物）
+        import shutil
+
+        for d in (tmp_path / "perf_raw").glob("**/parallel_*"):
+            shutil.rmtree(d)
+        q = dict(SUMMARY, Concurrency=-1, **{"Request Rate (req/s)": 20})
+        self._write_level(tmp_path, "parallel_-1_number_8", q)
+        result = PerfAdapter().collect(make_request(
+            work_dir=tmp_path, perf={"prompt": "p", "rate": 20, "number": 8}))
+        load2 = result.perf["load"]
+        assert load2["axis"] == "rate" and load2["max_concurrency"] is None
+        assert load2["levels"] == ["perf:q20"]
+
     def test_threshold_directions(self, tmp_path):
         """阈值方向：延迟/错误率越低越好（<=）；qps/output_tps 越高越好（>=）。"""
         self._write_level(tmp_path, "parallel_1_number_8", SUMMARY, PERCENTILE)
@@ -1411,6 +1459,7 @@ class TestTimeseriesRebuild:
             p.pop("cache_hit", None)
             p.pop("resp_codes", None)
         v1.pop("version", None)
+        v1["load"] = {"axis": "parallel", "levels": ["perf:c2"], "max_concurrency": 2}
         ts_path.write_text(json.dumps(v1, ensure_ascii=False), encoding="utf-8")
         data = rebuild_timeseries(tmp_path, 5.0)
         assert data is not None and data["version"] == 2
@@ -1418,6 +1467,7 @@ class TestTimeseriesRebuild:
         assert data["combined"][0]["cache_hit"] == pytest.approx(3.0)
         assert [p["ts"] for p in data["combined"]] == old_ts
         assert data["summaries"] == v1["summaries"]
+        assert data["load"] == v1["load"]   # 负载档案原样保留（自愈重建不丢新键）
         assert json.loads(ts_path.read_text(encoding="utf-8"))["version"] == 2
 
     def test_rebuild_returns_none_without_artifacts(self, tmp_path):
