@@ -20,9 +20,10 @@ export const {
 export const getRun = (id: number | string) => api.get<RunRecord>(`/runs/${id}`);
 export const getRunTimeseries = (id: number | string) =>
   api.get<PerfTimeseries>(`/runs/${id}/timeseries`);
-/** 四域通用执行日志（work_dir/logs/*.log 全文，尾部截断）；404（旧 run 无
- * work_dir）由调用方 catch 降级为 null */
-export const getRunLogs = (id: number | string) => api.get<RunLogs>(`/runs/${id}/logs`);
+/** 四域通用执行日志；all=true 走 scope=all 收 work_dir 全产物分型。404（旧 run
+ * 无 work_dir）由调用方 catch 降级为 null */
+export const getRunLogs = (id: number | string, all = false) =>
+  api.get<RunLogs>(`/runs/${id}/logs${all ? "?scope=all" : ""}`);
 
 /* ---------------- 性能数据集（生成负载） ---------------- */
 

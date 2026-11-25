@@ -191,6 +191,13 @@ tests/integration/test_accuracy_assets_api.py -q`；功能资产层 →
   ③hash query 变化（如大屏 ?run=）组件复用不重跑 onMounted，必须 watch 参数。echarts
   已入依赖（EChart.vue 包装 + utils/chart.ts 主题桥，图表 option 的 computed 里引用
   getChartTheme() 才能随主题切换重绘）。
+- **任务详情页三域统一标签页（2026-11-25）**：`DetailTabs.vue`（v-model + hint）+
+  `RunLogsPanel.vue`（work_dir 全产物按 group 分节；`keylines` 开关键行抽取，抽法在
+  `utils/logLines.ts`）+ 后端 `/runs/{id}/logs?scope=all`（缺省 logs 口径不变，perf 页
+  曾依赖勿动）。三页（Fn/Acc/Perf TaskDetailPage）tab 数据懒拉 = `watch(activeTab)` +
+  按 run_id 的 Map 缓存，5s 轮询 force=true 只打当前 tab——别把日志拉取挪回无条件
+  路径（会背全量产物）；执行历史前置 phead-r（Fn/Acc），Perf 走「执行记录」tab 点行
+  切轮（selRunId 覆盖）；Acc 判官校准分支专有布局不套 tab。
 - **数据集管理（目录/文件/设置/在线源）**：设置 `aite/datasets/settings.py`（四键
   datasets_dir/cache_dir/hf_endpoint/remote_url，env > 设置文件 `./data/dataset_settings.json`
   > config 默认；userstore.data_root / functional 摄取 / perf 产物目录都随 datasets_dir 走）→

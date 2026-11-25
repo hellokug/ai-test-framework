@@ -1,10 +1,11 @@
 <script setup lang="ts">
 /** 精度任务详情（对齐 v1 showAccTask + accRenderCalDetail）：
- * - 评测任务：4 统计卡（总分/样本数/执行失败样本懒回填/耗时）+ 执行历史轮次 chips
- *   （复制该轮 spec）+ 指标汇总表（metric×数据集，overall 行）+ 失败样本三段分色
- *   （输入蓝·标准答案绿·输出琥珀）+ 逐样本明细（wrong_only）+ 报告产物卡；
- * - judge_calibration 任务：κ/一致率 CI95/漏放率/误杀率 4 卡 + 混淆矩阵 + 不一致行 +
- *   配置快照；运行中 5s 自刷新。 */
+ * - 评测任务：执行历史前置右上 + 标签页布局——结果统计（4 统计卡 + 指标汇总表
+ *   + 报告产物）、详情（失败样本三段分色 + 逐样本明细 wrong_only）、日志
+ *   （work_dir 全产物 scope=all，仅激活时拉取并按 run 缓存）、执行记录（任务
+ *   定义快照 + 全部轮次明细，点行切轮）；运行中 5s 自刷新只打当前 tab；
+ * - judge_calibration 任务：κ/一致率 CI95/漏放率/误杀率 4 卡 + 混淆矩阵 +
+ *   不一致行 + 配置快照（保持专有布局，不套标签页）。 */
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ensureLive, live } from "../api/client";
@@ -12,11 +13,28 @@ import * as A from "../api/accuracy";
 import { mockAccRun, mockAccSamples, mockAccTask } from "../data/mock";
 import { taskAction } from "../composables/useTaskActions";
 import { toast } from "../stores/toast";
-import type { AccSample, CalibrationReport, HistoryRound, RunRecord, Task } from "../types";
+import type {
+  AccSample,
+  CalibrationReport,
+  HistoryRound,
+  RunLogs,
+  RunRecord,
+  Task,
+} from "../types";
 import { fullTime, roundDur, roundSpan, shortTime } from "../utils/format";
 import StatusLamp from "../components/StatusLamp.vue";
 import AccFormDrawer from "../components/AccFormDrawer.vue";
 import AccCalDrawer from "../components/AccCalDrawer.vue";
+import DetailTabs from "../components/DetailTabs.vue";
+import RunLogsPanel from "../components/RunLogsPanel.vue";
+
+type TabKey = "stats" | "detail" | "logs" | "record";
+const TABS: { key: TabKey; label: string }[] = [
+  { key: "stats", label: "结果统计" },
+  { key: "detail", label: "详情" },
+  { key: "logs", label: "日志" },
+  { key: "record", label: "执行记录" },
+];
 
 const route = useRoute();
 const router = useRouter();
@@ -27,7 +45,14 @@ const run = ref<RunRecord | null>(null);
 const samples = ref<AccSample[]>([]);
 const samplesWrongOnly = ref(false);
 const samplesErr = ref<number | null>(null);
+const runLogs = ref<RunLogs | null>(null);
 const roundSel = ref(1);
+const activeTab = ref<TabKey>("stats");
+/** 样本（按 run+wrong_only 口径）与日志（按 run）缓存：切 tab/来回切轮免重拉，
+ * 5s 轮询 force=true 穿透且只打当前 tab */
+const samplesCache = new Map<string, AccSample[]>();
+const logsCache = new Map<number | string, RunLogs | null>();
+const errDoneRuns = new Set<number | string>();
 const loading = ref(true);
 const loadError = ref("");
 const drawer = ref<{ mode: "edit" | "copy" } | null>(null);
@@ -38,6 +63,17 @@ const isCal = computed(
   () => task.value?.spec?.task_type === "judge_calibration" || task.value?.spec?.engine === "judge_calibration",
 );
 const calReport = computed<CalibrationReport | null>(() => task.value?.result?.calibration_report ?? null);
+
+/** 各 tab 说明文案（DetailTabs 尾部 hint） */
+const tabHint = computed(
+  () =>
+    ({
+      stats: "总分/样本统计 + 指标汇总表 + 报告产物",
+      detail: "失败样本与逐样本三段留痕（输入/标准答案/输出），可只看答错",
+      logs: "work_dir 全产物：执行日志 · junit · 样本留痕 · 运行状态",
+      record: "任务定义快照 + 全部轮次明细（点行切轮）",
+    })[activeTab.value],
+);
 
 async function fetchDetail(keepRound?: number): Promise<void> {
   await ensureLive();
@@ -90,9 +126,11 @@ async function fetchDetail(keepRound?: number): Promise<void> {
       } else {
         run.value = mockAccRun(runId);
       }
-      void loadSamples(runId);
+      await loadTabData(true); // 轮询/切轮后强制最新（带缓存穿透）
     } else {
       run.value = null;
+      samples.value = [];
+      runLogs.value = null;
     }
   } catch (err) {
     loadError.value = (err as Error).message;
@@ -101,17 +139,42 @@ async function fetchDetail(keepRound?: number): Promise<void> {
   }
 }
 
-async function loadSamples(runId: number): Promise<void> {
+/** 按当前激活 tab 拉数据：样本只在「详情」、日志只在「日志」tab 激活时请求。 */
+async function loadTabData(force: boolean): Promise<void> {
+  const rid = run.value?.id ?? null;
+  if (rid == null) {
+    samples.value = [];
+    runLogs.value = null;
+    return;
+  }
+  if (activeTab.value === "detail") {
+    await loadSamples(rid, force);
+  } else if (activeTab.value === "logs") {
+    await loadLogs(rid, force);
+  }
+}
+
+async function loadSamples(runId: number, force = false): Promise<void> {
+  const wrongOnly = samplesWrongOnly.value;
+  const ck = `${runId}:${wrongOnly ? 1 : 0}`;
+  const hit = samplesCache.get(ck);
+  if (!force && hit !== undefined) {
+    samples.value = hit;
+    return;
+  }
   try {
     const data = live.value
-      ? await A.getRunSamples(runId, { limit: 200, wrongOnly: samplesWrongOnly.value })
-      : { items: mockAccSamples(runId).filter((s) => !samplesWrongOnly.value || s.passed === false) };
-    samples.value = data.items || [];
-    // 执行失败样本数：全量拉一次（wrong_only 只含答错）
-    if (samplesErr.value === null && live.value) {
+      ? await A.getRunSamples(runId, { limit: 200, wrongOnly })
+      : { items: mockAccSamples(runId).filter((s) => !wrongOnly || s.passed === false) };
+    const items = data.items || [];
+    samplesCache.set(ck, items);
+    samples.value = items;
+    // 执行失败样本数：全量口径，每 run 只补拉一次（wrong_only 视图也补出该数）
+    if (live.value && !errDoneRuns.has(runId)) {
+      errDoneRuns.add(runId);
       try {
-        const all = await A.getRunSamples(runId, { limit: 200 });
-        samplesErr.value = (all.items || []).filter((s) => s.status && s.status !== "success").length;
+        const full = wrongOnly ? await A.getRunSamples(runId, { limit: 200 }) : { items };
+        samplesErr.value = (full.items || []).filter((s) => s.status && s.status !== "success").length;
       } catch {
         samplesErr.value = 0;
       }
@@ -119,6 +182,23 @@ async function loadSamples(runId: number): Promise<void> {
   } catch {
     samples.value = [];
   }
+}
+
+/** 日志 tab：scope=all 全产物分型（单文件尾部 ≤200KB×文件数）——仅本 tab 激活
+ * 才拉，5s 轮询不背全量；404（旧 run 无 work_dir）降级 null */
+async function loadLogs(runId: number, force = false): Promise<void> {
+  if (!live.value) {
+    runLogs.value = null;
+    return;
+  }
+  const hit = logsCache.get(runId);
+  if (!force && hit !== undefined) {
+    runLogs.value = hit;
+    return;
+  }
+  const data = await A.getRunLogs(runId, true).catch(() => null);
+  logsCache.set(runId, data);
+  runLogs.value = data;
 }
 
 function selectRound(n: number): void {
@@ -138,10 +218,28 @@ function roundLabel(r: HistoryRound, i: number): string {
   const rate = r.pass_rate != null ? ` ${(r.pass_rate * 100).toFixed(1)}%` : "";
   return `#${i + 1} ${trig}${mark}${rate} · ${fullTime(r.started_at)}`;
 }
+
+/** 轮次明细表状态标记（与 roundLabel 同口径） */
+function roundMark(r: HistoryRound): string {
+  return r.status === "succeeded" ? "✓ " : r.status === "failed" ? "✕ " : "… ";
+}
+
+/** 轮次明细表错误列截断（完整内容走 title 悬浮） */
+const shortErr = (e?: string): string => (!e ? "—" : e.length > 60 ? `${e.slice(0, 60)}…` : e);
+
 function toggleWrong(): void {
   samplesWrongOnly.value = !samplesWrongOnly.value;
   const runId = run.value?.id;
   if (runId != null) void loadSamples(runId);
+}
+
+/** 复制指定轮的 spec（执行记录表行内按钮） */
+function copyRoundSpec(r: HistoryRound): void {
+  if (!r?.spec) return;
+  void navigator.clipboard
+    .writeText(JSON.stringify(r.spec, null, 2))
+    .then(() => toast("已复制该轮 spec"))
+    .catch(() => toast("复制失败（剪贴板权限）", true));
 }
 
 /* ---------------- 派生视图（评测任务） ---------------- */
@@ -160,15 +258,12 @@ const runErr = computed(
 const dispStatus = computed(() =>
   task.value?.status === "succeeded" && runErr.value ? "failed" : task.value?.status,
 );
-
-function copyRoundSpec(): void {
-  const sel = rounds.value[roundSel.value - 1];
-  if (!sel?.spec) return;
-  void navigator.clipboard
-    .writeText(JSON.stringify(sel.spec, null, 2))
-    .then(() => toast("已复制该轮 spec"))
-    .catch(() => toast("复制失败（剪贴板权限）", true));
-}
+/** 任务定义快照的目标行（model · profile 合并一格） */
+const targetLabel = computed(() => {
+  const t = task.value?.spec?.target;
+  if (!t) return "—";
+  return [t.model as string | undefined, t.profile as string | undefined].filter(Boolean).join(" · ") || "—";
+});
 
 /* ---------------- 三段分色块字段抽取（v1 accTriBlocks 口径） ---------------- */
 
@@ -206,11 +301,19 @@ watch(
     run.value = null;
     samples.value = [];
     samplesErr.value = null;
+    runLogs.value = null;
+    samplesCache.clear();
+    logsCache.clear();
+    errDoneRuns.clear();
     await fetchDetail();
     scheduleRefresh();
   },
   { immediate: true },
 );
+// 切 tab 触发对应数据懒拉（DetailTabs v-model 只改值；优先吃缓存）
+watch(activeTab, () => {
+  if (live.value) void loadTabData(false);
+});
 watch(
   () => task.value?.status,
   () => scheduleRefresh(),
@@ -283,6 +386,12 @@ const disRows = computed(() => calReport.value?.disagree_rows || []);
           </div>
         </div>
         <div class="phead-r">
+          <label v-if="rounds.length" class="rnd-wrap">
+            <span class="rnd-lab">执行历史</span>
+            <select class="in rnd-sel" :value="roundSel" aria-label="选择执行轮次" @change="onRoundChange">
+              <option v-for="(r, i) in rounds" :key="i" :value="i + 1">{{ roundLabel(r, i) }}</option>
+            </select>
+          </label>
           <button v-if="task.status === 'pending'" class="btn" @click="onAction('run')">
             ▶ 运行
           </button>
@@ -296,7 +405,7 @@ const disRows = computed(() => calReport.value?.disagree_rows || []);
         </div>
       </header>
 
-      <!-- ============ 校准任务：κ 统计 + 混淆矩阵 ============ -->
+      <!-- ============ 校准任务：κ 统计 + 混淆矩阵（专有布局，不套标签页） ============ -->
       <template v-if="isCal">
         <section v-if="task.error" class="card" style="border-color: color-mix(in srgb, var(--bad) 40%, transparent)">
           <div class="card-head"><h3 style="color: var(--bad)">执行错误</h3></div>
@@ -379,139 +488,200 @@ const disRows = computed(() => calReport.value?.disagree_rows || []);
         </section>
       </template>
 
-      <!-- ============ 评测任务：指标汇总 / 失败样本 / 逐样本 / 报告 ============ -->
+      <!-- ============ 评测任务：四标签页 ============ -->
       <template v-else>
-        <section class="stats">
-          <div class="stat s-ok">
-            <div class="lab">总分（overall）</div>
-            <div class="val num">{{ overall?.value != null ? `${(Number(overall.value) * 100).toFixed(1)}%` : "—" }}</div>
-            <div class="foot">
-              <span v-if="overall?.passed != null" :style="{ color: overall.passed ? 'var(--ok)' : 'var(--bad)' }">
-                {{ overall.passed ? "▲ 达标" : "▼ 未达标" }}{{ overall.threshold != null ? `（阈值 ${overall.threshold}）` : "" }}
-              </span>
-              <span v-else>评估层口径（run 指标摘要）</span>
-            </div>
-          </div>
-          <div class="stat s-ac">
-            <div class="lab">样本数</div>
-            <div class="val num">{{ run?.total_cases ?? task.result?.total_cases ?? "—" }}</div>
-            <div class="foot"><span>逐样本明细见下方</span></div>
-          </div>
-          <div class="stat s-bad">
-            <div class="lab">执行失败样本</div>
-            <div class="val num">{{ samplesErr ?? "—" }}</div>
-            <div class="foot"><span>模型调用异常 / 未出分</span></div>
-          </div>
-          <div class="stat s-warn">
-            <div class="lab">耗时</div>
-            <div class="val sm">{{ roundDur(rounds[roundSel - 1] || task) ?? "—" }}</div>
-            <div class="foot"><span>{{ roundSpan(rounds[roundSel - 1]?.started_at || task.started_at, rounds[roundSel - 1]?.finished_at || task.finished_at) }}</span></div>
-          </div>
-        </section>
-
-        <section v-if="rounds.length" class="card rounds">
-          <div class="rounds-bar">
-            <span class="pginfo">执行历史（{{ rounds.length }} 轮）</span>
-            <select class="in rnd-sel" :value="roundSel" aria-label="选择执行轮次" @change="onRoundChange">
-              <option v-for="(r, i) in rounds" :key="i" :value="i + 1">{{ roundLabel(r, i) }}</option>
-            </select>
-            <span style="flex: 1"></span>
-            <button v-if="rounds[roundSel - 1]?.spec" class="btn sm" @click="copyRoundSpec">复制该轮 spec</button>
-          </div>
-        </section>
-
         <section v-if="runErr" class="card" style="border-color: color-mix(in srgb, var(--bad) 40%, transparent)">
           <div class="card-head"><h3 style="color: var(--bad)">执行错误</h3></div>
           <pre class="dump" style="margin: 12px">{{ runErr }}</pre>
         </section>
 
-        <section class="card">
-          <div class="card-head">
-            <h3>指标汇总</h3>
-            <span class="sub">metric × 数据集/分组 · overall 行 = 全 dataset 按 N 加权 · 数据源 run 指标摘要（DB 权威）</span>
-          </div>
-          <table>
-            <thead>
-              <tr><th>指标</th><th>数据集 / 分组</th><th>值</th><th>阈值</th><th>N</th><th>结果</th></tr>
-            </thead>
-            <tbody>
-              <tr v-if="!summaries.length"><td colspan="6" class="empty">暂无指标摘要（运行中或旧版本运行）</td></tr>
-              <tr v-for="(s, i) in summaries" :key="i" :style="{ fontWeight: s.dataset ? 400 : 650 }">
-                <td class="mono">{{ s.metric }}</td>
-                <td :class="s.dataset ? 'dim' : ''">{{ s.dataset || "overall" }}{{ s.group ? ` · ${s.group}` : "" }}</td>
-                <td class="num mono">{{ s.value ?? "—" }}</td>
-                <td class="num dim">{{ s.threshold ?? "—" }}</td>
-                <td class="num">{{ s.count ?? "—" }}</td>
-                <td>
-                  <span v-if="s.passed == null" class="faint">—</span>
-                  <span v-else class="lamp" :class="s.passed ? 'ok' : 'bad'"><i></i>{{ s.passed ? "达标" : "未达标" }}</span>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </section>
+        <DetailTabs v-model="activeTab" :tabs="TABS" :hint="tabHint" />
 
-        <section class="card">
-          <div class="card-head">
-            <h3>失败样本（{{ failures.length }}）</h3>
-            <span class="sub">完整可追溯 · 详情落盘 failures.jsonl（work_dir）</span>
-          </div>
-          <div style="padding: 10px 14px 14px">
-            <div v-if="!failures.length" class="empty">无失败样本记录</div>
-            <details v-for="(f, i) in failures" :key="i" class="exp-card bad">
-              <summary>✕ {{ f.case_id || f.case || f.id || f.sample_id || `#${i + 1}` }}</summary>
-              <div v-if="f.reason || f.error || f.why || f.detail" class="kv" style="margin-top: 8px">
-                <span class="k">原因</span><span class="v"><pre>{{ String(f.reason || f.error || f.why || f.detail) }}</pre></span>
+        <template v-if="activeTab === 'stats'">
+          <section class="stats">
+            <div class="stat s-ok">
+              <div class="lab">总分（overall）</div>
+              <div class="val num">{{ overall?.value != null ? `${(Number(overall.value) * 100).toFixed(1)}%` : "—" }}</div>
+              <div class="foot">
+                <span v-if="overall?.passed != null" :style="{ color: overall.passed ? 'var(--ok)' : 'var(--bad)' }">
+                  {{ overall.passed ? "▲ 达标" : "▼ 未达标" }}{{ overall.threshold != null ? `（阈值 ${overall.threshold}）` : "" }}
+                </span>
+                <span v-else>评估层口径（run 指标摘要）</span>
               </div>
-              <div v-for="(v, k) in ({ 输入: triFields(f).input, 标准答案: triFields(f).gold, 模型输出: triFields(f).out }) as Record<string, string>" :key="k">
-                <div v-if="v" class="tri" :class="k === '输入' ? 'in' : k === '标准答案' ? 'gold' : 'out'">
-                  <div class="t">{{ k }}</div>
-                  <pre>{{ v }}</pre>
+            </div>
+            <div class="stat s-ac">
+              <div class="lab">样本数</div>
+              <div class="val num">{{ run?.total_cases ?? task.result?.total_cases ?? "—" }}</div>
+              <div class="foot"><span>逐样本明细见「详情」标签页</span></div>
+            </div>
+            <div class="stat s-bad">
+              <div class="lab">执行失败样本</div>
+              <div class="val num">{{ samplesErr ?? "—" }}</div>
+              <div class="foot"><span>模型调用异常 / 未出分</span></div>
+            </div>
+            <div class="stat s-warn">
+              <div class="lab">耗时</div>
+              <div class="val sm">{{ roundDur(rounds[roundSel - 1] || task) ?? "—" }}</div>
+              <div class="foot"><span>{{ roundSpan(rounds[roundSel - 1]?.started_at || task.started_at, rounds[roundSel - 1]?.finished_at || task.finished_at) }}</span></div>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="card-head">
+              <h3>指标汇总</h3>
+              <span class="sub">metric × 数据集/分组 · overall 行 = 全 dataset 按 N 加权 · 数据源 run 指标摘要（DB 权威）</span>
+            </div>
+            <table>
+              <thead>
+                <tr><th>指标</th><th>数据集 / 分组</th><th>值</th><th>阈值</th><th>N</th><th>结果</th></tr>
+              </thead>
+              <tbody>
+                <tr v-if="!summaries.length"><td colspan="6" class="empty">暂无指标摘要（运行中或旧版本运行）</td></tr>
+                <tr v-for="(s, i) in summaries" :key="i" :style="{ fontWeight: s.dataset ? 400 : 650 }">
+                  <td class="mono">{{ s.metric }}</td>
+                  <td :class="s.dataset ? 'dim' : ''">{{ s.dataset || "overall" }}{{ s.group ? ` · ${s.group}` : "" }}</td>
+                  <td class="num mono">{{ s.value ?? "—" }}</td>
+                  <td class="num dim">{{ s.threshold ?? "—" }}</td>
+                  <td class="num">{{ s.count ?? "—" }}</td>
+                  <td>
+                    <span v-if="s.passed == null" class="faint">—</span>
+                    <span v-else class="lamp" :class="s.passed ? 'ok' : 'bad'"><i></i>{{ s.passed ? "达标" : "未达标" }}</span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </section>
+
+          <section class="card">
+            <div class="card-head"><h3>报告产物</h3><span class="sub">落盘 work_dir（全文内容见「日志」标签页）</span></div>
+            <div class="kv" style="padding: 12px 16px">
+              <template v-for="(v, k) in reports" :key="k">
+                <span class="k">{{ k }}</span><span class="v mono">{{ v }}</span>
+              </template>
+              <span v-if="!Object.keys(reports).length" class="k">—</span>
+              <span v-if="!Object.keys(reports).length" class="v faint">暂无报告产物</span>
+              <template v-if="run?.details?.work_dir">
+                <span class="k">work_dir</span><span class="v mono">{{ run.details.work_dir }}</span>
+              </template>
+            </div>
+          </section>
+        </template>
+
+        <template v-else-if="activeTab === 'detail'">
+          <section class="card">
+            <div class="card-head">
+              <h3>失败样本（{{ failures.length }}）</h3>
+              <span class="sub">完整可追溯 · 详情落盘 failures.jsonl（全文见「日志」标签页）</span>
+            </div>
+            <div style="padding: 10px 14px 14px">
+              <div v-if="!failures.length" class="empty">无失败样本记录</div>
+              <details v-for="(f, i) in failures" :key="i" class="exp-card bad">
+                <summary>✕ {{ f.case_id || f.case || f.id || f.sample_id || `#${i + 1}` }}</summary>
+                <div v-if="f.reason || f.error || f.why || f.detail" class="kv" style="margin-top: 8px">
+                  <span class="k">原因</span><span class="v"><pre>{{ String(f.reason || f.error || f.why || f.detail) }}</pre></span>
                 </div>
-              </div>
-            </details>
-          </div>
-        </section>
-
-        <section v-if="run?.id" class="card">
-          <div class="card-head">
-            <h3>逐样本明细（{{ samples.length }}）</h3>
-            <label class="fitem" style="cursor: pointer"><input v-model="samplesWrongOnly" type="checkbox" @change="toggleWrong" /> 只看答错</label>
-          </div>
-          <div style="padding: 10px 14px 14px">
-            <div v-if="!samples.length" class="empty">{{ samplesWrongOnly ? "无答错样本 ✓" : "暂无样本记录" }}</div>
-            <details v-for="(s, i) in samples" :key="i" class="exp-card">
-              <summary>
-                {{ s.passed === true ? "✓" : s.passed === false ? "✕" : "—" }}
-                {{ s.dataset || "—" }} #{{ s.index ?? s.sample_id ?? "?" }} · 得分 {{ s.score == null ? "—" : typeof s.score === "number" ? s.score.toFixed(2) : s.score }}
-                {{ s.extracted_prediction ? ` · 答 ${s.extracted_prediction}` : "" }}{{ s.target ? ` · 标 ${s.target}` : "" }}
-              </summary>
-              <div v-for="(v, k) in ({ 输入: triFields(s as Record<string, unknown>).input, 标准答案: triFields(s as Record<string, unknown>).gold, 模型输出: triFields(s as Record<string, unknown>).out }) as Record<string, string>" :key="k">
-                <div v-if="v" class="tri" :class="k === '输入' ? 'in' : k === '标准答案' ? 'gold' : 'out'">
-                  <div class="t">{{ k }}</div>
-                  <pre>{{ v }}</pre>
+                <div v-for="(v, k) in ({ 输入: triFields(f).input, 标准答案: triFields(f).gold, 模型输出: triFields(f).out }) as Record<string, string>" :key="k">
+                  <div v-if="v" class="tri" :class="k === '输入' ? 'in' : k === '标准答案' ? 'gold' : 'out'">
+                    <div class="t">{{ k }}</div>
+                    <pre>{{ v }}</pre>
+                  </div>
                 </div>
-              </div>
-              <div v-if="s.explanation" class="kv" style="margin-top: 8px"><span class="k">判定说明</span><span class="v"><pre>{{ s.explanation }}</pre></span></div>
-              <div v-if="s.judge_summary" class="kv"><span class="k">评委</span><span class="v"><pre>{{ JSON.stringify(s.judge_summary, null, 2) }}</pre></span></div>
-              <div v-if="s.status && s.status !== 'success'" class="kv"><span class="k">评分状态</span><span class="v"><pre>{{ s.status }}</pre></span></div>
-            </details>
-          </div>
-        </section>
+              </details>
+            </div>
+          </section>
 
-        <section class="card">
-          <div class="card-head"><h3>报告产物</h3><span class="sub">落盘 work_dir（路径可服务器直取）</span></div>
-          <div class="kv" style="padding: 12px 16px">
-            <template v-for="(v, k) in reports" :key="k">
-              <span class="k">{{ k }}</span><span class="v mono">{{ v }}</span>
-            </template>
-            <span v-if="!Object.keys(reports).length" class="k">—</span>
-            <span v-if="!Object.keys(reports).length" class="v faint">暂无报告产物</span>
-            <template v-if="run?.details?.work_dir">
-              <span class="k">work_dir</span><span class="v mono">{{ run.details.work_dir }}</span>
-            </template>
-          </div>
-        </section>
+          <section v-if="run?.id" class="card">
+            <div class="card-head">
+              <h3>逐样本明细（{{ samples.length }}）</h3>
+              <label class="fitem" style="cursor: pointer"><input v-model="samplesWrongOnly" type="checkbox" @change="toggleWrong" /> 只看答错</label>
+            </div>
+            <div style="padding: 10px 14px 14px">
+              <div v-if="!samples.length" class="empty">{{ samplesWrongOnly ? "无答错样本 ✓" : "暂无样本记录" }}</div>
+              <details v-for="(s, i) in samples" :key="i" class="exp-card">
+                <summary>
+                  {{ s.passed === true ? "✓" : s.passed === false ? "✕" : "—" }}
+                  {{ s.dataset || "—" }} #{{ s.index ?? s.sample_id ?? "?" }} · 得分 {{ s.score == null ? "—" : typeof s.score === "number" ? s.score.toFixed(2) : s.score }}
+                  {{ s.extracted_prediction ? ` · 答 ${s.extracted_prediction}` : "" }}{{ s.target ? ` · 标 ${s.target}` : "" }}
+                </summary>
+                <div v-for="(v, k) in ({ 输入: triFields(s as Record<string, unknown>).input, 标准答案: triFields(s as Record<string, unknown>).gold, 模型输出: triFields(s as Record<string, unknown>).out }) as Record<string, string>" :key="k">
+                  <div v-if="v" class="tri" :class="k === '输入' ? 'in' : k === '标准答案' ? 'gold' : 'out'">
+                    <div class="t">{{ k }}</div>
+                    <pre>{{ v }}</pre>
+                  </div>
+                </div>
+                <div v-if="s.explanation" class="kv" style="margin-top: 8px"><span class="k">判定说明</span><span class="v"><pre>{{ s.explanation }}</pre></span></div>
+                <div v-if="s.judge_summary" class="kv"><span class="k">评委</span><span class="v"><pre>{{ JSON.stringify(s.judge_summary, null, 2) }}</pre></span></div>
+                <div v-if="s.status && s.status !== 'success'" class="kv"><span class="k">评分状态</span><span class="v"><pre>{{ s.status }}</pre></span></div>
+              </details>
+            </div>
+          </section>
+        </template>
+
+        <template v-else-if="activeTab === 'logs'">
+          <section class="card">
+            <div class="card-head">
+              <h3>执行日志与产物</h3>
+              <span class="sub">work_dir 一层全产物（单文件超 200KB 留尾部并标注）· 运行中随页面 5s 刷新</span>
+            </div>
+            <RunLogsPanel :logs="runLogs" :keylines="true" />
+          </section>
+        </template>
+
+        <template v-else-if="activeTab === 'record'">
+          <section class="card">
+            <div class="card-head"><h3>任务信息</h3><span class="sub">任务定义快照（spec）与元数据</span></div>
+            <table class="kv-t">
+              <tbody>
+                <tr><th>任务 ID</th><td class="mono">#{{ task.id }}</td></tr>
+                <tr><th>创建时间</th><td class="mono">{{ task.created_at || "—" }}</td></tr>
+                <tr><th>引擎</th><td class="mono">{{ task.spec?.engine || run?.details?.tool || "自研" }}</td></tr>
+                <tr><th>目标</th><td class="mono">{{ targetLabel }}</td></tr>
+                <tr><th>数据集</th><td class="mono">{{ dsLabel }}</td></tr>
+                <tr v-if="task.spec?.version"><th>被测版本</th><td>{{ task.spec.version }}</td></tr>
+                <tr v-if="task.spec?.limit"><th>抽样</th><td class="mono">前 {{ task.spec.limit }} 行</td></tr>
+                <tr v-if="task.retry_of"><th>重试来源</th><td class="mono">#{{ task.retry_of }}</td></tr>
+              </tbody>
+            </table>
+          </section>
+
+          <section class="card">
+            <div class="card-head">
+              <h3>轮次明细</h3>
+              <span class="sub">全部执行轮次 · 点击行切换到该轮（与右上「执行历史」联动）</span>
+            </div>
+            <table>
+              <thead>
+                <tr>
+                  <th>#</th><th>触发</th><th>状态</th><th>开始</th><th>耗时</th>
+                  <th style="text-align: right">得分</th><th>run</th><th>spec</th><th>错误</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-if="!rounds.length"><td colspan="9" class="empty">尚无执行轮次（任务还没跑过）</td></tr>
+                <tr
+                  v-for="(r, i) in rounds"
+                  :key="i"
+                  class="rnd-row"
+                  :class="{ cur: roundSel === i + 1 }"
+                  @click="selectRound(i + 1)"
+                >
+                  <td class="mono">{{ i + 1 }}</td>
+                  <td>{{ r.trigger === "retry" ? "重试" : r.trigger === "scheduled" ? "定时" : "运行" }}</td>
+                  <td>{{ roundMark(r) }}{{ r.status || "—" }}</td>
+                  <td class="mono">{{ shortTime(r.started_at) || "—" }}</td>
+                  <td class="mono">{{ roundDur(r) ?? "—" }}</td>
+                  <td class="num mono">{{ r.pass_rate != null ? `${(r.pass_rate * 100).toFixed(1)}%` : "—" }}</td>
+                  <td class="mono">{{ r.run_id ?? "—" }}</td>
+                  <td>
+                    <button v-if="r.spec" class="btn sm" @click.stop="copyRoundSpec(r)">复制</button>
+                    <span v-else class="faint">—</span>
+                  </td>
+                  <td class="err-cell" :title="r.error || ''">{{ shortErr(r.error) }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </section>
+        </template>
       </template>
     </template>
   </div>
@@ -530,3 +700,13 @@ const disRows = computed(() => calReport.value?.disagree_rows || []);
     @saved="fetchDetail(roundSel)"
   />
 </template>
+
+<style scoped>
+.rnd-wrap { display: flex; align-items: center; gap: 6px; margin-right: 4px; }
+.rnd-lab { font-size: 12.5px; color: var(--tx2); white-space: nowrap; }
+.kv-t th { text-align: left; color: var(--tx2); font-weight: 500; width: 130px; white-space: nowrap; }
+.rnd-row { cursor: pointer; }
+.rnd-row:hover td { background: color-mix(in srgb, var(--ac) 6%, transparent); }
+.rnd-row.cur td { background: color-mix(in srgb, var(--ac) 10%, transparent); }
+.err-cell { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--bad); }
+</style>

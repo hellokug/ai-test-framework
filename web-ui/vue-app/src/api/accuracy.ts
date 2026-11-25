@@ -11,6 +11,7 @@ import type {
   BenchmarkEntry,
   Paged,
   Rubric,
+  RunLogs,
   RunRecord,
   Scenario,
   TaskSpec,
@@ -41,6 +42,9 @@ export const getRunSamples = (
   const qs = q.toString();
   return api.get<{ items: AccSample[]; count?: number }>(`/runs/${id}/samples${qs ? `?${qs}` : ""}`);
 };
+/** 四域通用执行日志（同 functional.getRunLogs）：all=true 收 work_dir 全产物分型 */
+export const getRunLogs = (id: number | string, all = false) =>
+  api.get<RunLogs>(`/runs/${id}/logs${all ? "?scope=all" : ""}`);
 
 /* ---------------- 资产层：评估场景 / 脚本 ---------------- */
 

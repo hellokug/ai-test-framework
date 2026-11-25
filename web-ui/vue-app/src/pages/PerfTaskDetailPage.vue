@@ -1,20 +1,32 @@
 <script setup lang="ts">
 /** 性能任务详情（对齐 v1 showPerfTask）：运行态 4 迷你卡（已运行/时长口径/SLA 判据/
- * 梯度）+ 终态整体统计条（仅端到端时延 overall 行）+ 停止截断与 SLA 爬坡结论卡 +
- * 指标图单列全宽逐行下排（timeseries.combined）+ 统计/日志双标签页（统计=overall
- * 精简表+报告产物；日志=关键行抽取+全文折叠）。运行中 5s 自轮询。 */
+ * 梯度）+ 标签页布局——结果统计（整体统计条 + SLA 爬坡结论 + 阈值判定 + overall
+ * 精简表 + 报告产物）、详情（指标图单列全宽逐行下排 timeseries.combined）、日志
+ * （work_dir 全产物 scope=all + 关键行抽取，仅激活时拉取并按 run 缓存）、执行记录
+ * （任务定义快照 + 全部轮次明细，点行切轮——selRunId 覆盖默认取最新）。运行中 5s
+ * 自轮询只打当前 tab。 */
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ensureLive, live } from "../api/client";
 import * as P from "../api/perf";
 import { mockPerfRun, mockPerfTask, mockPerfTimeseries } from "../data/mock";
 import { toast } from "../stores/toast";
-import type { PerfTimeseries, RunLogs, RunRecord, RunSummary, Task } from "../types";
+import type { HistoryRound, PerfTimeseries, RunLogs, RunRecord, RunSummary, Task } from "../types";
 import { baseAxis, baseTooltip, clockAxis, getChartTheme, type ChartTheme } from "../utils/chart";
 import { roundDur, shortTime } from "../utils/format";
 import StatusLamp from "../components/StatusLamp.vue";
 import EChart from "../components/EChart.vue";
 import PerfFormDrawer from "../components/PerfFormDrawer.vue";
+import DetailTabs from "../components/DetailTabs.vue";
+import RunLogsPanel from "../components/RunLogsPanel.vue";
+
+type TabKey = "stats" | "detail" | "logs" | "record";
+const TABS: { key: TabKey; label: string }[] = [
+  { key: "stats", label: "结果统计" },
+  { key: "detail", label: "详情" },
+  { key: "logs", label: "日志" },
+  { key: "record", label: "执行记录" },
+];
 
 const route = useRoute();
 const router = useRouter();
@@ -24,10 +36,25 @@ const task = ref<Task | null>(null);
 const run = ref<RunRecord | null>(null);
 const ts = ref<PerfTimeseries | null>(null);
 const runLogs = ref<RunLogs | null>(null);
-const activeTab = ref<"stats" | "logs">("stats");
+const activeTab = ref<TabKey>("stats");
+/** 执行记录点行切轮：null = 跟随最新一轮（result.run_id / history 末位） */
+const selRunId = ref<number | null>(null);
+/** 日志按 run 缓存：切 tab/来回切轮免重拉，5s 轮询 force=true 穿透且只打日志 tab */
+const logsCache = new Map<number | string, RunLogs | null>();
 const loading = ref(true);
 const loadError = ref("");
 const drawer = ref<{} | null>(null);
+
+/** 各 tab 说明文案（DetailTabs 尾部 hint） */
+const tabHint = computed(
+  () =>
+    ({
+      stats: "整体统计 + SLA 爬坡结论 + 阈值判定 + overall 精简表",
+      detail: "指标时序图单列全宽逐行下排（timeseries.combined）",
+      logs: "work_dir 全产物：执行日志（关键行）· 运行状态 · 报告产物",
+      record: "任务定义快照 + 全部轮次明细（点行切轮）",
+    })[activeTab.value],
+);
 
 const MODE_LABEL: Record<string, string> = { baseline: "基准", ramp: "并发爬坡", probe: "SLA 摸高", soak: "长稳" };
 const modeLabel = computed(() => {
@@ -35,12 +62,15 @@ const modeLabel = computed(() => {
   return MODE_LABEL[p.probe ? "probe" : p.ramp || (p.rate && typeof p.rate === "object") ? "ramp" : p.soak ? "soak" : "baseline"] || "—";
 });
 const running = computed(() => ["running", "stopping", "pending"].includes(task.value?.status || ""));
-const runId = computed(
-  () =>
+const runId = computed(() => {
+  if (selRunId.value != null) return selRunId.value;
+  return (
     task.value?.result?.run_id ||
     (task.value?.history || []).filter((h) => h.run_id).at(-1)?.run_id ||
-    null,
-);
+    null
+  );
+});
+const rounds = computed(() => task.value?.history || []);
 const summaries = computed<RunSummary[]>(() => run.value?.summaries || ts.value?.summaries || []);
 const overall = computed(() => summaries.value.find((s) => !s.dataset) || null);
 const byMetric = (k: string) => summaries.value.find((s) => !s.dataset && s.metric === k);
@@ -95,15 +125,13 @@ async function fetchDetail(): Promise<void> {
     task.value = t;
     if (runId.value != null) {
       if (live.value) {
-        const [r, tsv, lg] = await Promise.all([
+        const [r, tsv] = await Promise.all([
           P.getRun(runId.value).catch(() => null),
           P.getRunTimeseries(runId.value).catch(() => null),
-          // RISK: 404（旧 run 无 work_dir / 旧后端无 logs 路由）静默降级 null——日志 tab 显示「无日志存档」而非报错
-          P.getRunLogs(runId.value).catch(() => null),
         ]);
         run.value = r;
         ts.value = tsv;
-        runLogs.value = lg;
+        await loadTabData(true); // 轮询/切轮后强制最新（带 run_id 缓存穿透）
       } else {
         run.value = mockPerfRun(runId.value);
         ts.value = mockPerfTimeseries(runId.value);
@@ -120,6 +148,48 @@ async function fetchDetail(): Promise<void> {
     loading.value = false;
   }
 }
+
+/** 按当前激活 tab 拉数据：日志只在「日志」tab 激活时请求——运行中 5s 轮询不背全量 */
+async function loadTabData(force: boolean): Promise<void> {
+  if (activeTab.value !== "logs") return;
+  const rid = runId.value;
+  if (rid == null) {
+    runLogs.value = null;
+    return;
+  }
+  const hit = logsCache.get(rid);
+  if (!force && hit !== undefined) {
+    runLogs.value = hit;
+    return;
+  }
+  if (!live.value) {
+    runLogs.value = null;
+    return;
+  }
+  // RISK: 404（旧 run 无 work_dir / 旧后端无 logs 路由）静默降级 null；scope=all
+  // 全产物单文件尾部 ≤200KB×文件数——靠「仅日志 tab 激活才拉」控量
+  const data = await P.getRunLogs(rid, true).catch(() => null);
+  logsCache.set(rid, data);
+  runLogs.value = data;
+}
+
+/** 执行记录点行切轮：selRunId 覆盖 runId 计算值后整页重取 */
+function selectRound(r: HistoryRound): void {
+  if (!r.run_id) {
+    toast("该轮无 run 记录（fail-fast），无运行数据可看", true);
+    return;
+  }
+  selRunId.value = r.run_id;
+  void fetchDetail();
+}
+
+/** 轮次明细表状态标记（succeeded/failed 其余按进行中处理） */
+function roundMark(r: HistoryRound): string {
+  return r.status === "succeeded" ? "✓ " : r.status === "failed" ? "✕ " : "… ";
+}
+
+/** 轮次明细表错误列截断（完整内容走 title 悬浮） */
+const shortErr = (e?: string): string => (!e ? "—" : e.length > 60 ? `${e.slice(0, 60)}…` : e);
 
 async function stopTask(mode: "graceful" | "force"): Promise<void> {
   const what =
@@ -150,9 +220,18 @@ function scheduleRefresh(): void {
 }
 watch(taskId, async () => {
   task.value = null;
+  run.value = null;
+  ts.value = null;
+  runLogs.value = null;
+  selRunId.value = null;
+  logsCache.clear();
   await fetchDetail();
   scheduleRefresh();
 }, { immediate: true });
+// 切 tab 触发对应数据懒拉（DetailTabs v-model 只改值；优先吃 run_id 缓存）
+watch(activeTab, () => {
+  if (live.value) void loadTabData(false);
+});
 watch(() => task.value?.status, () => scheduleRefresh());
 onBeforeUnmount(() => {
   if (refreshTimer) clearTimeout(refreshTimer);
@@ -297,13 +376,20 @@ const slaPairs = computed(() => {
   const e = Object.entries(slaObj)[0];
   return e ? `${e[0]} ≤ ${e[1]}` : "无 SLA";
 });
+/** 时长口径（运行态迷你卡 + 执行记录任务信息共用） */
+const durText = computed(() => {
+  const p = (task.value?.spec?.perf || {}) as Record<string, unknown>;
+  if (p.duration != null) return `${String(p.duration)}s 预算`;
+  if (p.level_duration != null) return `${String(p.level_duration)}s/档`;
+  return "时长未设";
+});
 const slaInfoTyped = computed(() => (slaInfo.value ? (slaInfo.value as NonNullable<PerfTimeseries["sla"]>) : null));
 const stopInfoTyped = computed(() => (stopInfo.value ? (stopInfo.value as NonNullable<PerfTimeseries["stop"]>) : null));
 
-/* ---------------- 整体统计（仅端到端）与精简统计表（统计标签页） ---------------- */
+/* ---------------- 整体统计（仅端到端）与精简统计表（结果统计 tab） ---------------- */
 
 /** 图示上方整体统计条：只展示端到端时延 overall 行（avg/p50/p95/p99/max），
- * 其余指标归「统计」标签页；上游 None 值不发行 → 显示 — */
+ * 其余指标归精简统计表；上游 None 值不发行 → 显示 — */
 const E2E_STATS = [
   { k: "latency_avg_ms", label: "端到端 avg（ms）" },
   { k: "latency_p50_ms", label: "端到端 p50（ms）" },
@@ -323,45 +409,8 @@ const OVERALL_ROWS = [
   { k: "itl_ms", label: "ITL avg（ms）" },
 ] as const;
 
-/* ---------------- 日志标签页：关键行抽取 ---------------- */
-
-/** 关键行判定：perf/locust.log = 引擎子进程输出 + [aite-perf] 过程标记，噪音大
- * （进度条/逐项明细表），按关键词抽档位/SLA/错误/停止/汇总行——宁缺毋滥。
- * 英文 stop 要求词尾接空白/标点（args dump 里 `"stop": null` 不算运行事件） */
-const KEY_LOG_RE =
-  /\[aite-perf\]|档位|档级|SLA|熔断|违反|合规|爬坡|错误|失败|异常|Traceback|ERROR|Error|WARN|警告|停止|终止|强停|[Ss]top(?:ping|ped)?[ .,;:!?]|STOP[ .,;:!?]|汇总|Summary|summary|结论|总时长|总耗时|QPS|qps/;
-
-/** 剥 ANSI 转义序列（evalscope 日志颜色 \x1b[..m 与 tqdm 光标 \x1b[A）——
- * <pre> 里渲染为乱码方块 */
-const ANSI_RE = /\x1b\[[0-9;]*[A-Za-z]/g;
-
-/** 抽取单个日志文件的关键行：原序保留、尾部 300 行封顶（诊断看尾部足够） */
-function extractKeyLines(content: string): string {
-  const hits: string[] = [];
-  for (const ln of content.replace(ANSI_RE, "").split(/\r\n|\r|\n/)) {
-    if (ln && KEY_LOG_RE.test(ln)) hits.push(ln);
-  }
-  return hits.length > 300
-    ? `（关键行共 ${hits.length} 条，仅保留尾部 300 行）\n${hits.slice(-300).join("\n")}`
-    : hits.join("\n");
-}
-
-/** 每文件预抽取一次（关键行 + 全文同源、同样剥 ANSI），避免模板里重复扫全文 */
-const logFiles = computed(() =>
-  (runLogs.value?.items || []).map((f) => {
-    // RISK: 运行中 5s 轮询会对全量日志（单文件 ≤200KB×文件数）重做正则剥离+逐行匹配，
-    // 文件多/内容大时轮询开销上升——必要时改为仅日志 tab 激活时拉取/抽取
-    const content = f.content.replace(ANSI_RE, "");
-    return { ...f, content, key: extractKeyLines(content) };
-  }),
-);
-
 /** 大数显示：非整数保留 1 位小数（40860.89399998309 → 40860.9），整数原样 */
 const fmtNum = (v: number): string => (Number.isInteger(v) ? String(v) : v.toFixed(1));
-
-/** 日志文件大小展示（对齐 FnTaskDetailPage） */
-const fmtSize = (n: number): string =>
-  n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`;
 </script>
 
 <template>
@@ -383,6 +432,7 @@ const fmtSize = (n: number): string =>
             · {{ task.spec?.target?.profile || task.spec?.target?.model || "—" }}
             <template v-if="runId"> · run #{{ String(runId).slice(0, 8) }}</template>
             · {{ shortTime(task.started_at) || "未开始" }}
+            <template v-if="rounds.length"> · 第 {{ (rounds.findIndex((r) => String(r.run_id) === String(runId)) + 1) || rounds.length }} / {{ rounds.length }} 轮</template>
           </div>
         </div>
         <div class="phead-r">
@@ -410,76 +460,56 @@ const fmtSize = (n: number): string =>
         <pre v-if="stopInfoTyped.reason" class="dump" style="margin: 12px">{{ stopInfoTyped.reason }}</pre>
       </section>
 
-      <section v-if="slaInfoTyped" class="card">
-        <div class="card-head">
-          <h3>SLA 爬坡结论</h3>
-          <span class="sub">{{ slaInfoTyped.verdict === "violated" ? "已违反：首次违反档起熔断" : "全部档位合规" }}</span>
-          <span class="tag mono">{{ Object.entries(slaInfoTyped.metrics || {}).map(([k, v]) => `${k}≤${v}`).join(" · ") || "—" }}</span>
-        </div>
-        <div class="mini-stats">
-          <div class="mstat ac"><b>{{ slaInfoTyped.max_compliant ?? "—" }}{{ slaInfoTyped.axis === "rate" ? " req/s" : " 并发" }}</b><span>最大合规{{ slaInfoTyped.axis === "rate" ? "QPS" : "并发" }}</span></div>
-          <div v-if="slaInfoTyped.violated_label" class="mstat bad"><b>{{ slaInfoTyped.violated_label }}</b><span>违反档（{{ slaInfoTyped.violated_metric }}）</span></div>
-          <div class="mstat"><b>{{ (slaInfoTyped.levels_run || []).length }}/{{ (slaInfoTyped.values || []).length || "?" }}</b><span>已执行档位</span></div>
-          <div class="mstat"><b>{{ (slaInfoTyped.values || []).join("→") || "—" }}</b><span>计划梯度</span></div>
-        </div>
-      </section>
+      <DetailTabs v-model="activeTab" :tabs="TABS" :hint="tabHint" />
 
-      <section v-if="thresholdVerdict" class="card">
-        <div class="card-head">
-          <h3>阈值判定</h3>
-          <span class="sub">{{ thresholdVerdict.verdict === "pass" ? "规则组满足（and / or / ! 组合判定，仅记录不熔断）" : thresholdVerdict.verdict === "fail" ? "规则组不通过" : "指标缺失，整组未判定" }}</span>
-          <span class="tag mono">{{ thresholdRulesText || "—" }}</span>
-        </div>
-        <div v-if="(thresholdVerdict.rules || []).length" class="mini-stats" style="grid-template-columns: repeat(auto-fit, minmax(170px, 1fr))">
-          <div v-for="(r, i) in thresholdVerdict.rules" :key="i" class="mstat" :class="r.cond == null ? '' : r.cond ? 'ac' : 'bad'">
-            <b>{{ r.observed ?? "—" }}</b><span>{{ r.not ? "!" : "" }}{{ r.metric }} {{ r.op }} {{ r.value }}</span>
-          </div>
-        </div>
-      </section>
-
-      <section class="card">
-        <div class="card-head">
-          <h3>{{ running ? "执行状态" : "整体统计（端到端）" }}</h3>
-          <span class="sub">{{ running ? "压测为子进程整跑（逐秒数据 collect 时落盘）· 本卡 5s 轮询" : "overall 行 · 仅端到端时延，其余指标见下方「统计」标签页" }}</span>
-          <span class="tag mono">{{ task.spec?.engine }} · {{ modeLabel }}</span>
-        </div>
-        <div v-if="running" class="mini-stats">
-          <div class="mstat"><b>{{ roundDur(task) ?? "—" }}</b><span>已运行</span></div>
-          <div class="mstat"><b>{{ ((task.spec?.perf || {}) as Record<string, unknown>).duration != null ? `${String(((task.spec!.perf!) as Record<string, unknown>).duration)}s 预算` : ((task.spec?.perf || {}) as Record<string, unknown>).level_duration != null ? `${String(((task.spec!.perf!) as Record<string, unknown>).level_duration)}s/档` : "时长未设" }}</b><span>时长口径</span></div>
-          <div class="mstat ac"><b>{{ slaPairs }}</b><span>SLA 判据</span></div>
-          <div class="mstat"><b>{{ gradText }}</b><span>并发 / QPS 梯度</span></div>
-        </div>
-        <div v-else class="mini-stats" style="grid-template-columns: repeat(5, 1fr)">
-          <div v-for="st in E2E_STATS" :key="st.k" class="mstat">
-            <b>{{ byMetric(st.k)?.value != null ? fmtNum(byMetric(st.k)!.value!) : "—" }}</b><span>{{ st.label }}</span>
-          </div>
-        </div>
-      </section>
-
-      <template v-if="pts.length">
-        <section v-for="def in CHART_DEFS" :key="def.id" class="card" style="margin-bottom: 14px">
+      <template v-if="activeTab === 'stats'">
+        <section class="card">
           <div class="card-head">
-            <h3>{{ def.title }}</h3>
-            <span class="sub">{{ def.sub(bucketSeconds) }}</span>
+            <h3>{{ running ? "执行状态" : "整体统计（端到端）" }}</h3>
+            <span class="sub">{{ running ? "压测为子进程整跑（逐秒数据 collect 时落盘）· 本卡 5s 轮询" : "overall 行 · 仅端到端时延，其余指标见下方精简表 · 指标曲线进「详情」标签页" }}</span>
+            <span class="tag mono">{{ task.spec?.engine }} · {{ modeLabel }}</span>
           </div>
-          <div style="padding: 10px 12px">
-            <EChart v-if="chartBundle[def.id]" :option="chartBundle[def.id]!" height="220px" />
-            <div v-else class="empty">暂无数据（引擎未产出该指标）</div>
+          <div v-if="running" class="mini-stats">
+            <div class="mstat"><b>{{ roundDur(task) ?? "—" }}</b><span>已运行</span></div>
+            <div class="mstat"><b>{{ durText }}</b><span>时长口径</span></div>
+            <div class="mstat ac"><b>{{ slaPairs }}</b><span>SLA 判据</span></div>
+            <div class="mstat"><b>{{ gradText }}</b><span>并发 / QPS 梯度</span></div>
+          </div>
+          <div v-else class="mini-stats" style="grid-template-columns: repeat(5, 1fr)">
+            <div v-for="st in E2E_STATS" :key="st.k" class="mstat">
+              <b>{{ byMetric(st.k)?.value != null ? fmtNum(byMetric(st.k)!.value!) : "—" }}</b><span>{{ st.label }}</span>
+            </div>
           </div>
         </section>
-      </template>
-      <section v-else-if="!running" class="card">
-        <div class="empty">暂无时序产物（旧版运行或引擎未落 timeseries.json）</div>
-      </section>
 
-      <template v-if="runId">
-        <div class="ptabs">
-          <button class="ptab" :class="{ on: activeTab === 'stats' }" @click="activeTab = 'stats'">统计</button>
-          <button class="ptab" :class="{ on: activeTab === 'logs' }" @click="activeTab = 'logs'">日志</button>
-          <span class="ptabs-sub">{{ activeTab === "stats" ? "overall 行核心指标 · 档级明细进「压测大屏」" : "档位/SLA/错误/停止关键行 · 随页面刷新更新" }}</span>
-        </div>
+        <section v-if="slaInfoTyped" class="card">
+          <div class="card-head">
+            <h3>SLA 爬坡结论</h3>
+            <span class="sub">{{ slaInfoTyped.verdict === "violated" ? "已违反：首次违反档起熔断" : "全部档位合规" }}</span>
+            <span class="tag mono">{{ Object.entries(slaInfoTyped.metrics || {}).map(([k, v]) => `${k}≤${v}`).join(" · ") || "—" }}</span>
+          </div>
+          <div class="mini-stats">
+            <div class="mstat ac"><b>{{ slaInfoTyped.max_compliant ?? "—" }}{{ slaInfoTyped.axis === "rate" ? " req/s" : " 并发" }}</b><span>最大合规{{ slaInfoTyped.axis === "rate" ? "QPS" : "并发" }}</span></div>
+            <div v-if="slaInfoTyped.violated_label" class="mstat bad"><b>{{ slaInfoTyped.violated_label }}</b><span>违反档（{{ slaInfoTyped.violated_metric }}）</span></div>
+            <div class="mstat"><b>{{ (slaInfoTyped.levels_run || []).length }}/{{ (slaInfoTyped.values || []).length || "?" }}</b><span>已执行档位</span></div>
+            <div class="mstat"><b>{{ (slaInfoTyped.values || []).join("→") || "—" }}</b><span>计划梯度</span></div>
+          </div>
+        </section>
 
-        <div v-if="activeTab === 'stats'" class="grid2" style="align-items: start; margin-bottom: 14px">
+        <section v-if="thresholdVerdict" class="card">
+          <div class="card-head">
+            <h3>阈值判定</h3>
+            <span class="sub">{{ thresholdVerdict.verdict === "pass" ? "规则组满足（and / or / ! 组合判定，仅记录不熔断）" : thresholdVerdict.verdict === "fail" ? "规则组不通过" : "指标缺失，整组未判定" }}</span>
+            <span class="tag mono">{{ thresholdRulesText || "—" }}</span>
+          </div>
+          <div v-if="(thresholdVerdict.rules || []).length" class="mini-stats" style="grid-template-columns: repeat(auto-fit, minmax(170px, 1fr))">
+            <div v-for="(r, i) in thresholdVerdict.rules" :key="i" class="mstat" :class="r.cond == null ? '' : r.cond ? 'ac' : 'bad'">
+              <b>{{ r.observed ?? "—" }}</b><span>{{ r.not ? "!" : "" }}{{ r.metric }} {{ r.op }} {{ r.value }}</span>
+            </div>
+          </div>
+        </section>
+
+        <div class="grid2" style="align-items: start; margin-bottom: 14px">
           <section class="card" style="margin-bottom: 0">
             <div class="card-head"><h3>统计结果表</h3><span class="sub">overall 行 · 总请求 {{ overall?.count ?? "—" }}</span></div>
             <table>
@@ -499,7 +529,7 @@ const fmtSize = (n: number): string =>
             </table>
           </section>
           <section class="card" style="margin-bottom: 0">
-            <div class="card-head"><h3>报告产物</h3><span class="sub">落盘 work_dir（路径可服务器直取）</span></div>
+            <div class="card-head"><h3>报告产物</h3><span class="sub">落盘 work_dir（全文内容见「日志」标签页）</span></div>
             <div class="kv" style="padding: 12px 16px">
               <template v-for="(v, k) in reports" :key="k">
                 <span class="k">{{ k }}</span><span class="v mono">{{ v }}</span>
@@ -513,23 +543,88 @@ const fmtSize = (n: number): string =>
             </div>
           </section>
         </div>
+      </template>
 
-        <section v-else class="card" style="margin-bottom: 14px">
-          <div class="card-head"><h3>执行日志</h3><span class="sub">work_dir/logs/*.log 关键行 · 展开看全文</span></div>
-          <div style="padding: 10px 14px 14px">
-            <template v-if="logFiles.length">
-              <div v-for="f in logFiles" :key="f.name" style="margin-bottom: 10px">
-                <div class="mono dim" style="font-size: 12px; margin-bottom: 4px">{{ f.name }} · {{ fmtSize(f.size) }}</div>
-                <pre v-if="f.key" class="dump mono">{{ f.key }}</pre>
-                <div v-else class="empty" style="padding: 8px">未提取到关键行——展开下方全文查看</div>
-                <details style="margin-top: 6px">
-                  <summary class="mono dim">完整日志全文</summary>
-                  <pre class="dump mono">{{ f.content }}</pre>
-                </details>
-              </div>
-            </template>
-            <div v-else class="empty">该 run 无日志存档——旧版本运行或 work_dir 未落 logs/*.log</div>
+      <template v-else-if="activeTab === 'detail'">
+        <template v-if="pts.length">
+          <section v-for="def in CHART_DEFS" :key="def.id" class="card" style="margin-bottom: 14px">
+            <div class="card-head">
+              <h3>{{ def.title }}</h3>
+              <span class="sub">{{ def.sub(bucketSeconds) }}</span>
+            </div>
+            <div style="padding: 10px 12px">
+              <EChart v-if="chartBundle[def.id]" :option="chartBundle[def.id]!" height="220px" />
+              <div v-else class="empty">暂无数据（引擎未产出该指标）</div>
+            </div>
+          </section>
+        </template>
+        <section v-else class="card">
+          <div class="empty">{{ running ? "压测运行中——逐秒数据 collect 时落盘，跑完出图" : "暂无时序产物（旧版运行或引擎未落 timeseries.json）" }}</div>
+        </section>
+      </template>
+
+      <template v-else-if="activeTab === 'logs'">
+        <section class="card">
+          <div class="card-head">
+            <h3>执行日志与产物</h3>
+            <span class="sub">work_dir 一层全产物（单文件超 200KB 留尾部并标注）· 运行中随页面 5s 刷新</span>
           </div>
+          <RunLogsPanel :logs="runLogs" :keylines="true" />
+        </section>
+      </template>
+
+      <template v-else-if="activeTab === 'record'">
+        <section class="card">
+          <div class="card-head"><h3>任务信息</h3><span class="sub">任务定义快照（spec）与元数据</span></div>
+          <table class="kv-t">
+            <tbody>
+              <tr><th>任务 ID</th><td class="mono">#{{ task.id }}</td></tr>
+              <tr><th>创建时间</th><td class="mono">{{ task.created_at || "—" }}</td></tr>
+              <tr><th>引擎</th><td class="mono">{{ task.spec?.engine || "—" }}</td></tr>
+              <tr><th>模式</th><td>{{ modeLabel }}</td></tr>
+              <tr><th>目标</th><td class="mono">{{ task.spec?.target?.profile || task.spec?.target?.model || "—" }}</td></tr>
+              <tr v-if="task.spec?.version"><th>被测版本</th><td>{{ task.spec.version }}</td></tr>
+              <tr><th>时长口径</th><td class="mono">{{ durText }}</td></tr>
+              <tr><th>SLA 判据</th><td class="mono">{{ slaPairs }}</td></tr>
+              <tr><th>梯度</th><td class="mono">{{ gradText }}</td></tr>
+              <tr v-if="thresholdRulesText"><th>阈值规则</th><td class="mono">{{ thresholdRulesText }}</td></tr>
+              <tr v-if="task.retry_of"><th>重试来源</th><td class="mono">#{{ task.retry_of }}</td></tr>
+            </tbody>
+          </table>
+        </section>
+
+        <section class="card">
+          <div class="card-head">
+            <h3>轮次明细</h3>
+            <span class="sub">全部执行轮次 · 点击行切换到该轮的统计数据与图表</span>
+          </div>
+          <table>
+            <thead>
+              <tr>
+                <th>#</th><th>触发</th><th>状态</th><th>开始</th><th>耗时</th>
+                <th style="text-align: right">得分</th><th>run</th><th>错误</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-if="!rounds.length"><td colspan="8" class="empty">尚无执行轮次（任务还没跑过）</td></tr>
+              <tr
+                v-for="(r, i) in rounds"
+                :key="i"
+                class="rnd-row"
+                :class="{ cur: String(r.run_id ?? '') === String(runId ?? '') }"
+                @click="selectRound(r)"
+              >
+                <td class="mono">{{ i + 1 }}</td>
+                <td>{{ r.trigger || "—" }}</td>
+                <td>{{ roundMark(r) }}{{ r.status || "—" }}</td>
+                <td class="mono">{{ shortTime(r.started_at) || "—" }}</td>
+                <td class="mono">{{ roundDur(r) ?? "—" }}</td>
+                <td class="num mono">{{ r.pass_rate != null ? `${(r.pass_rate * 100).toFixed(1)}%` : "—" }}</td>
+                <td class="mono">{{ r.run_id ?? "—" }}</td>
+                <td class="err-cell" :title="r.error || ''">{{ shortErr(r.error) }}</td>
+              </tr>
+            </tbody>
+          </table>
         </section>
       </template>
     </template>
@@ -538,17 +633,11 @@ const fmtSize = (n: number): string =>
 </template>
 
 <style scoped>
-.ptabs { display: flex; align-items: center; gap: 8px; margin: 2px 0 12px; }
-.ptab {
-  font-family: inherit; font-size: 12.5px; cursor: pointer; color: var(--tx2);
-  background: transparent; border: 1px solid var(--line); border-radius: 999px;
-  padding: 5px 18px;
-}
-.ptab:hover { color: var(--tx); }
-.ptab.on {
-  color: var(--ac);
-  border-color: color-mix(in srgb, var(--ac) 45%, transparent);
-  background: color-mix(in srgb, var(--ac) 12%, transparent);
-}
-.ptabs-sub { font-size: 11.5px; color: var(--tx3); margin-left: 2px; }
+.rnd-wrap { display: flex; align-items: center; gap: 6px; margin-right: 4px; }
+.rnd-lab { font-size: 12.5px; color: var(--tx2); white-space: nowrap; }
+.kv-t th { text-align: left; color: var(--tx2); font-weight: 500; width: 130px; white-space: nowrap; }
+.rnd-row { cursor: pointer; }
+.rnd-row:hover td { background: color-mix(in srgb, var(--ac) 6%, transparent); }
+.rnd-row.cur td { background: color-mix(in srgb, var(--ac) 10%, transparent); }
+.err-cell { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--bad); }
 </style>

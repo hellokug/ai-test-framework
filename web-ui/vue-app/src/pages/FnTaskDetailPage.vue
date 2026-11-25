@@ -16,7 +16,6 @@ import {
   isTerminal,
   type CaseRecord,
   type HistoryRound,
-  type RunLogFile,
   type RunLogs,
   type RunRecord,
   type Task,
@@ -27,6 +26,8 @@ import ScoreBar from "../components/ScoreBar.vue";
 import CaseDetailBlock from "../components/CaseDetailBlock.vue";
 import TaskFormDrawer from "../components/TaskFormDrawer.vue";
 import ScriptFormDrawer from "../components/ScriptFormDrawer.vue";
+import DetailTabs from "../components/DetailTabs.vue";
+import RunLogsPanel from "../components/RunLogsPanel.vue";
 
 type TabKey = "summary" | "cases" | "logs" | "record";
 const TABS: { key: TabKey; label: string }[] = [
@@ -73,34 +74,16 @@ const curNote = computed(() => {
   if (st !== "running" && st !== "stopping") return "";
   return run.value?.details?.progress?.note || "";
 });
-/** 日志文件大小展示 */
-const fmtSize = (n: number): string =>
-  n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`;
-
-/** 日志 tab 分节：group → 中文标题（未知子目录名兜底），按固定序排 */
-const GROUP_LABELS: Record<string, string> = {
-  logs: "场景执行日志（subprocess stdout/stderr）",
-  junit: "junit 报告（评估留档）",
-  results: "用例原始留痕（jsonl）",
-  root: "运行状态/根目录产物",
-};
-const logsGroups = computed<{ key: string; label: string; files: RunLogFile[] }[]>(() => {
-  const byKey = new Map<string, RunLogFile[]>();
-  for (const f of runLogs.value?.items || []) {
-    const g = f.group || "logs";
-    const bucket = byKey.get(g);
-    if (bucket) bucket.push(f);
-    else byKey.set(g, [f]);
-  }
-  const order = ["logs", "junit", "results", "root"];
-  return [...byKey.entries()]
-    .sort((a, b) => {
-      const ia = order.indexOf(a[0]);
-      const ib = order.indexOf(b[0]);
-      return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib) || a[0].localeCompare(b[0]);
-    })
-    .map(([key, files]) => ({ key, label: GROUP_LABELS[key] || `${key}/ 产物`, files }));
-});
+/** 各 tab 说明文案（DetailTabs 尾部 hint） */
+const tabHint = computed(
+  () =>
+    ({
+      summary: "整体统计 + 场景级 pass_rate",
+      cases: "逐用例请求/响应/断言留痕，支持关键词过滤",
+      logs: "work_dir 全产物：执行日志 · junit 报告 · 用例原始留痕 · 运行状态",
+      record: "任务定义快照 + 全部轮次明细（点行切轮）",
+    })[activeTab.value],
+);
 
 async function fetchDetail(keepRound?: number): Promise<void> {
   await ensureLive(); // boot 探活就绪再取数（首次直链进入时探活可能未返回）
@@ -193,11 +176,10 @@ async function loadTabData(force: boolean): Promise<void> {
   }
 }
 
-function switchTab(tab: TabKey): void {
-  if (activeTab.value === tab) return;
-  activeTab.value = tab;
-  if (live.value) void loadTabData(false); // 切 tab 优先吃缓存
-}
+// 切 tab 触发对应数据懒拉（DetailTabs v-model 只改值；优先吃 run_id 缓存）
+watch(activeTab, () => {
+  if (live.value) void loadTabData(false);
+});
 
 function selectRound(n: number): void {
   roundSel.value = n;
@@ -420,28 +402,7 @@ async function onAction(action: "run" | "stop" | "retry" | "delete" | "edit" | "
         </div>
       </section>
 
-      <nav class="ftabs">
-        <button
-          v-for="t in TABS"
-          :key="t.key"
-          class="ftab"
-          :class="{ on: activeTab === t.key }"
-          @click="switchTab(t.key)"
-        >
-          {{ t.label }}
-        </button>
-        <span class="ftabs-sub">
-          {{
-            activeTab === "summary"
-              ? "整体统计 + 场景级 pass_rate"
-              : activeTab === "cases"
-                ? "逐用例请求/响应/断言留痕，支持关键词过滤"
-                : activeTab === "logs"
-                  ? "work_dir 全产物：执行日志 · junit 报告 · 用例原始留痕 · 运行状态"
-                  : "任务定义快照 + 全部轮次明细（点行切轮）"
-          }}
-        </span>
-      </nav>
+      <DetailTabs v-model="activeTab" :tabs="TABS" :hint="tabHint" />
 
       <template v-if="activeTab === 'summary'">
         <section class="stats">
@@ -529,18 +490,7 @@ async function onAction(action: "run" | "stop" | "retry" | "delete" | "edit" | "
             <h3>执行日志与产物</h3>
             <span class="sub">work_dir 一层全产物（单文件超 200KB 留尾部并标注）· 运行中随页面 5s 刷新</span>
           </div>
-          <div style="padding: 10px 14px 14px">
-            <template v-if="logsGroups.length">
-              <template v-for="g in logsGroups" :key="g.key">
-                <div class="sec-title">{{ g.label }}（{{ g.files.length }}）</div>
-                <details v-for="f in g.files" :key="f.path" style="margin-bottom: 6px">
-                  <summary class="mono">{{ f.name }} · {{ fmtSize(f.size) }}</summary>
-                  <pre class="dump mono">{{ f.content }}</pre>
-                </details>
-              </template>
-            </template>
-            <div v-else class="empty">该轮无任何产物存档——通常 fail-fast 在场景启动前（原因见上方「该轮错误」）；旧版本运行无产物同理</div>
-          </div>
+          <RunLogsPanel :logs="runLogs" />
         </section>
       </template>
 
@@ -619,20 +569,6 @@ async function onAction(action: "run" | "stop" | "retry" | "delete" | "edit" | "
 </template>
 
 <style scoped>
-/* 标签栏（对齐 PerfTaskDetailPage 的 ptabs 视觉） */
-.ftabs { display: flex; align-items: center; gap: 8px; margin: 2px 0 14px; }
-.ftab {
-  font-family: inherit; font-size: 13px; font-weight: 500; cursor: pointer; color: var(--tx2);
-  background: transparent; border: 1px solid var(--line); border-radius: 999px;
-  padding: 6px 22px;
-}
-.ftab:hover { color: var(--tx); }
-.ftab.on {
-  color: var(--ac);
-  border-color: color-mix(in srgb, var(--ac) 45%, transparent);
-  background: color-mix(in srgb, var(--ac) 12%, transparent);
-}
-.ftabs-sub { font-size: 11.5px; color: var(--tx3); margin-left: 2px; }
 .live-note { margin: 2px 0 10px; }
 /* 任务头执行历史（前置显眼） */
 .rnd-wrap { display: flex; align-items: center; gap: 6px; margin-right: 4px; }
