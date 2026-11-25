@@ -527,7 +527,8 @@ export interface PerfTimeseries {
     violated_label?: string;
     violated_metric?: string;
     observed?: Record<string, number>;
-    metrics?: Record<string, number>;
+    /** 判据回显：新运行 = 规则列表 [{metric, op, value}]；旧运行 = {指标: 阈值} dict */
+    metrics?: Record<string, number> | { metric: string; op: string; value: number }[];
     levels_run?: number[];
     values?: number[];
   } | null;

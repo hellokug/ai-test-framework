@@ -72,3 +72,17 @@ export const LOWER_IS_BETTER = new Set<string>([
   ),
   "error_rate",
 ]);
+
+/** SLA 熔断规则行（ramp.sla / rate.sla 列表形状的行模型，与阈值判定行同格式
+ * 但无 not/join——多行隐含 AND，全部合规才继续升档） */
+export interface PerfSlaRow {
+  metric: string;
+  op: ">=" | "<";
+  value: string;
+}
+
+export const emptySlaRow = (): PerfSlaRow => ({
+  metric: "",
+  op: "<",
+  value: "",
+});

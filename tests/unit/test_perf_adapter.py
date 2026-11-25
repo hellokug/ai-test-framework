@@ -530,8 +530,9 @@ class TestSlaRamp:
     """SLA 爬坡（ramp.sla / rate.sla）：梯度对象展开 + 逐档熔断执行 + 结论。
 
     语义（owner 2026-11-15 指正）：爬坡给最小/最大/跨度三值自动展开档位，
-    配 SLA（如 ttft_ms ≤ 3000）后逐档收口判定、首次违反即停，报告最大合规
-    并发/QPS——不再手写档位数组、不让超 SLA 的档白跑完整场。"""
+    配 SLA 规则行（如 ttft_ms < 3000；owner 2026-11-25 改低代码列表形状）后
+    逐档收口判定、首次违反即停，报告最大合规并发/QPS——不再手写档位数组、
+    不让超 SLA 的档白跑完整场。"""
 
     @staticmethod
     def _level_summary(tmp_path, concurrency, ttft_ms, number=8):
@@ -564,7 +565,8 @@ class TestSlaRamp:
     @staticmethod
     def _gated_request(work_dir=None, ramp=None):
         perf = {"prompt": "p", "mode": "ramp",
-                "ramp": {"from": 1, "to": 9, "step": 4, "sla": {"ttft_ms": 3000}},
+                "ramp": {"from": 1, "to": 9, "step": 4,
+                         "sla": [{"metric": "ttft_ms", "op": "<", "value": 3000}]},
                 "number": 8}
         if ramp is not None:
             perf["ramp"] = ramp
@@ -591,33 +593,77 @@ class TestSlaRamp:
             {"from": 1, "to": 4, "step": 3, "sla": {"ttft_ms": 3000}},
             name="ramp", integer=True)
         assert levels == [1, 4] and sla == {"ttft_ms": 3000}
+        levels, sla = expand_gradient(
+            {"from": 1, "to": 4, "step": 3,
+             "sla": [{"metric": "ttft_ms", "op": "<", "value": 3000}]},
+            name="ramp", integer=True)
+        assert levels == [1, 4]
+        assert sla == [{"metric": "ttft_ms", "op": "<", "value": 3000}]
 
     def test_sla_verdict_direction(self):
-        """判定方向复用 LOWER_IS_BETTER：时延 ≤ 阈值合规、qps ≥ 阈值合规。"""
-        metrics = {"ttft_ms": 500.0, "qps": 8.0}
-        passed, bad = sla_verdict(metrics, {"ttft_ms": 3000, "qps": 5})
+        """显式 op 判定（与 tools.metric_thresholds 同语义）：等于边界按 op 区分。"""
+        rules = [{"metric": "ttft_ms", "op": "<", "value": 3000},
+                 {"metric": "qps", "op": ">=", "value": 5}]
+        passed, bad = sla_verdict({"ttft_ms": 500.0, "qps": 8.0}, rules)
         assert passed is True and bad is None
-        passed, bad = sla_verdict(metrics, {"ttft_ms": 3000, "qps": 10})
+        passed, bad = sla_verdict({"ttft_ms": 500.0, "qps": 4.0}, rules)
         assert passed is False and bad == "qps"
+        # 等于边界：op 精确区分 ≥ 与 <
+        passed, _ = sla_verdict({"ttft_ms": 3000.0},
+                                [{"metric": "ttft_ms", "op": "<", "value": 3000}])
+        assert passed is False
+        passed, _ = sla_verdict({"ttft_ms": 3000.0},
+                                [{"metric": "ttft_ms", "op": ">=", "value": 3000}])
+        assert passed is True
         # 缺值指标不判定（宁缺毋错）
-        passed, bad = sla_verdict({"error_rate": None}, {"tpot_p95_ms": 100})
+        passed, bad = sla_verdict({"error_rate": None},
+                                  [{"metric": "tpot_p95_ms", "op": "<", "value": 100}])
         assert passed is True and bad is None
 
     def test_sla_validation(self):
-        """SLA 白名单/正数阈值校验；locust 配置即拒绝。"""
+        """SLA 白名单/op 枚举/正数阈值校验（列表形状与旧 dict 兼容路径同口径）；
+        locust 配置即拒绝。"""
+        with pytest.raises(ValueError, match="未知指标"):
+            PerfAdapter().build_config(make_request(perf={
+                "prompt": "p", "mode": "ramp",
+                "ramp": {"from": 1, "to": 4, "step": 3,
+                         "sla": [{"metric": "nope", "op": "<", "value": 1}]}}))
         with pytest.raises(ValueError, match="未知指标"):
             PerfAdapter().build_config(make_request(perf={
                 "prompt": "p", "mode": "ramp",
                 "ramp": {"from": 1, "to": 4, "step": 3, "sla": {"nope": 1}}}))
+        with pytest.raises(ValueError, match="op 须为"):
+            PerfAdapter().build_config(make_request(perf={
+                "prompt": "p", "mode": "ramp",
+                "ramp": {"from": 1, "to": 4, "step": 3,
+                         "sla": [{"metric": "ttft_ms", "op": "==", "value": 1}]}}))
+        with pytest.raises(ValueError, match="正数"):
+            PerfAdapter().build_config(make_request(perf={
+                "prompt": "p", "mode": "ramp",
+                "ramp": {"from": 1, "to": 4, "step": 3,
+                         "sla": [{"metric": "ttft_ms", "op": "<", "value": 0}]}}))
         with pytest.raises(ValueError, match="正数"):
             PerfAdapter().build_config(make_request(perf={
                 "prompt": "p", "mode": "ramp",
                 "ramp": {"from": 1, "to": 4, "step": 3, "sla": {"ttft_ms": 0}}}))
+        with pytest.raises(ValueError, match="非空数组"):
+            PerfAdapter().build_config(make_request(perf={
+                "prompt": "p", "mode": "ramp",
+                "ramp": {"from": 1, "to": 4, "step": 3, "sla": "ttft<3000"}}))
         with pytest.raises(ValueError, match="evalscope-perf"):
             LocustAdapter().build_config(make_request(perf={
                 "prompt": "p", "mode": "ramp",
                 "ramp": {"from": 1, "to": 4, "step": 3, "sla": {"ttft_ms": 3000}},
                 "duration": 60}))
+
+    def test_sla_legacy_dict_normalized(self):
+        """旧 {指标: 阈值} dict → 方向表推断转规则列表（向后兼容已存任务）。"""
+        cfg = PerfAdapter().build_config(make_request(perf={
+            "prompt": "p", "mode": "ramp",
+            "ramp": {"from": 1, "to": 9, "step": 4,
+                     "sla": {"qps": 5, "ttft_ms": 3000}}}))
+        assert cfg["sla"] == [{"metric": "qps", "op": ">=", "value": 5.0},
+                              {"metric": "ttft_ms", "op": "<", "value": 3000.0}]
 
     def test_sla_probe_mutex(self):
         """ramp.sla 与 mode=probe 互斥（probe 自带 sla 判据，两处配置必歧义）。"""
@@ -631,10 +677,12 @@ class TestSlaRamp:
         """SLA 爬坡 → levels 每档单值梯度独立拼参；时长均分与 number 对齐不变。"""
         cfg = PerfAdapter().build_config(make_request(perf={
             "prompt": "p", "mode": "ramp",
-            "ramp": {"from": 1, "to": 9, "step": 4, "sla": {"ttft_ms": 3000}},
+            "ramp": {"from": 1, "to": 9, "step": 4,
+                     "sla": [{"metric": "ttft_ms", "op": "<", "value": 3000}]},
             "duration": 30, "number": 5}))
         assert cfg["args"] is None and len(cfg["levels"]) == 3
-        assert cfg["sla"] == {"ttft_ms": 3000} and cfg["sla_values"] == [1, 5, 9]
+        assert cfg["sla"] == [{"metric": "ttft_ms", "op": "<", "value": 3000.0}]
+        assert cfg["sla_values"] == [1, 5, 9]
         for i, value in enumerate((1, 5, 9)):
             args = cfg["levels"][i]
             j = args.index("--parallel")
@@ -647,7 +695,8 @@ class TestSlaRamp:
         """QPS 开环 SLA 爬坡：rate 对象 + sla → 单值 --rate 档位。"""
         cfg = PerfAdapter().build_config(make_request(perf={
             "prompt": "p",
-            "rate": {"from": 2, "to": 4, "step": 2, "sla": {"ttft_p95_ms": 800}},
+            "rate": {"from": 2, "to": 4, "step": 2,
+                     "sla": [{"metric": "ttft_p95_ms", "op": "<", "value": 800}]},
             "level_duration": 20, "number": 30}))
         assert cfg["open_loop"] is True and cfg["sla_values"] == [2.0, 4.0]
         assert len(cfg["levels"]) == 2
@@ -657,8 +706,8 @@ class TestSlaRamp:
 
     def test_exec_gated_stops_on_violation(self, tmp_path, monkeypatch):
         """档 2 违反 SLA → 档 3 不再发起；结论 violated + 最大合规 = 档 1。"""
-        self._level_summary(tmp_path, 1, 500.0)      # 合规（≤ 3000）
-        self._level_summary(tmp_path, 5, 5000.0)     # 违反（> 3000）
+        self._level_summary(tmp_path, 1, 500.0)      # 合规（< 3000）
+        self._level_summary(tmp_path, 5, 5000.0)     # 违反（≥ 3000）
         launches: list[list[str]] = []
         self._stub_gated(monkeypatch, tmp_path, launches)
         cfg = PerfAdapter().build_config(self._gated_request(tmp_path))
@@ -666,6 +715,7 @@ class TestSlaRamp:
         assert len(launches) == 2                    # 档 3（c9）未发起
         sla = outcome["sla"]
         assert sla["verdict"] == "violated"
+        assert sla["metrics"] == [{"metric": "ttft_ms", "op": "<", "value": 3000.0}]
         assert sla["violated_label"] == "perf:c5"
         assert sla["violated_metric"] == "ttft_ms"
         assert sla["observed"] == {"ttft_ms": pytest.approx(5000.0)}

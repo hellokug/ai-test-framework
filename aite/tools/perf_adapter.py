@@ -40,9 +40,10 @@ TTFT/TPOT/ITL/吞吐原生分档），aite 负责编排与统一入库——不�
 ``{from, to, step}`` = 自动展开梯度（开环 ``--rate`` sweep，等价 ramp 的 QPS
 版）；配 ``rate.sla`` 后同样逐档熔断。
 
-**SLA 爬坡自动停止**（``ramp.sla`` / ``rate.sla``，``{指标: 阈值}``，指标 ∈
+**SLA 爬坡自动停止**（``ramp.sla`` / ``rate.sla``，``[{metric, op, value}]``
+规则列表（多行隐含 AND，兼容旧 ``{指标: 阈值}`` dict），指标 ∈
 ``LEVEL_SLA_METRICS``）：配置后整场改为**逐档独立起子进程**，每档收口即读
-档级 summary/db 判定 SLA（方向复用 LOWER_IS_BETTER：≤ 阈值合规，qps 等反之），
+档级 summary/db 按显式 op 判定 SLA（等于边界按 op 精确区分），
 **首次违反即停**——不再升档，结论（``perf.sla`` / ``timeseries.sla``）报告
 最大合规并发/QPS：``verdict`` ∈ violated（违反档 + 观测值）/ all_passed
 （全档合规，最大 = 末档）/ stopped（人工停止或预算截断，最大 = 最后完成档）。
@@ -1008,12 +1009,16 @@ class PerfAdapter(ToolAdapter):
                 state["levels_run"].append(label)
                 passed, bad, observed = self._sla_check(cfg, label)
                 if not passed:
+                    rule = next((r for r in cfg["sla"]
+                                 if r["metric"] == bad), None)
+                    # RISK: rule 缺失（判据非归一化规则列表）时 thr 兜底 "?"——仅日志降级，不中断逐档执行
+                    thr = f"{rule['op']} {rule['value']:g}" if rule else "?"
                     state.update(verdict="violated", violated_label=label,
                                  violated_metric=bad, observed=observed)
                     self._log_marker(log_path,
                                      f"SLA GATE STOP — {label} violates "
                                      f"{bad}={observed.get(bad)} "
-                                     f"(阈值 {cfg['sla'][bad]})")
+                                     f"(阈值 {thr})")
                     break
                 state["max_compliant"] = cfg["sla_values"][index]
                 state["max_compliant_label"] = label
@@ -1033,7 +1038,7 @@ class PerfAdapter(ToolAdapter):
     def _sla_state(cfg: dict) -> dict:
         """SLA 结论骨架（运行中逐步填充；终值语义见模块 docstring SLA 段）。"""
         return {
-            "metrics": dict(cfg["sla"]),   # {指标: 阈值} 判据回显
+            "metrics": [dict(r) for r in cfg["sla"]],   # 判据回显（规则列表；旧运行是 {指标: 阈值} dict）
             "axis": "rate" if cfg["open_loop"] else "parallel",
             "values": list(cfg["sla_values"]),   # 计划梯度全档（未跑完的说明口径）
             "verdict": "running",
@@ -1077,7 +1082,8 @@ class PerfAdapter(ToolAdapter):
             raise RuntimeError(f"SLA 爬坡档 {label} 无压测产出"
                                "（summary 与 db 均缺失），查看 logs/perf.log")
         metrics, _total = _level_metrics(items)
-        observed = {name: metrics.get(name) for name in cfg["sla"]}
+        observed = {name: metrics.get(name)
+                    for name in dict.fromkeys(r["metric"] for r in cfg["sla"])}
         passed, bad = sla_verdict(metrics, cfg["sla"])
         return passed, bad, observed
 

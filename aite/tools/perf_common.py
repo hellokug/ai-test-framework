@@ -4,7 +4,7 @@ load：dataset / prompt / synthetic 三选一；mode：baseline / ramp / soak（
 evalscope-perf 特有，由 allow_probe 控制）；duration：整场总时长与 level_duration
 每档秒数二选一（probe+duration → 看门狗语义仅 perf 使用）；梯度：ramp（并发）
 与 rate（QPS 开环）统一 {from, to, step} 展开，sla 键随载体（ramp.sla /
-rate.sla，{指标: 阈值}）驱动逐档熔断。
+rate.sla，[{metric, op, value}] 规则列表，兼容旧 {指标: 阈值} dict）驱动逐档熔断。
 两适配器共用同一套错误文案、校验口径、阈值方向（LOWER_IS_BETTER）、指标行
 发射（append_metric_rows）与时序落盘（write_timeseries）——任何一处出现第二
 份副本即漂移温床（教训：_LOWER_IS_BETTER 双份定义曾致 evalscope 的
@@ -36,7 +36,8 @@ LOWER_IS_BETTER = frozenset(
        for tier in LATENCY_TIERS}
     | {"error_rate"})
 # SLA 爬坡可判指标 = 档级指标行的键全集（_SUMMARY_METRICS + latency_avg + 分位
-# 档 + max 档 + error_rate）；方向复用 LOWER_IS_BETTER，不另设第二份方向表。
+# 档 + max 档 + error_rate）；方向随规则显式 op（旧 {指标: 阈值} dict 兼容路径
+# 才复用 LOWER_IS_BETTER 推断），前端可选清单副本见 vue-app perfMetrics.ts。
 LEVEL_SLA_METRICS = frozenset({
     "ttft_ms", "tpot_ms", "itl_ms", "latency_avg_ms", "error_rate",
     "qps", "output_tps", "avg_input_tokens", "avg_output_tokens",
@@ -85,7 +86,10 @@ def expand_gradient(spec: dict, *, name: str, integer: bool) -> tuple[list, dict
               for i in range(n + 1)]
     if levels[-1] != stop:
         levels.append(stop)
-    return levels, dict(spec.get("sla") or {})
+    raw_sla = spec.get("sla")
+    sla = (dict(raw_sla) if isinstance(raw_sla, dict)
+           else list(raw_sla) if isinstance(raw_sla, list) else {})
+    return levels, sla
 
 
 def expand_ramp(ramp: dict) -> list[int]:
@@ -94,54 +98,85 @@ def expand_ramp(ramp: dict) -> list[int]:
     return levels
 
 
-def resolve_sla(cfg: dict, *, allow: bool) -> dict:
-    """爬坡 SLA（ramp.sla / rate.sla，{指标: 阈值}）→ 校验后的副本（空 = 未配）。
+def _positive_finite(value) -> bool:
+    """SLA 阈值合法：有限正数（bool 排除；NaN/±Inf 比较为 False 一并拒绝）。"""
+    return (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and 0 < value < float("inf"))
 
-    判定方向复用 LOWER_IS_BETTER（≤ 阈值合规），其余 ≥（如 qps ≥ 10）；
-    配置后压测逐档收口判定、首次违反即停（不再升档）并报告最大合规档。
+
+def resolve_sla(cfg: dict, *, allow: bool) -> list[dict]:
+    """爬坡 SLA（ramp.sla / rate.sla）→ 归一化判据规则列表（空 = 未配）。
+
+    新形状 [{metric, op, value}]（低代码行，与 tools.metric_thresholds 同构：
+    op ∈ RULE_OPS，多行隐含 AND——全部合规才继续升档）；兼容旧 {指标: 阈值}
+    dict（方向按 LOWER_IS_BETTER 推断：≤ 阈值合规，其余 ≥）。配置后压测逐档
+    收口判定、首次违反即停（不再升档）并报告最大合规档。
     allow=False（无逐档熔断能力的引擎）配了即报错——错误显式化，不静默忽略。
     """
-    sla: dict = {}
+    raw: Any = None
     for key in ("ramp", "rate"):
         carrier = cfg.get(key)
         if isinstance(carrier, dict) and carrier.get("sla") is not None:
-            if sla:
+            if raw is not None:
                 raise ValueError("perf.ramp.sla 与 perf.rate.sla 只能配一处"
                                  "（两载体互斥，正常不会同时出现）")
-            sla = carrier["sla"]
-    if not sla:
-        return {}
+            raw = carrier["sla"]
+    if not raw:
+        return []
     if not allow:
         raise ValueError("SLA 爬坡自动停止仅 evalscope-perf 引擎支持"
                          "（需逐档起压、档间收口判定）；locust 如需摸高请分档"
                          "建多次任务，或移除 sla 配置")
-    if not isinstance(sla, dict) or not sla:
-        raise ValueError("perf.sla 须为 {指标: 阈值} 非空对象")
-    unknown = set(sla) - LEVEL_SLA_METRICS
-    if unknown:
-        raise ValueError(f"SLA 未知指标 {sorted(unknown)}"
-                         f"（可用: {sorted(LEVEL_SLA_METRICS)}）")
-    for v in sla.values():
-        if not isinstance(v, (int, float)) or isinstance(v, bool) or v <= 0:
-            raise ValueError("SLA 阈值须为正数（指标上限/下限）")
-    return dict(sla)
+    if isinstance(raw, dict):   # 旧 {指标: 阈值} → 方向表推断转规则列表
+        unknown = set(raw) - LEVEL_SLA_METRICS
+        if unknown:
+            raise ValueError(f"SLA 未知指标 {sorted(unknown)}"
+                             f"（可用: {sorted(LEVEL_SLA_METRICS)}）")
+        for v in raw.values():
+            if not _positive_finite(v):
+                raise ValueError("SLA 阈值须为正数（指标上限/下限）")
+        return [{"metric": k, "op": "<" if k in LOWER_IS_BETTER else ">=",
+                 "value": float(v)} for k, v in raw.items()]
+    if not isinstance(raw, list) or not raw:
+        raise ValueError("perf.sla 须为 [{metric, op, value}] 非空数组"
+                         "（或兼容旧 {指标: 阈值} 对象）")
+    rules: list[dict] = []
+    for i, item in enumerate(raw, 1):
+        if not isinstance(item, dict):
+            raise ValueError(f"SLA 规则第 {i} 条须为对象")
+        metric = str(item.get("metric") or "").strip()
+        if not metric:
+            raise ValueError(f"SLA 规则第 {i} 条缺 metric（指标名）")
+        if metric not in LEVEL_SLA_METRICS:
+            raise ValueError(f"SLA 规则第 {i} 条未知指标 {metric!r}"
+                             f"（可用: {sorted(LEVEL_SLA_METRICS)}）")
+        op = item.get("op")
+        if op not in RULE_OPS:
+            raise ValueError(f"SLA 规则第 {i} 条（{metric}）op 须为 "
+                             f"{' / '.join(RULE_OPS)}，得到 {op!r}")
+        if not _positive_finite(item.get("value")):
+            raise ValueError(f"SLA 规则第 {i} 条（{metric}）value 须为正数")
+        rules.append({"metric": metric, "op": op,
+                      "value": float(item["value"])})
+    return rules
 
 
-def sla_verdict(metrics: dict, sla: dict) -> tuple[bool, str | None]:
-    """档级指标 × SLA → (是否全部合规, 首个违反指标)。
+def sla_verdict(metrics: dict, rules: list[dict]) -> tuple[bool, str | None]:
+    """档级指标 × SLA 规则组 → (是否全部合规, 首个违反指标)。
 
-    方向按 LOWER_IS_BETTER（≤ 阈值合规），其余 ≥；该指标本档未产出（None）
-    不判定——宁缺毋错，不让缺数据误触发熔断。
+    逐条 cond = observed OP value（等于边界按 op 精确区分 ≥ 与 <，与
+    tools.metric_thresholds 同语义）；该指标本档未产出（None）不判定——
+    宁缺毋错，不让缺数据误触发熔断。
     """
     violated = None
-    for name, thr in sla.items():
-        value = metrics.get(name)
+    for rule in rules:
+        value = metrics.get(rule["metric"])
         if value is None:
             continue
-        ok = (float(value) <= float(thr) if name in LOWER_IS_BETTER
-              else float(value) >= float(thr))
+        ok = (float(value) >= rule["value"] if rule["op"] == ">="
+              else float(value) < rule["value"])
         if not ok and violated is None:
-            violated = name
+            violated = rule["metric"]
     return violated is None, violated
 
 

@@ -147,4 +147,50 @@ describe("PerfFormDrawer 挂载（v2 五分区）", () => {
     await flushPromises();
     expect(mockPerf.patchTask).not.toHaveBeenCalled();
   });
+
+  it("爬坡 SLA 规则行：列表形状回填 + 编译进 spec.perf.ramp.sla（多行 AND）", async () => {
+    const w = await newDrawer({
+      mode: "edit",
+      task: mkTask({
+        perf: {
+          dataset: "场景A",
+          ramp: {
+            from: 1, to: 9, step: 4,
+            sla: [
+              { metric: "ttft_ms", op: "<", value: 3000 },
+              { metric: "qps", op: ">=", value: 5 },
+            ],
+          },
+        },
+      }),
+    });
+    const metricInputs = w.findAll("input[list]");
+    // DOM 顺序：压力分区 SLA 两行在前，阈值判定两行在后
+    expect(metricInputs.length).toBe(4);
+    expect((metricInputs[0].element as HTMLInputElement).value).toBe("ttft_ms");
+    expect((metricInputs[1].element as HTMLInputElement).value).toBe("qps");
+    await w.findAll("button").find((b) => b.text() === "保存配置")!.trigger("click");
+    await flushPromises();
+    expect(mockPerf.patchTask).toHaveBeenCalledTimes(1);
+    const [, body] = mockPerf.patchTask.mock.calls[0] as unknown as [string, { spec: Record<string, any> }];
+    expect(body.spec.perf.ramp.sla).toEqual([
+      { metric: "ttft_ms", op: "<", value: 3000 },
+      { metric: "qps", op: ">=", value: 5 },
+    ]);
+  });
+
+  it("爬坡 SLA 旧 dict 回填：方向表副本推断 op 转规则行", async () => {
+    const w = await newDrawer({
+      mode: "edit",
+      task: mkTask({
+        perf: { ramp: { from: 1, to: 4, step: 3, sla: { ttft_ms: 3000, qps: 5 } } },
+      }),
+    });
+    const metricInputs = w.findAll("input[list]");
+    expect((metricInputs[0].element as HTMLInputElement).value).toBe("ttft_ms");
+    expect((metricInputs[1].element as HTMLInputElement).value).toBe("qps");
+    const ops = w.findAll("select").map((s) => (s.element as HTMLSelectElement).value);
+    expect(ops).toContain("<");   // ttft_ms → LOWER_IS_BETTER → ＜
+    expect(ops).toContain(">=");  // qps → ≥
+  });
 });

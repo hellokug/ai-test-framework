@@ -368,12 +368,19 @@ const gradText = computed(() => {
 });
 const slaPairs = computed(() => {
   const p = (task.value?.spec?.perf || {}) as Record<string, unknown>;
-  const slaObj =
-    ((p.probe as Record<string, unknown>)?.sla as Record<string, unknown>) ||
-    ((p.ramp as Record<string, unknown>)?.sla as Record<string, unknown>) ||
-    (((p.rate && typeof p.rate === "object" ? p.rate : {}) as Record<string, unknown>).sla as Record<string, unknown>) ||
+  const sla =
+    ((p.probe as Record<string, unknown>)?.sla as unknown) ||
+    ((p.ramp as Record<string, unknown>)?.sla as unknown) ||
+    (((p.rate && typeof p.rate === "object" ? p.rate : {}) as Record<string, unknown>).sla as unknown) ||
     {};
-  const e = Object.entries(slaObj)[0];
+  // RISK: 双形状兼容靠 Array.isArray 判别——形状由后端 resolve_sla 归一化保证，混入半结构数据会渲染 [object Object]
+  if (Array.isArray(sla)) {
+    const parts = (sla as Record<string, unknown>[]).map(
+      (r) => `${r?.metric}${r?.op === ">=" ? "≥" : "＜"}${r?.value}`,
+    );
+    return parts.length ? parts.join(" · ") : "无 SLA";
+  }
+  const e = Object.entries((sla || {}) as Record<string, unknown>)[0];
   return e ? `${e[0]} ≤ ${e[1]}` : "无 SLA";
 });
 /** 时长口径（运行态迷你卡 + 执行记录任务信息共用） */
@@ -385,6 +392,15 @@ const durText = computed(() => {
 });
 const slaInfoTyped = computed(() => (slaInfo.value ? (slaInfo.value as NonNullable<PerfTimeseries["sla"]>) : null));
 const stopInfoTyped = computed(() => (stopInfo.value ? (stopInfo.value as NonNullable<PerfTimeseries["stop"]>) : null));
+/** SLA 判据回显（新运行 = 规则列表 [{metric, op, value}]；旧运行 = {指标: 阈值} dict） */
+const slaCriteriaText = computed(() => {
+  const m = slaInfoTyped.value?.metrics;
+  if (!m) return "—";
+  if (Array.isArray(m)) {
+    return m.map((r) => `${r.metric}${r.op === ">=" ? "≥" : "＜"}${r.value}`).join(" · ") || "—";
+  }
+  return Object.entries(m as Record<string, number>).map(([k, v]) => `${k}≤${v}`).join(" · ") || "—";
+});
 
 /* ---------------- 整体统计（仅端到端）与精简统计表（结果统计 tab） ---------------- */
 
@@ -486,7 +502,7 @@ const fmtNum = (v: number): string => (Number.isInteger(v) ? String(v) : v.toFix
           <div class="card-head">
             <h3>SLA 爬坡结论</h3>
             <span class="sub">{{ slaInfoTyped.verdict === "violated" ? "已违反：首次违反档起熔断" : "全部档位合规" }}</span>
-            <span class="tag mono">{{ Object.entries(slaInfoTyped.metrics || {}).map(([k, v]) => `${k}≤${v}`).join(" · ") || "—" }}</span>
+            <span class="tag mono">{{ slaCriteriaText }}</span>
           </div>
           <div class="mini-stats">
             <div class="mstat ac"><b>{{ slaInfoTyped.max_compliant ?? "—" }}{{ slaInfoTyped.axis === "rate" ? " req/s" : " 并发" }}</b><span>最大合规{{ slaInfoTyped.axis === "rate" ? "QPS" : "并发" }}</span></div>

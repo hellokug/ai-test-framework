@@ -214,7 +214,9 @@ tests/integration/test_accuracy_assets_api.py -q`；功能资产层 →
   `web-ui/vue-app/src/components/PerfFormDrawer.vue`（基础含版本→`spec.version` +
   「＋ 新版本」就地创建；数据集=个人数据集/固定输出两类 chips；扩展参数行式+custom_json
   兜底；压力行式枚举走筛选框；阈值判定低代码规则行 [!]/指标 datalist/op/值/行间连接符，
-  连接符 select 在下行行首绑上一行 join）+ 指标清单与规则行模型
+  连接符 select 在下行行首绑上一行 join；爬坡 SLA 判据行同格式但无 not/join、多行隐含
+  AND → `ramp.sla`/`rate.sla` 列表形状，后端 perf_common.resolve_sla 兼容旧
+  {指标: 阈值} dict 回填，PerfTaskDetailPage 渲染双形状兼容）+ 指标清单与规则行模型
   `src/utils/perfMetrics.ts`（LOWER_IS_BETTER 前端副本——与后端 perf_common 漂移会
   把旧 dict 回填方向搞反，改任一侧搜另一侧同步）→ spec 形状 types.ts
   `PerfThresholdRule` → 后端解析 `aite/tools/__init__.py` parse_tool_suite（

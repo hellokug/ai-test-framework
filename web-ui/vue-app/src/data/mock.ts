@@ -612,7 +612,7 @@ export function mockOnlineDatasets() {
 function buildPerfTasks(): Task[] {
   const modes: { m: string; perf: Record<string, unknown> }[] = [
     { m: "baseline", perf: { baseline: { parallel: 8 }, duration: 120, warmup_num: 4 } },
-    { m: "ramp", perf: { ramp: { from: 1, to: 16, step: 5, sla: { ttft_p95_ms: 1500 } }, level_duration: 30 } },
+    { m: "ramp", perf: { ramp: { from: 1, to: 16, step: 5, sla: [{ metric: "ttft_p95_ms", op: "<", value: 1500 }] }, level_duration: 30 } },
     { m: "soak", perf: { soak: { parallel: 4 }, duration: 600 } },
     { m: "probe", perf: { probe: { max_parallel: 32, sla: { ttft_p95_ms: 2000 }, from: 4, runs: 2 }, duration: 900 } },
   ];

@@ -15,6 +15,8 @@ import {
   LOWER_IS_BETTER,
   PERF_METRICS,
   emptyRuleRow,
+  emptySlaRow,
+  type PerfSlaRow,
   type PerfThresholdRuleRow,
 } from "../utils/perfMetrics";
 import type { ModelSource, PerfDataset, PerfThresholdRule, Task, TaskSpec, TargetSpec } from "../types";
@@ -76,6 +78,8 @@ const form = reactive({
   gradAxis: "parallel" as "parallel" | "rate",
   slaMetric: "",
   slaValue: "",
+  // 爬坡/QPS 爬坡的 SLA 判据规则行（probe 摸高仍用上面的 slaMetric/slaValue 上限对）
+  slaRows: [emptySlaRow()] as PerfSlaRow[],
   levelDuration: "",
   probeFrom: "",
   probeRuns: "",
@@ -129,6 +133,22 @@ function compileRules(): PerfThresholdRule[] {
     if (r.not) rule.not = true;
     if (idx < form.ruleRows.length - 1) rule.join = r.join;
     out.push(rule);
+  });
+  return out;
+}
+
+/** SLA 规则行 → spec 列表形状（后端 aite/tools/perf_common.resolve_sla 同构
+ * 校验前置）；多行隐含 AND——全部合规才继续升档；全空行 = 不配（跑满全部档） */
+function compileSla(): PerfThresholdRule[] {
+  const out: PerfThresholdRule[] = [];
+  form.slaRows.forEach((r, idx) => {
+    const metric = r.metric.trim();
+    const raw = r.value.trim();
+    if (!metric && !raw) return; // 空行跳过
+    if (!metric || !raw) throw new Error(`SLA 规则第 ${idx + 1} 行：指标与阈值需成对填写（不配请整行留空）`);
+    const value = Number(raw);
+    if (Number.isNaN(value) || value <= 0) throw new Error(`SLA 规则第 ${idx + 1} 行阈值须为正数：${raw}`);
+    out.push({ metric, op: r.op, value });
   });
   return out;
 }
@@ -216,9 +236,8 @@ function collectSpec(): { spec: TaskSpec; name: string } {
     }
     if (to < from) throw new Error(`ramp 最大${unit}（to）须 ≥ 最小值（from）`);
     const grad: Record<string, unknown> = { from, to, step };
-    const slaV = num(form.slaValue, "SLA 阈值", { int: false, min: 0, exclusive: true });
-    if (form.slaMetric && slaV !== undefined) grad.sla = { [form.slaMetric]: slaV };
-    else if (form.slaMetric || slaV !== undefined) throw new Error("SLA 判据需要 指标 与 阈值 成对填写（不配请留空跑满全部档）");
+    const sla = compileSla();
+    if (sla.length) grad.sla = sla;
     perf[qps ? "rate" : "ramp"] = grad;
     const per = num(form.levelDuration, "level_duration", { min: 1 });
     if (per !== undefined) perf.level_duration = per;
@@ -331,11 +350,21 @@ function fillSpec(t: Task): void {
     form.gradFrom = str(carrier.from);
     form.gradTo = str(carrier.to);
     form.gradStep = str(carrier.step);
-    const sla = Object.entries((carrier.sla || {}) as Record<string, unknown>)[0];
-    if (sla) {
-      form.slaMetric = String(sla[0]);
-      form.slaValue = String(sla[1]);
-    }
+    // SLA 规则行回填：列表形状直转；旧 {指标: 阈值} dict 按方向表副本推断 op
+    const rawSla = carrier.sla as unknown;
+    form.slaRows = Array.isArray(rawSla)
+      ? (rawSla as PerfThresholdRule[]).map((r) => ({
+          metric: String(r?.metric ?? ""),
+          op: r?.op === ">=" ? (">=" as const) : ("<" as const),
+          value: String(r?.value ?? ""),
+        }))
+      : rawSla && typeof rawSla === "object"
+        ? Object.entries(rawSla as Record<string, number>).map(([k, v]) => ({
+            metric: k,
+            op: LOWER_IS_BETTER.has(k) ? ("<" as const) : (">=" as const),
+            value: String(v),
+          }))
+        : [emptySlaRow()];
     form.levelDuration = str(p.level_duration ?? p.duration);
   } else {
     const probe = (p.probe || {}) as Record<string, unknown>;
@@ -634,13 +663,23 @@ async function submit(runAfter = true): Promise<void> {
               <span class="p-label">每档跨度<i class="req">*</i><i class="q" title="档位自动展开：from 起、每档加 step，直到 to">?</i></span>
               <input v-model="form.gradStep" class="in" style="max-width: 220px" />
             </div>
-            <div class="p-row">
-              <span class="p-label">SLA 指标<i class="q" title="逐档收口判定，首次违反即停（不再升档）；可选常用指标或手填">?</i></span>
-              <input v-model="form.slaMetric" class="in mono" list="perf-metric-opts" placeholder="选择或手填，如 ttft_p95_ms" style="max-width: 300px" />
+            <div v-for="(r, i) in form.slaRows" :key="i" class="p-row" style="gap: 8px; flex-wrap: wrap; align-items: center">
+              <span class="p-label" style="min-width: 88px">
+                <template v-if="i > 0">且</template>
+                <template v-else>SLA 判据<i class="q" title="逐档收口判定，首次违反即停（不再升档）；多行 AND——全部合规才继续升档；不配则跑满全部档位">?</i></template>
+              </span>
+              <input v-model="r.metric" class="in mono" list="perf-metric-opts" placeholder="指标（如 ttft_p95_ms）" style="width: 200px" />
+              <select v-model="r.op" class="in" style="width: 132px">
+                <option value=">=">≥（大于等于）</option>
+                <option value="<">＜（小于）</option>
+              </select>
+              <input v-model="r.value" class="in" placeholder="阈值" style="width: 120px" />
+              <span class="op" title="删除该行" style="cursor: pointer" @click="form.slaRows.splice(i, 1)">✕</span>
             </div>
             <div class="p-row">
-              <span class="p-label">SLA 阈值<i class="q" title="与 SLA 指标成对填写；不配则跑满全部档位">?</i></span>
-              <input v-model="form.slaValue" class="in" placeholder="逐档熔断（成对填写）" style="max-width: 220px" />
+              <span class="p-label"></span>
+              <button class="btn sm" type="button" @click="form.slaRows.push(emptySlaRow())">＋ 添加指标</button>
+              <span class="hint" style="font-size: 11px; color: var(--tx3)">逐档熔断 · 多行 AND · 留空跑满全部档</span>
             </div>
             <div class="p-row">
               <span class="p-label">每档时长（秒）</span>
