@@ -114,6 +114,7 @@ from aite.tools.base import (
 from aite.tools.perf_common import (
     DEFAULT_TIMEOUT,
     DURATION_DRIVEN_NUMBER_CAP,
+    LOWER_IS_BETTER,
     append_metric_rows,
     attach_threshold_verdict,
     dataset_output_tokens,
@@ -590,6 +591,14 @@ def _group_summaries(output_dir: Path) -> tuple[
         except ValueError:
             logger.warning("跳过损坏/截断的压测产出 %s", summary_path)
             continue
+        # 上游版本键名兼容：新版 evalscope 均值档改名 Avg <指标>（旧名映射不到
+        # 即 ttft/tpot/itl_ms 均值档整族缺失，test3 统计表实踩）——按旧名回填
+        # 别名，下游 _SUMMARY_METRICS 单映射不变
+        for new_key, old_key in (("Avg TTFT (ms)", "TTFT (ms)"),
+                                 ("Avg TPOT (ms)", "TPOT (ms)"),
+                                 ("Avg ITL (ms)", "ITL (ms)")):
+            if old_key not in data and new_key in data:
+                data[old_key] = data[new_key]
         pct_rows: dict[str, dict] = {}
         pct_path = summary_path.parent / "benchmark_percentile.json"
         if pct_path.is_file():
@@ -1245,7 +1254,7 @@ class PerfAdapter(ToolAdapter):
         grouped, partial_labels = _group_summaries(Path(cfg["output_dir"]))
         bucket = _resolve_bucket(cfg)
         timeseries: dict = {"engine": self.name, "run_name": req.run_name,
-                            "bucket_seconds": bucket, "version": 2,
+                            "bucket_seconds": bucket, "version": 3,
                             "series": [], "combined": [], "errors": []}
         # 各档 db 共用 perf 进程时钟（同源相对秒）——换算 epoch 基准后点即可
         # 映射墙钟；combined 用同源原值直接拼接（天然连续，无近似偏移）
@@ -1328,15 +1337,51 @@ class PerfAdapter(ToolAdapter):
         }]
 
 
-def rebuild_timeseries(work_dir: Path, bucket: float) -> dict | None:
-    """旧版 timeseries.json 自愈重建：用原始产物补响应码/缓存命中率键。
+def _merge_missing_means(old_summaries: list[dict], grouped: dict) -> list[dict]:
+    """老运行 summaries 补缺失均值档（v3 自愈）：新版引擎摘要键改名
+    （``Avg <指标> (ms)``），改名前收集的 run 无 ttft/tpot/itl_ms 行——按产物
+    重算逐档均值并合成 overall 行。只增不改：已有 (dataset, metric) 行一律
+    保留（阈值判定原样）；补的行 threshold/passed=None（历史 run 阈值上下文
+    不可恢复，宁缺毋错）。"""
+    existing = {(r.get("dataset"), r.get("metric")) for r in old_summaries}
+    added: list[tuple[str, str, float, int]] = []
+    for label, items in sorted(grouped.items(), key=_level_sort_key):
+        metrics, total = _level_metrics(items)
+        for name in ("ttft_ms", "tpot_ms", "itl_ms"):
+            v = metrics.get(name)
+            if v is not None and (label, name) not in existing:
+                added.append((label, name, float(v), total))
+    if not added:
+        return old_summaries
+    weighted: dict[str, list[float]] = {}   # name → [Σ value·count, Σ count]
+    for _label, name, v, total in added:
+        w = weighted.setdefault(name, [0.0, 0])
+        w[0] += v * total
+        w[1] += total
+    out = list(old_summaries)
+    for name, (vs, cs) in weighted.items():
+        if (None, name) not in existing:
+            out.append({"metric": name, "dataset": None, "value": vs / cs,
+                        "count": int(cs), "threshold": None, "passed": None,
+                        "higher_is_better": name not in LOWER_IS_BETTER})
+    out += [{"metric": name, "dataset": label, "value": v, "count": total,
+             "threshold": None, "passed": None,
+             "higher_is_better": name not in LOWER_IS_BETTER}
+            for label, name, v, total in added]
+    return out
 
-    读路径（web_service.load_run_timeseries）检测到产物无 version=2 标记时调
+
+def rebuild_timeseries(work_dir: Path, bucket: float) -> dict | None:
+    """旧版 timeseries.json 自愈重建：用原始产物补响应码/缓存命中率/均值行。
+
+    读路径（web_service.load_run_timeseries）检测到产物无 version=3 标记时调
     这里：perf_raw 下各档 benchmark_data.db / workload_timeline.json 重算桶级
-    点（resp_ok/cache_hit/resp_codes 补齐），engine/run_name/sla/stop/summaries/
-    errors 原样保留。旧点已带 ts（epoch 墙钟）→ 按序逐点复用（重算只补桶级
+    点（resp_ok/cache_hit/resp_codes 补齐），engine/run_name/sla/stop/load
+    原样保留。旧点已带 ts（epoch 墙钟）→ 按序逐点复用（重算只补桶级
     统计，不重估墙钟）；点数对不上（产物中途变更）则丢弃 ts，前端回退相对轴。
-    产物缺失 / 重算失败 → None（调用方保留旧文件，读路径记忆跳过）。
+    summaries 按 _merge_missing_means 补缺失均值档（v2 产物因上游键改名整族
+    缺失，test3 实踩）。产物缺失 / 重算失败 → None（调用方保留旧文件，读路径
+    记忆跳过）。
     """
     ts_path = work_dir / "timeseries.json"
     try:
@@ -1356,13 +1401,13 @@ def rebuild_timeseries(work_dir: Path, bucket: float) -> dict | None:
                 flat += 1
         data: dict = {
             "engine": old.get("engine"), "run_name": old.get("run_name"),
-            "bucket_seconds": bucket, "version": 2,
+            "bucket_seconds": bucket, "version": 3,
             "series": [{"users": users, "run": 0, "label": label, "points": pts}
                        for label, users, pts, _raw_t0 in level_points],
             "combined": [], "errors": old.get("errors") or [],
             "sla": old.get("sla"), "stop": old.get("stop"),
             "load": old.get("load"),
-            "summaries": old.get("summaries") or [],
+            "summaries": _merge_missing_means(old.get("summaries") or [], grouped),
         }
         for _label, users, points, raw_t0 in level_points:
             for pt in points:   # combined：与 collect 同款拼接（t 重定基全场首秒）

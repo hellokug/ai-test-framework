@@ -1142,6 +1142,18 @@ class TestCollect:
         assert load2["axis"] == "rate" and load2["max_concurrency"] is None
         assert load2["levels"] == ["perf:q20"]
 
+    def test_collect_summary_avg_key_aliases(self, tmp_path):
+        """新版引擎摘要键改名 Avg <指标>（test3 实踩）→ 旧名别名回填，
+        ttft/tpot/itl_ms 均值档照常入库。"""
+        renamed = {("Avg " + k) if k in ("TTFT (ms)", "TPOT (ms)", "ITL (ms)") else k: v
+                   for k, v in SUMMARY.items()}
+        self._write_level(tmp_path, "parallel_4_number_8", renamed, PERCENTILE)
+        result = PerfAdapter().collect(make_request(work_dir=tmp_path))
+        by_metric = {r.metric: r for r in result.rows}
+        assert by_metric["ttft_ms"].value == pytest.approx(5591.59)
+        assert by_metric["tpot_ms"].value == pytest.approx(113.3)
+        assert by_metric["itl_ms"].value == pytest.approx(109.76)
+
     def test_threshold_directions(self, tmp_path):
         """阈值方向：延迟/错误率越低越好（<=）；qps/output_tps 越高越好（>=）。"""
         self._write_level(tmp_path, "parallel_1_number_8", SUMMARY, PERCENTILE)
@@ -1425,7 +1437,7 @@ class TestRespCacheSeries:
         _mk_resp_cache_level(tmp_path)
         PerfAdapter().collect(make_request(work_dir=tmp_path))
         data = json.loads((tmp_path / "timeseries.json").read_text(encoding="utf-8"))
-        assert data["version"] == 2
+        assert data["version"] == 3
         b0, b1 = data["series"][0]["points"]
         assert b0["resp_ok"] == 2 and b0["errors"] == 1
         assert b0["resp_codes"] == {"200": 2, "429": 1}
@@ -1462,13 +1474,36 @@ class TestTimeseriesRebuild:
         v1["load"] = {"axis": "parallel", "levels": ["perf:c2"], "max_concurrency": 2}
         ts_path.write_text(json.dumps(v1, ensure_ascii=False), encoding="utf-8")
         data = rebuild_timeseries(tmp_path, 5.0)
-        assert data is not None and data["version"] == 2
+        assert data is not None and data["version"] == 3
         assert data["combined"][0]["resp_codes"] == {"200": 2, "429": 1}
         assert data["combined"][0]["cache_hit"] == pytest.approx(3.0)
         assert [p["ts"] for p in data["combined"]] == old_ts
         assert data["summaries"] == v1["summaries"]
         assert data["load"] == v1["load"]   # 负载档案原样保留（自愈重建不丢新键）
-        assert json.loads(ts_path.read_text(encoding="utf-8"))["version"] == 2
+        assert json.loads(ts_path.read_text(encoding="utf-8"))["version"] == 3
+
+    def test_rebuild_merges_missing_mean_rows(self, tmp_path):
+        """v2 产物（上游键改名致 ttft/tpot/itl_ms 行整族缺失，test3 实踩）→
+        读时重建补逐档与 overall 均值行；已有行原样保留（只增不改）。"""
+        _mk_resp_cache_level(tmp_path)
+        PerfAdapter().collect(make_request(work_dir=tmp_path))
+        ts_path = tmp_path / "timeseries.json"
+        v2 = json.loads(ts_path.read_text(encoding="utf-8"))
+        v2["version"] = 2
+        v2["summaries"] = [r for r in v2["summaries"]
+                           if r["metric"] not in ("ttft_ms", "tpot_ms", "itl_ms")]
+        n_before = len(v2["summaries"])
+        ts_path.write_text(json.dumps(v2, ensure_ascii=False), encoding="utf-8")
+        data = rebuild_timeseries(tmp_path, 5.0)
+        assert data is not None and data["version"] == 3
+        sums = data["summaries"]
+        assert len(sums) == n_before + 6        # 逐档 3 行 + overall 3 行
+        ov = {r["metric"]: r for r in sums if r["dataset"] is None}
+        assert ov["ttft_ms"]["value"] == pytest.approx(5591.59)   # 产物摘要原值
+        assert ov["ttft_ms"]["threshold"] is None and ov["ttft_ms"]["passed"] is None
+        lv = {r["metric"]: r for r in sums if r["dataset"] == "perf:c4"}
+        assert lv["tpot_ms"]["value"] == pytest.approx(113.3)
+        assert lv["itl_ms"]["count"] == 8
 
     def test_rebuild_returns_none_without_artifacts(self, tmp_path):
         """原始产物已删 → None（读路径保留旧文件）。"""
@@ -1491,7 +1526,7 @@ class TestTimeseriesRebuild:
             p.pop("resp_codes", None)
         ts_path.write_text(json.dumps(v1, ensure_ascii=False), encoding="utf-8")
         data = load_run_timeseries({"details": {"work_dir": str(tmp_path)}})
-        assert data["version"] == 2
+        assert data["version"] == 3
         assert data["combined"][0]["resp_codes"] == {"200": 2, "429": 1}
 
         # locust 引擎不自愈

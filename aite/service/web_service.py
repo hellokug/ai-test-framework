@@ -142,9 +142,10 @@ _TS_REBUILD_SKIPPED: set[str] = set()
 def load_run_timeseries(run: dict) -> dict | None:
     """按 run 详情读取压测时序文件；无产出返回 None（404 语义由路由定）。
 
-    v1 产物（缺响应码/缓存命中率键，version 缺 2 标记）读时自愈：调
-    perf_adapter.rebuild_timeseries 用原始产物重算一次并回写；不可为时记忆
-    跳过。懒导入——aite.tools 包 __init__ 注册适配器，顶层导入成环。"""
+    旧版产物（v1 缺响应码/缓存命中率键；v2 缺均值行——上游键改名 Avg <指标>
+    实踩 test3）读时自愈：调 perf_adapter.rebuild_timeseries 用原始产物重算
+    一次并回写；不可为时记忆跳过。懒导入——aite.tools 包 __init__ 注册适配
+    器，顶层导入成环。"""
     work_dir = (run.get("details") or {}).get("work_dir")
     ts_path = Path(work_dir) / "timeseries.json" if work_dir else None
     if not ts_path or not ts_path.is_file():
@@ -153,7 +154,7 @@ def load_run_timeseries(run: dict) -> dict | None:
         data = json.loads(ts_path.read_text(encoding="utf-8"))
     except ValueError as exc:
         raise RuntimeError(f"corrupted timeseries: {exc}") from exc
-    if (data.get("version") != 2 and data.get("engine") == "evalscope-perf"
+    if (data.get("version") != 3 and data.get("engine") == "evalscope-perf"
             and str(ts_path) not in _TS_REBUILD_SKIPPED):
         from aite.tools.perf_adapter import rebuild_timeseries  # 懒导入，见 docstring
         rebuilt = rebuild_timeseries(Path(work_dir),  # RISK: 读路径回写重建产物到 work_dir
