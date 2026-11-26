@@ -426,6 +426,11 @@ print("[dep-preflight] done:",
         stdout_path = work_dir / "proc_stdout.log"
         stderr_path = work_dir / "proc_stderr.log"
         with stdout_path.open("wb") as out_fh, stderr_path.open("wb") as err_fh:
+            # 首行报告产物路径（报告路径以日志为准——详情页结果卡已下线）；
+            # RISK: 子进程继承同句柄，头部不先 flush 会被排进子进程输出之后
+            out_fh.write(f"[报告产物目录] {(work_dir / 'reports').resolve()}\n\n"
+                         .encode())
+            out_fh.flush()
             # 句柄仅 spawn 需要（子进程自行持有副本），随后即可关闭
             proc = subprocess.Popen(
                 [python_exe, "-c", self.RUN_TASK_BOOTSTRAP, str(cfg_path)],

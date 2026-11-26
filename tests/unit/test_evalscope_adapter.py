@@ -162,3 +162,5 @@ class TestBenchmarkDepPreflight:
         req = make_req(tmp_path, dataset="bfcl_v3")
         await adapter._run_subprocess_impl(req, "py310.exe")
         assert order == ["ensure:py310.exe:['bfcl_v3']", "popen"]
+        assert (tmp_path / "proc_stdout.log").read_bytes().startswith(
+            "[报告产物目录] ".encode())   # 首行报告产物路径（结果卡已下线）

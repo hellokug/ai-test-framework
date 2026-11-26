@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** 精度任务详情（对齐 v1 showAccTask + accRenderCalDetail）：
- * - 评测任务：执行历史前置右上 + 标签页布局——结果统计（4 统计卡 + 指标汇总表
- *   + 报告产物）、详情（失败样本三段分色 + 逐样本明细 wrong_only）、日志
+ * - 评测任务：执行历史前置右上 + 标签页布局——结果统计（4 统计卡 + 指标汇总表）、
+ *   详情（失败样本三段分色 + 逐样本明细 wrong_only）、日志
  *   （work_dir 全产物 scope=all，仅激活时拉取并按 run 缓存）、执行记录（任务
  *   定义快照 + 全部轮次明细，点行切轮）；运行中 5s 自刷新只打当前 tab；
  * - judge_calibration 任务：κ/一致率 CI95/漏放率/误杀率 4 卡 + 混淆矩阵 +
@@ -68,7 +68,7 @@ const calReport = computed<CalibrationReport | null>(() => task.value?.result?.c
 const tabHint = computed(
   () =>
     ({
-      stats: "总分/样本统计 + 指标汇总表 + 报告产物",
+      stats: "总分/样本统计 + 指标汇总表（报告路径在日志首行）",
       detail: "失败样本与逐样本三段留痕（输入/标准答案/输出），可只看答错",
       logs: "work_dir 全产物：执行日志 · junit · 样本留痕 · 运行状态",
       record: "任务定义快照 + 全部轮次明细（点行切轮）",
@@ -247,7 +247,6 @@ function copyRoundSpec(r: HistoryRound): void {
 const summaries = computed(() => run.value?.summaries || []);
 const overall = computed(() => summaries.value.find((s) => !s.dataset) ?? null);
 const failures = computed(() => run.value?.details?.failures || []);
-const reports = computed(() => run.value?.details?.reports || {});
 const dsLabel = computed(() => {
   const ds = task.value?.spec?.tools?.datasets;
   return (Array.isArray(ds) ? ds.join(" · ") : String(ds || task.value?.spec?.dataset || "")) || "—";
@@ -550,20 +549,6 @@ const disRows = computed(() => calReport.value?.disagree_rows || []);
                 </tr>
               </tbody>
             </table>
-          </section>
-
-          <section class="card">
-            <div class="card-head"><h3>报告产物</h3><span class="sub">落盘 work_dir（全文内容见「日志」标签页）</span></div>
-            <div class="kv" style="padding: 12px 16px">
-              <template v-for="(v, k) in reports" :key="k">
-                <span class="k">{{ k }}</span><span class="v mono">{{ v }}</span>
-              </template>
-              <span v-if="!Object.keys(reports).length" class="k">—</span>
-              <span v-if="!Object.keys(reports).length" class="v faint">暂无报告产物</span>
-              <template v-if="run?.details?.work_dir">
-                <span class="k">work_dir</span><span class="v mono">{{ run.details.work_dir }}</span>
-              </template>
-            </div>
           </section>
         </template>
 
