@@ -259,6 +259,8 @@ class ChatUser(HttpUser):
                     # 区分「端点没回传」（未知 ≠ 0，整档无明细则不产出该指标）
                     details = usage.get("prompt_tokens_details") or {}
                     if details.get("cached_tokens") is not None:
+                        # RISK: 非数值 cached_tokens 抛 ValueError → 外层 except
+                        # 吞掉整块解析降级（completion/prompt 已解析值保留，cached 记未知）
                         cached_tokens = int(details["cached_tokens"])
                 except ValueError:
                     pass
@@ -295,6 +297,8 @@ class ChatUser(HttpUser):
                 "itl_avg": None, "itl_p95": None, "itl_n": 0,
                 "tokens": tokens, "gen_ms": round(latency_ms, 1),
                 "prompt_tokens": int(usage.get("prompt_tokens") or 0) or None,
+                # RISK: int(cached) 对非数值串抛 ValueError 且无外层捕获 → 请求记
+                # 错（响应体已过 resp.json()，真实端点 cached_tokens 恒为 int，异常面窄）
                 "cached_tokens": int(cached) if cached is not None else None}
 '''
 
@@ -827,4 +831,36 @@ class LocustAdapter(ToolAdapter):
             "tags": ["perf", "locust"],
             "few_shot_num": None,
         }]
+
+
+def rebuild_timeseries(work_dir: Path) -> dict | None:
+    """旧版 locust timeseries.json 自愈重建：locust_raw/**/*_metrics.jsonl 原始
+    采集记录 → _series_from_recs 重算桶级响应码/缓存命中率 + errors，其余字段
+    （engine/run_name/summaries 等）原样保留。
+
+    web_service.load_run_timeseries 检测到产物点缺 resp_codes 键时调（读路径
+    回写重建产物到 work_dir，同 evalscope 旧产物自愈）；旧 jsonl 无
+    cached_tokens → 命中率点为 None 缺测（宁缺毋错），新采集端起跑的轮次才
+    有真实命中率。jsonl 全无 / 全损坏 / 无有效点 → None（调用侧记忆跳过）。"""
+    ts_path = work_dir / "timeseries.json"
+    try:
+        old = json.loads(ts_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    recs: list[dict] = []
+    for mf in sorted(work_dir.glob("locust_raw/locust_u*_metrics.jsonl")):
+        stem = mf.name[len("locust_u"):-len("_metrics.jsonl")]
+        users = int(stem.partition("_")[0])
+        recs.extend({**r, "users": users} for r in LocustAdapter._read_recs(mf))
+    if not recs:
+        return None
+    adapter = LocustAdapter()
+    series, combined = adapter._series_from_recs(recs)
+    if not series:
+        return None
+    merged = {**old, "series": series, "combined": combined,
+              "errors": adapter._errors_summary(recs)}
+    # RISK: 读路径（web_service）调用时回写重建产物到 work_dir（同 evalscope 自愈写回）
+    ts_path.write_text(json.dumps(merged, ensure_ascii=False), encoding="utf-8")
+    return merged
 

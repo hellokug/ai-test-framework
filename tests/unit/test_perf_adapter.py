@@ -1518,7 +1518,8 @@ class TestTimeseriesRebuild:
         assert rebuild_timeseries(tmp_path, 5.0) is None
 
     def test_loader_selfheals_v1_and_skips_unrepairable(self, tmp_path):
-        """load_run_timeseries：v1 evalscope 产物读时重建；locust/不可为不动。"""
+        """load_run_timeseries：v1 evalscope 产物读时重建；locust 旧产物同样
+        自愈（locust_raw jsonl 在），无原始产物则原样返回。"""
         from aite.service.web_service import load_run_timeseries
 
         _mk_resp_cache_level(tmp_path)
@@ -1535,13 +1536,29 @@ class TestTimeseriesRebuild:
         assert data["version"] == 3
         assert data["combined"][0]["resp_codes"] == {"200": 2, "429": 1}
 
-        # locust 引擎不自愈
+        # locust 旧产物自愈：有 jsonl → 重算点补响应码/缓存命中率（旧记录无
+        # cached_tokens → 命中率缺测 None）
         loc = tmp_path / "loc"
         loc.mkdir()
+        (loc / "locust_raw").mkdir()
+        (loc / "locust_raw" / "locust_u4_metrics.jsonl").write_text(
+            "\n".join(json.dumps(r) for r in (
+                {"t": 100.0, "ok": 1, "tokens": 8.0, "prompt_tokens": 10.0},
+                {"t": 100.5, "ok": 0, "error": "HTTP 429"})) + "\n",
+            encoding="utf-8")
         (loc / "timeseries.json").write_text(
             json.dumps({"engine": "locust", "combined": []}), encoding="utf-8")
         got = load_run_timeseries({"details": {"work_dir": str(loc)}})
-        assert got["engine"] == "locust" and "version" not in got
+        assert got["combined"][0]["resp_codes"] == {"200": 1, "429": 1}
+        assert got["combined"][0]["cache_hit"] is None
+
+        # locust 无原始产物（jsonl 全无）→ 原样返回（读路径记忆跳过）
+        locdead = tmp_path / "locdead"
+        locdead.mkdir()
+        (locdead / "timeseries.json").write_text(
+            json.dumps({"engine": "locust", "combined": []}), encoding="utf-8")
+        raw_loc = load_run_timeseries({"details": {"work_dir": str(locdead)}})
+        assert raw_loc == {"engine": "locust", "combined": []}
 
         # 原始产物已删（无 perf_raw）→ 原数据原样返回（读路径记忆跳过）
         dead = tmp_path / "dead"

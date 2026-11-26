@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from aite.tools.base import ToolRunRequest
-from aite.tools.locust_adapter import LocustAdapter
+from aite.tools.locust_adapter import LocustAdapter, rebuild_timeseries
 
 
 def make_request(**kw):
@@ -525,3 +525,32 @@ class TestExec:
         assert arrival["mode"] == "spike"
         extra = json.loads(captured["env"]["AITE_LOCUST_EXTRA_BODY"])
         assert extra == {"ignore_eos": True, "min_tokens": 256}
+
+
+class TestRebuildTimeseries:
+    def test_rebuilds_codes_and_keeps_rest(self, tmp_path):
+        """旧产物（点缺 resp_codes）→ 从 locust_raw jsonl 重算时序；summaries
+        等其余字段原样保留，并回写 work_dir/timeseries.json。"""
+        raw = tmp_path / "locust_raw"
+        _write_metrics(raw / "locust_u4_metrics.jsonl",
+                       [_ok_rec(t=100.0, prompt_tokens=100.0),
+                        {"t": 100.5, "ok": 0, "error": "HTTP 429"}])
+        (tmp_path / "timeseries.json").write_text(
+            json.dumps({"engine": "locust", "run_name": "old", "series": [],
+                        "combined": [{"t": 0.0}],
+                        "summaries": [{"metric": "qps", "value": 1.0}]}),
+            encoding="utf-8")
+        merged = rebuild_timeseries(tmp_path)
+        assert merged is not None
+        assert merged["engine"] == "locust" and merged["run_name"] == "old"
+        assert merged["summaries"] == [{"metric": "qps", "value": 1.0}]
+        pt = merged["series"][0]["points"][0]
+        assert pt["resp_codes"] == {"200": 1, "429": 1}
+        # 旧 jsonl 无 cached_tokens → 命中率缺测（None，宁缺毋错）
+        assert pt["cache_hit"] is None
+        assert merged["combined"][0]["resp_codes"] == {"200": 1, "429": 1}
+
+    def test_rebuild_returns_none_without_raw(self, tmp_path):
+        """jsonl 全无 → None（调用侧记忆跳过，读路径不再重试）。"""
+        (tmp_path / "timeseries.json").write_text("{}", encoding="utf-8")
+        assert rebuild_timeseries(tmp_path) is None

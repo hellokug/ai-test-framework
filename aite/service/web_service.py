@@ -173,6 +173,17 @@ def load_run_timeseries(run: dict) -> dict | None:
             _TS_REBUILD_SKIPPED.add(str(ts_path))
             return data
         return rebuilt
+    if (data.get("engine") == "locust"
+            and not (data.get("combined") or [{}])[0].get("resp_codes")
+            and str(ts_path) not in _TS_REBUILD_SKIPPED):
+        # locust 旧产物自愈（点缺响应码键 → locust_raw jsonl 重算时序）；
+        # 命中率取决于旧采集记录有无 cached_tokens——旧采集端不记，按缺测展示
+        from aite.tools.locust_adapter import rebuild_timeseries as rebuild_locust_ts  # 懒导入
+        rebuilt = rebuild_locust_ts(Path(work_dir))  # RISK: 读路径回写重建产物到 work_dir
+        if rebuilt is None:
+            _TS_REBUILD_SKIPPED.add(str(ts_path))
+            return data
+        return rebuilt
     return data
 
 
