@@ -221,9 +221,10 @@ td.r { text-align: right; }
 .acts { display: inline-flex; gap: 4px; opacity: 0; transform: translateX(4px); transition: 0.18s; }
 tr:hover .acts { opacity: 1; transform: none; }
 .act { width: 27px; height: 27px; border-radius: 7px; display: grid; place-items: center; color: var(--tx3); cursor: pointer; transition: 0.13s; background: none; border: none; padding: 0; }
-.act:hover { color: var(--tx); background: var(--hov); }
+.act:disabled { opacity: 0.3; cursor: not-allowed; }
+.act:hover:not(:disabled) { color: var(--tx); background: var(--hov); }
 .act svg { width: 13px; height: 13px; }
-.act.danger:hover { color: var(--bad); background: color-mix(in srgb, var(--bad) 12%, transparent); }
+.act.danger:hover:not(:disabled) { color: var(--bad); background: color-mix(in srgb, var(--bad) 12%, transparent); }
 
 .pager { display: flex; align-items: center; gap: 6px; padding: 11px 14px; font-family: var(--mono); font-size: 11px; color: var(--tx2); }
 .pg { min-width: 27px; height: 27px; border-radius: 7px; display: grid; place-items: center; padding: 0 7px; cursor: pointer; transition: 0.13s; }

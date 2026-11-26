@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-/** PerfTaskTable 挂载测试：列模型注册（⚙ 弹层数据面）/列显隐、停止双档文本按钮
- * （running/stopping）与次操作图标化、action 事件（stop/stop-force/retry/copy/delete）。 */
+/** PerfTaskTable 挂载测试：列模型注册（⚙ 弹层数据面）/列显隐、七图标常驻 + 按需置灰
+ * （启动仅 pending / 停止强停仅 running|stopping / 重试删除仅终态 / 编辑非运行中 /
+ * 复制恒可用——已启动任务也可复制，owner 2026-11-26 拍板）、action 事件。 */
 import { beforeEach, describe, expect, it } from "vitest";
 import { mount } from "@vue/test-utils";
 import PerfTaskTable from "../PerfTaskTable.vue";
@@ -31,6 +32,25 @@ beforeEach(() => {
   tableCols.reset(T_ID);
 });
 
+type Wrap = ReturnType<typeof mount>;
+
+/** 按 title 前缀取操作列按钮（置灰断言用 attributes("disabled") !== undefined） */
+function actBtn(w: Wrap, prefix: string) {
+  const btn = w
+    .findAll(".acts-txt button")
+    .find((b) => (b.attributes("title") ?? "").startsWith(prefix));
+  if (!btn) throw new Error(`操作按钮「${prefix}」未渲染`);
+  return btn;
+}
+
+/** 操作列里被置灰按钮的 title 前两字（DOM 顺序） */
+function disabledTitles(w: Wrap): string[] {
+  return w
+    .findAll(".acts-txt button")
+    .filter((b) => b.attributes("disabled") !== undefined)
+    .map((b) => (b.attributes("title") ?? "").slice(0, 2));
+}
+
 describe("PerfTaskTable 挂载", () => {
   it("默认渲染全部 7 列，并把列模型注册进 store（⚙ 弹层数据面）", () => {
     const w = mount(PerfTaskTable, { props: { tasks: [mkTask({})] } });
@@ -53,48 +73,44 @@ describe("PerfTaskTable 挂载", () => {
     expect(w.findAll("tbody tr")[0].findAll("td")).toHaveLength(6);
   });
 
-  it("运行中：停止/强停双档文本按钮，无图标次操作", () => {
+  it("运行中：七图标常驻，仅 停止/强停/复制 可点（运行中可复制）", async () => {
     const w = mount(PerfTaskTable, { props: { tasks: [mkTask({ status: "running" })] } });
-    expect(w.findAll(".acts-txt .btn").map((b) => b.text())).toEqual(["停止", "强停"]);
-    expect(w.findAll(".acts-txt .act")).toHaveLength(0);
+    expect(w.findAll(".acts-txt button")).toHaveLength(7);
+    expect(disabledTitles(w)).toEqual(["启动", "重试", "编辑", "删除"]);
+    await actBtn(w, "复制").trigger("click");
+    const emits = w.emitted("action") as Array<[string, Task]>;
+    expect(emits.map((e) => e[0])).toEqual(["copy"]);
   });
 
-  it("停止中：同运行中出双档停止按钮（过渡态）", () => {
+  it("停止中：置灰口径同运行中（过渡态）", () => {
     const w = mount(PerfTaskTable, { props: { tasks: [mkTask({ status: "stopping" })] } });
-    expect(w.findAll(".acts-txt .btn").map((b) => b.text())).toEqual(["停止", "强停"]);
+    expect(disabledTitles(w)).toEqual(["启动", "重试", "编辑", "删除"]);
   });
 
-  it("排队中：运行文本按钮 + 编辑/复制图标；action 事件为 run/copy", async () => {
-    const t = mkTask({ status: "pending" });
-    const w = mount(PerfTaskTable, { props: { tasks: [t] } });
-    expect(w.findAll(".acts-txt .btn").map((b) => b.text())).toEqual(["运行"]);
-    expect(w.findAll(".acts-txt .act")).toHaveLength(2); // 编辑 + 复制
-    await w.find(".acts-txt .btn").trigger("click");
-    await w.findAll(".acts-txt .act")[1].trigger("click"); // 复制图标
+  it("排队中：启动/编辑/复制可点；停止/强停/重试/删除置灰", async () => {
+    const w = mount(PerfTaskTable, { props: { tasks: [mkTask({ status: "pending" })] } });
+    expect(disabledTitles(w)).toEqual(["停止", "强停", "重试", "删除"]);
+    await actBtn(w, "启动").trigger("click");
+    await actBtn(w, "复制").trigger("click");
     const emits = w.emitted("action") as Array<[string, Task]>;
     expect(emits.map((e) => e[0])).toEqual(["run", "copy"]);
   });
 
-  it("运行中点强停：action 事件为 stop-force；停止为 stop", async () => {
-    const t = mkTask({ status: "running" });
-    const w = mount(PerfTaskTable, { props: { tasks: [t] } });
-    const btns = w.findAll(".acts-txt .btn");
-    await btns[0].trigger("click");
-    await btns[1].trigger("click");
+  it("运行中点停止/强停：action 事件 stop / stop-force", async () => {
+    const w = mount(PerfTaskTable, { props: { tasks: [mkTask({ status: "running" })] } });
+    await actBtn(w, "停止").trigger("click");
+    await actBtn(w, "强停").trigger("click");
     const emits = w.emitted("action") as Array<[string, Task]>;
     expect(emits.map((e) => e[0])).toEqual(["stop", "stop-force"]);
   });
 
-  it("终态任务：无文本按钮，重试/编辑/复制/删除图标齐全", async () => {
-    const t = mkTask({ status: "failed" });
-    const w = mount(PerfTaskTable, { props: { tasks: [t] } });
-    expect(w.findAll(".acts-txt .btn")).toHaveLength(0);
-    const icons = w.findAll(".acts-txt .act");
-    expect(icons).toHaveLength(4);
-    await icons[0].trigger("click");
-    await icons[2].trigger("click"); // 复制
+  it("终态任务：重试/编辑/复制/删除可点；启动/停止/强停置灰", async () => {
+    const w = mount(PerfTaskTable, { props: { tasks: [mkTask({ status: "failed" })] } });
+    expect(disabledTitles(w)).toEqual(["启动", "停止", "强停"]);
+    await actBtn(w, "重试").trigger("click");
+    await actBtn(w, "删除").trigger("click");
     const emits = w.emitted("action") as Array<[string, Task]>;
-    expect(emits.map((e) => e[0])).toEqual(["retry", "copy"]);
+    expect(emits.map((e) => e[0])).toEqual(["retry", "delete"]);
   });
 
   it("th 拖拽：mousemove 写 store 宽度，mouseup 落盘 localStorage", async () => {
