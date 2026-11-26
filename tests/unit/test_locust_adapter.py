@@ -247,7 +247,8 @@ class TestTemplate:
         for marker in ('"usage"', "_stream_metrics", "_record(",
                        "constant_pacing", 'itls', 'tpot_ms',
                        "_Pacer", "EXTRA_BODY", "JITTER",
-                       '"Accept-Encoding": "identity"'):
+                       '"Accept-Encoding": "identity"',
+                       "prompt_tokens_details", "cached_tokens"):
             assert marker in text
         # CPU 回归守卫：逐字节读开销 ~80×/请求，gevent hub 饱和致 TTFT 尖峰
         # （守卫针对调用形态，模板注释里的"勿改 chunk_size=1"提示不受影响）
@@ -314,12 +315,14 @@ class TestCollect:
         assert by_metric["output_tps"].value == pytest.approx(88.8, abs=0.1)
         assert by_metric["error_rate"].value == 0.0
         assert by_metric["error_rate"].passed is True
+        assert by_metric["success_rate"].value == 1.0
         assert "timeseries.json" in result.report_files
         # summaries：大屏统计表数据源（overall 行与 CLI 汇总同源）
         ts = json.loads((tmp_path / "timeseries.json").read_text(encoding="utf-8"))
         overall = {s["metric"]: s for s in ts["summaries"] if s["dataset"] is None}
         assert overall["qps"]["value"] == pytest.approx(1.25)
         assert overall["qps"]["count"] == 5
+        assert overall["cache_hit_rate"]["value"] == pytest.approx(60 / 175, abs=1e-4)
         assert {"locust:u4"} <= {s["dataset"] for s in ts["summaries"]}
 
     def test_cache_metric_absent_when_unreported(self, tmp_path):
@@ -328,6 +331,29 @@ class TestCollect:
         result = LocustAdapter().collect(make_request(work_dir=tmp_path))
         names = {r.metric for r in result.rows}
         assert "cache_hit_rate" not in names
+
+    def test_series_resp_codes_and_cache_hit(self, tmp_path):
+        """时序点补响应码计数与桶级缓存命中率（详情页两图数据源）：
+        成功记 "200"、失败按 error 前缀解析码、非 HTTP 错误归 "error"；
+        命中率 = Σcached/Σprompt×100（只取回传明细请求，显式 0 保留）。"""
+        recs = [_ok_rec(t=100.0, prompt_tokens=100.0, cached_tokens=40.0),
+                _ok_rec(t=100.9, prompt_tokens=100.0, cached_tokens=20.0),
+                {"t": 100.5, "ok": 0, "error": "HTTP 429"},
+                _ok_rec(t=101.0, prompt_tokens=100.0, cached_tokens=0),
+                {"t": 101.2, "ok": 0, "tokens": 0, "error": "ConnectionError"}]
+        self._one_level(tmp_path, recs)
+        LocustAdapter().collect(make_request(work_dir=tmp_path))
+        ts = json.loads((tmp_path / "timeseries.json").read_text(encoding="utf-8"))
+        pts = {p["t"]: p for s in ts["series"] for p in s["points"]}
+        # 桶 0：2 成功 + 1 个 429；缓存 60/200 → 30.0%
+        assert pts[0.0]["resp_codes"] == {"200": 2, "429": 1}
+        assert pts[0.0]["resp_ok"] == 2
+        assert pts[0.0]["cache_hit"] == pytest.approx(30.0)
+        # 桶 1：显式 cached_tokens=0 保留（命中率 0.0% 而非缺测）+ 非 HTTP 错误
+        assert pts[1.0]["resp_codes"] == {"200": 1, "error": 1}
+        assert pts[1.0]["cache_hit"] == 0.0
+        # combined 继承同形状（大屏曲线数据源）
+        assert all("resp_codes" in p and "cache_hit" in p for p in ts["combined"])
 
     def test_legacy_records_without_itl_tiers_tolerated(self, tmp_path):
         """旧版 jsonl（无 itl_p50 等新键）→ 对应档位跳过，既有指标不受影响。"""
@@ -349,6 +375,7 @@ class TestCollect:
         result = LocustAdapter().collect(make_request(work_dir=tmp_path))
         by_metric = {r.metric: r for r in result.rows}
         assert by_metric["error_rate"].value == pytest.approx(2 / 3)
+        assert by_metric["success_rate"].value == pytest.approx(1 / 3)
         ts = json.loads((tmp_path / "timeseries.json").read_text(encoding="utf-8"))
         assert ts["errors"] == [{"key": "HTTP 429", "count": 2}]
 
@@ -441,6 +468,8 @@ class TestExec:
                                                               "duration": 10}))
         LocustAdapter()._write_load(cfg)
         LocustAdapter()._exec(cfg)
+        assert (tmp_path / "logs" / "locust.log").read_text(
+            encoding="utf-8").startswith("[报告产物目录] ")   # 首行头预写，首轮不截断
         assert captured["env"]["AITE_LOCUST_METRICS_FILE"].endswith(
             "locust_u4_metrics.jsonl")
         assert captured["env"]["AITE_LOCUST_STREAM"] == "1"

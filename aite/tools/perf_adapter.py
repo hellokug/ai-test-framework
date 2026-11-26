@@ -765,6 +765,7 @@ def _level_metrics(items: list[tuple[dict, dict, Path, int]]) -> tuple[dict, int
                  for d, _p, _path, _users in items)
     if total:
         metrics["error_rate"] = failed / total
+        metrics["success_rate"] = 1 - failed / total   # 成功率与错误率同行产出
     # ITL/TPOT 失真门槛（含全部档位与 max）：高并发读缓冲批量到达时 ≈0
     # （宁缺毋错）
     for name in list(metrics):
@@ -973,6 +974,9 @@ class PerfAdapter(ToolAdapter):
         log_path.parent.mkdir(parents=True, exist_ok=True)
         outcome: dict = {"how": _HOW_EXIT, "stop_requested": False}
         with open(log_path, "w", encoding="utf-8", errors="replace") as log_fh:
+            # 首行产物路径头；RISK: 子进程继承同 fd，头部不先 flush 会被排进子进程输出之后
+            log_fh.write(self._report_header(output_dir))
+            log_fh.flush()
             proc = subprocess.Popen([*launch, *cfg["args"]], stdout=log_fh,
                                     stderr=subprocess.STDOUT, env=env)
             how = self._supervise(proc, cfg, control, stop_file, log_path,
@@ -1006,6 +1010,8 @@ class PerfAdapter(ToolAdapter):
                     if cfg.get("force_stop_seconds") is not None else None)
         halted = None
         with open(log_path, "w", encoding="utf-8", errors="replace") as log_fh:
+            log_fh.write(self._report_header(output_dir))
+            log_fh.flush()   # 首档子进程继承同 fd，头部须先落盘（同 _exec）
             for index, args in enumerate(cfg["levels"]):
                 label = self._sla_level_label(cfg, index)
                 now = time.monotonic()
@@ -1172,6 +1178,12 @@ class PerfAdapter(ToolAdapter):
                                           "(stop dispatching, drain in-flight)")
 
     @staticmethod
+    def _report_header(output_dir: Path) -> str:
+        """perf.log 首行产物路径头（报告路径以日志为准——详情页结果卡已下线）。"""
+        return (f"[报告产物目录] {output_dir.resolve()}\n"
+                f"[运行统计] {(output_dir.parent / 'timeseries.json').resolve()}\n\n")
+
+    @staticmethod
     def _log_marker(log_path: Path, text: str) -> None:
         """perf.log 追加停止标记行（流式子进程输出之外的过程留痕）。"""
         try:
@@ -1331,7 +1343,8 @@ class PerfAdapter(ToolAdapter):
                         "itl_ms", "itl_p50_ms", "itl_p90_ms", "itl_p95_ms",
                         "itl_p99_ms", "itl_max_ms",
                         "qps", "output_tps",
-                        "avg_input_tokens", "avg_output_tokens", "error_rate"],
+                        "avg_input_tokens", "avg_output_tokens",
+                        "error_rate", "success_rate"],
             "tags": ["perf"],
             "few_shot_num": None,
         }]

@@ -148,3 +148,27 @@ class TestAppendMetricRowsWithRules:
         rows = []
         append_metric_rows(rows, {"ttft_p95_ms": 800}, "perf:c8", {"ttft_p95_ms": 750.0}, 10)
         assert rows[0].passed is True and rows[0].higher_is_better is False
+
+
+class TestSuccessRate:
+    """成功率指标（2026-11-26 展示口径：错误率只算不展示，成功率端到端产出）。
+
+    success_rate 不入 LOWER_IS_BETTER → 越高越好（>=）；规则判定与行发射走
+    通用路径，这里只锚方向与规则可用性。"""
+
+    def test_row_direction_higher_is_better(self):
+        rows = []
+        append_metric_rows(rows, {}, "perf:c8", {"success_rate": 1.0}, 10)
+        assert rows[0].higher_is_better is True and rows[0].passed is None
+
+    def test_rule_eval_on_success_rate(self):
+        rules = validate_metric_rules([
+            {"metric": "success_rate", "op": ">=", "value": 0.99, "join": "and"},
+            {"metric": "ttft_p95_ms", "op": "<", "value": 1500},
+        ])
+        ok, detail = eval_metric_rules(
+            rules, {"success_rate": 0.995, "ttft_p95_ms": 920.0})
+        assert ok is True and detail[0]["observed"] == pytest.approx(0.995)
+        fail, _ = eval_metric_rules(
+            rules, {"success_rate": 0.98, "ttft_p95_ms": 920.0})
+        assert fail is False

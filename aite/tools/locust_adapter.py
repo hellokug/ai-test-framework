@@ -222,6 +222,7 @@ class ChatUser(HttpUser):
         chunk_count = 0
         completion_tokens = None
         prompt_tokens = None
+        cached_tokens = None
         itls = []
         # iter_lines 缺省 512B 分块：合批到达的多行共享同一读取时间戳（间隔
         # 记 0）——evalscope 逐 read 同样如此（其 ITL p50 即为 0），ITL 对齐
@@ -253,6 +254,12 @@ class ChatUser(HttpUser):
                         completion_tokens = int(usage["completion_tokens"])
                     if usage.get("prompt_tokens"):
                         prompt_tokens = int(usage["prompt_tokens"])
+                    # prompt_tokens_details.cached_tokens（OpenAI 兼容缓存明细）：
+                    # 有明细对象即纳入分母，显式 0 保留——聚合侧 is not None
+                    # 区分「端点没回传」（未知 ≠ 0，整档无明细则不产出该指标）
+                    details = usage.get("prompt_tokens_details") or {}
+                    if details.get("cached_tokens") is not None:
+                        cached_tokens = int(details["cached_tokens"])
                 except ValueError:
                     pass
         latency_ms = round((time.perf_counter() - t0) * 1000.0, 1)
@@ -265,7 +272,7 @@ class ChatUser(HttpUser):
                 "ttft_ms": round(ttft_ms, 1) if ttft_ms is not None else None,
                 "tpot_ms": tpot_ms, "itl_avg": itl_avg, "itl_p95": itl_p95,
                 "itl_n": len(itls), "tokens": tokens, "gen_ms": round(gen_ms, 1),
-                "prompt_tokens": prompt_tokens}
+                "prompt_tokens": prompt_tokens, "cached_tokens": cached_tokens}
 
     def _json_metrics(self, resp, t0: float) -> dict:
         """非流式：整段均摊口径的 TPOT（无 TTFT/ITL，与 evalscope 一致）。"""
@@ -275,14 +282,20 @@ class ChatUser(HttpUser):
         except ValueError:
             return {"latency_ms": latency_ms, "ttft_ms": None, "tpot_ms": None,
                     "itl_avg": None, "itl_p95": None, "itl_n": 0,
-                    "tokens": 0, "gen_ms": 0.0, "prompt_tokens": None}
+                    "tokens": 0, "gen_ms": 0.0, "prompt_tokens": None,
+                    "cached_tokens": None}
         usage = data.get("usage") or {}
         tokens = int(usage.get("completion_tokens") or 0)
+        # prompt_tokens_details.cached_tokens：显式 0 保留（未知 ≠ 0，聚合侧
+        # 以 is not None 区分「端点没回传」与「回传 0」）
+        details = usage.get("prompt_tokens_details") or {}
+        cached = details.get("cached_tokens")
         tpot_ms = round(latency_ms / tokens, 1) if tokens > 0 else None
         return {"latency_ms": latency_ms, "ttft_ms": None, "tpot_ms": tpot_ms,
                 "itl_avg": None, "itl_p95": None, "itl_n": 0,
                 "tokens": tokens, "gen_ms": round(latency_ms, 1),
-                "prompt_tokens": int(usage.get("prompt_tokens") or 0) or None}
+                "prompt_tokens": int(usage.get("prompt_tokens") or 0) or None,
+                "cached_tokens": int(cached) if cached is not None else None}
 '''
 
 
@@ -451,6 +464,12 @@ class LocustAdapter(ToolAdapter):
         out_dir = Path(cfg["output_dir"])
         out_dir.mkdir(parents=True, exist_ok=True)
         log_path = out_dir.parent / "logs" / "locust.log"
+        # 首行产物路径头（报告路径以日志为准——详情页结果卡已下线）；各档追加写
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        log_path.write_text(
+            f"[报告产物目录] {out_dir.resolve()}\n"
+            f"[运行统计] {(out_dir.parent / 'timeseries.json').resolve()}\n\n",
+            encoding="utf-8")
         base_env = {
             "PYTHONUTF8": "1",
             "AITE_LOCUST_URL": cfg["url"],
@@ -469,7 +488,7 @@ class LocustAdapter(ToolAdapter):
         if cfg["extra_body"]:
             base_env["AITE_LOCUST_EXTRA_BODY"] = json.dumps(cfg["extra_body"])
         host = cfg["url"].rsplit("/chat/completions", 1)[0]
-        for i, run in enumerate(cfg["runs"]):
+        for run in cfg["runs"]:
             env_extra = dict(base_env, AITE_LOCUST_METRICS_FILE=run["metrics_file"])
             args = [
                 binary, "-f", cfg["locustfile"], "--headless", "--only-summary",
@@ -480,7 +499,9 @@ class LocustAdapter(ToolAdapter):
             ]
             outcome, out, err = run_tool_subprocess(
                 args, log_path=log_path, timeout=int(run["seconds"]) + _LEVEL_GRACE,
-                env_extra=env_extra, append_log=i > 0,
+                env_extra=env_extra,
+                # RISK: 首行头已预写，append_log 恒 True——若回退首轮截断会吃掉头部
+                append_log=True,
                 log_prefix=f"=== u{run['users']} × {run['seconds']}s ===\n")
             if outcome is None:
                 raise RuntimeError(
@@ -633,7 +654,9 @@ class LocustAdapter(ToolAdapter):
         failed = total - len(ok_recs)
         span = self._span_seconds(recs)
         metrics["qps"] = round(total / span, 3) if span and span > 0 else None
-        metrics["error_rate"] = failed / total if total else None
+        error_rate = failed / total if total else None
+        metrics["error_rate"] = error_rate
+        metrics["success_rate"] = 1 - error_rate if error_rate is not None else None
         metrics["output_tps"] = self._global_tps(recs)
         metrics["avg_input_tokens"] = self._mean_key(recs, "prompt_tokens")
         metrics["avg_output_tokens"] = self._mean_key(recs, "tokens")
@@ -709,6 +732,10 @@ class LocustAdapter(ToolAdapter):
         series 每档独立相对轴（t 自档内首秒起）；combined 复制各档点、按墙钟
         ts（各档进程同源时钟）排序、t 重定基为全场首秒——多档 ramp 一条
         连续曲线看完整个爬坡（与 evalscope-perf 的 combined 同语义）。
+        点补响应码计数（resp_ok/resp_codes：成功记 "200"，失败按 error 的
+        "HTTP <码>" 前缀解析、非 HTTP 错误归 "error"——与 evalscope 失败行
+        口径一致）与缓存命中率（cache_hit = 桶内 Σcached/Σprompt×100，分母
+        只取回传明细的请求，无明细为 None——未知 ≠ 0）。
         """
         if not recs:
             return [], []
@@ -719,6 +746,8 @@ class LocustAdapter(ToolAdapter):
                 continue
             key = (int(r.get("users") or 0), int(t))
             b = by_user_sec.setdefault(key, {"n": 0, "fails": 0, "tokens": 0.0,
+                                             "cached": 0.0, "prompt_c": 0.0,
+                                             "codes": {},
                                              "ttft": [], "latency": [], "tpot": [],
                                              "itl": []})
             b["n"] += 1
@@ -729,8 +758,18 @@ class LocustAdapter(ToolAdapter):
                     v = r.get(src)
                     if v is not None:
                         b[dst].append(float(v))
+                # 桶级命中率分母只取带回传明细的请求（未知 ≠ 0）
+                if r.get("cached_tokens") is not None and r.get("prompt_tokens"):
+                    b["cached"] += float(r["cached_tokens"])
+                    b["prompt_c"] += float(r["prompt_tokens"])
+                b["codes"]["200"] = b["codes"].get("200", 0) + 1
             else:
                 b["fails"] += 1
+                err = str(r.get("error") or "")
+                # "HTTP 429" → "429"；非 HTTP 错误（连接/超时）→ "error"
+                code = (err[5:].split(":", 1)[0].strip()
+                        if err.startswith("HTTP ") else "error")
+                b["codes"][code] = b["codes"].get(code, 0) + 1
         t0_global = min(sec for _u, sec in by_user_sec)
         series: list[dict] = []
         combined: list[dict] = []
@@ -756,6 +795,10 @@ class LocustAdapter(ToolAdapter):
                     "itl_avg": itl_avg, "itl_p95": itl_p95,
                     "rps": round(b["n"], 3), "tok_s": round(b["tokens"], 1),
                     "errors": int(b["fails"]),
+                    "resp_ok": b["n"] - b["fails"],
+                    "resp_codes": b["codes"],
+                    "cache_hit": (round(b["cached"] / b["prompt_c"] * 100, 1)
+                                  if b["prompt_c"] > 0 else None),
                 }
                 points.append(pt)
                 combined.append({**pt, "t": round(sec - t0_global, 3)})
@@ -780,7 +823,7 @@ class LocustAdapter(ToolAdapter):
             "metrics": ["ttft_ms", "ttft_p95_ms", "latency_avg_ms", "latency_p95_ms",
                         "itl_ms", "itl_p95_ms", "tpot_ms", "tpot_p95_ms",
                         "qps", "output_tps", "avg_input_tokens", "avg_output_tokens",
-                        "error_rate"],
+                        "error_rate", "success_rate", "cache_hit_rate"],
             "tags": ["perf", "locust"],
             "few_shot_num": None,
         }]

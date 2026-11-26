@@ -407,6 +407,7 @@ class TestDuration:
         stop_file = tmp_path / "perf_control" / "stop_request.json"
         assert stop_file.is_file()
         log = (tmp_path / "logs" / "perf.log").read_text(encoding="utf-8")
+        assert log.startswith("[报告产物目录] ")   # 首行产物路径头（结果卡已下线）
         assert "GRACEFUL_STOP_REQUESTED" in log
 
     def test_exec_force_event_kills_tree(self, tmp_path, monkeypatch):
@@ -1109,6 +1110,7 @@ class TestCollect:
         assert by_metric["avg_input_tokens"].value == pytest.approx(43.0)
         assert by_metric["avg_output_tokens"].value == pytest.approx(54.0)
         assert by_metric["error_rate"].value == 0.0
+        assert by_metric["success_rate"].value == 1.0     # 成功率 = 1 − 错误率
         assert by_metric["tpot_ms"].passed is None        # 未配阈值无判定
         assert result.raw_score == {"perf:c4": 8.8}
 
@@ -1116,8 +1118,9 @@ class TestCollect:
         bad = dict(SUMMARY, **{"Failed Requests": 2, "Success Requests": 6})
         self._write_level(tmp_path, "parallel_1_number_8", bad)
         result = PerfAdapter().collect(make_request(work_dir=tmp_path))
-        rate = {r.metric: r for r in result.rows}["error_rate"]
-        assert rate.value == pytest.approx(0.25)
+        rows = {r.metric: r for r in result.rows}
+        assert rows["error_rate"].value == pytest.approx(0.25)
+        assert rows["success_rate"].value == pytest.approx(0.75)   # 成功率 = 1 − 错误率
 
     def test_collect_load_profile(self, tmp_path):
         """实际负载档案（perf.load / timeseries.load 双落）：档位与最大并发取自
@@ -1163,6 +1166,7 @@ class TestCollect:
             "latency_p95_ms": 1000,  # 14550 > 1000 → FAIL
             "qps": 1.0,             # 0.55 < 1.0 → FAIL（越高越好）
             "output_tps": 5.0,      # 8.8 >= 5.0 → PASS
+            "success_rate": 0.99,   # 1.0 >= 0.99 → PASS（不在 LOWER_IS_BETTER → 越高越好）
         }))
         by_metric = {r.metric: r for r in result.rows}
         assert by_metric["error_rate"].passed is True
@@ -1170,6 +1174,8 @@ class TestCollect:
         assert by_metric["latency_p95_ms"].passed is False
         assert by_metric["qps"].passed is False
         assert by_metric["output_tps"].passed is True
+        assert by_metric["success_rate"].passed is True   # 越高越好（>=）
+        assert by_metric["success_rate"].higher_is_better is True
         assert by_metric["ttft_ms"].higher_is_better is False
         assert by_metric["qps"].higher_is_better is True
 

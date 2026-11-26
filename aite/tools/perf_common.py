@@ -36,10 +36,12 @@ LOWER_IS_BETTER = frozenset(
        for tier in LATENCY_TIERS}
     | {"error_rate"})
 # SLA 爬坡可判指标 = 档级指标行的键全集（_SUMMARY_METRICS + latency_avg + 分位
-# 档 + max 档 + error_rate）；方向随规则显式 op（旧 {指标: 阈值} dict 兼容路径
-# 才复用 LOWER_IS_BETTER 推断），前端可选清单副本见 vue-app perfMetrics.ts。
+# 档 + max 档 + error_rate/success_rate）；方向随规则显式 op（旧 {指标: 阈值}
+# dict 兼容路径才复用 LOWER_IS_BETTER 推断），前端可选清单副本见 vue-app
+# perfMetrics.ts。
 LEVEL_SLA_METRICS = frozenset({
     "ttft_ms", "tpot_ms", "itl_ms", "latency_avg_ms", "error_rate",
+    "success_rate",
     "qps", "output_tps", "avg_input_tokens", "avg_output_tokens",
     *{f"{base}_{tier}_ms" for base in ("ttft", "latency", "tpot", "itl")
       for tier in LATENCY_TIERS},
