@@ -542,8 +542,9 @@ export interface PerfTimeseries {
     violated_label?: string;
     violated_metric?: string;
     observed?: Record<string, number>;
-    /** 判据回显：新运行 = 规则列表 [{metric, op, value}]；旧运行 = {指标: 阈值} dict */
-    metrics?: Record<string, number> | { metric: string; op: string; value: number }[];
+    /** 判据回显：新运行 = 规则列表 [{metric, op, value, join?}]（join = 本行与
+     * 下一行的连接符，缺省 and）；旧运行 = {指标: 阈值} dict */
+    metrics?: Record<string, number> | { metric: string; op: string; value: number; join?: string }[];
     levels_run?: number[];
     values?: number[];
   } | null;

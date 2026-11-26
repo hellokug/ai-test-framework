@@ -176,10 +176,42 @@ describe("PerfFormDrawer 挂载（v2 五分区）", () => {
     expect(mockPerf.patchTask).toHaveBeenCalledTimes(1);
     const [, body] = mockPerf.patchTask.mock.calls[0] as unknown as [string, { spec: Record<string, any> }];
     expect(body.spec.perf.ramp.sla).toEqual([
-      { metric: "ttft_ms", op: "<", value: 3000 },
+      { metric: "ttft_ms", op: "<", value: 3000, join: "and" }, // 回填归一 and + 非末行编译写入
       { metric: "qps", op: ">=", value: 5 },
     ]);
     expect(body.spec.perf.mode).toBe("ramp"); // 模式自描述（后端 mode 分派依赖）
+  });
+
+  it("SLA 行首连接符 SelBox 切 OR → 编译进 spec（与阈值行 join 同构）", async () => {
+    const w = await newDrawer({
+      mode: "edit",
+      task: mkTask({
+        tools: {},   // 清空阈值规则组，压缩 SelBox 锚点数量
+        perf: {
+          dataset: "场景A",
+          ramp: {
+            from: 1, to: 9, step: 4,
+            sla: [
+              { metric: "ttft_ms", op: "<", value: 3000 },
+              { metric: "qps", op: ">=", value: 5 },
+            ],
+          },
+        },
+      }),
+    });
+    const selBoxes = w.findAllComponents({ name: "SelBox" });
+    // DOM 顺序：SLA 行1 op、SLA 行2 行首 join、SLA 行2 op、阈值空行 op
+    expect(selBoxes.length).toBe(4);
+    expect(selBoxes[1].props("modelValue")).toBe("and"); // 行首连接符缺省 AND
+    selBoxes[1].vm.$emit("update:modelValue", "or");
+    await flushPromises();
+    await w.findAll("button").find((b) => b.text() === "保存配置")!.trigger("click");
+    await flushPromises();
+    const [, body] = mockPerf.patchTask.mock.calls[0] as unknown as [string, { spec: Record<string, any> }];
+    expect(body.spec.perf.ramp.sla).toEqual([
+      { metric: "ttft_ms", op: "<", value: 3000, join: "or" },
+      { metric: "qps", op: ">=", value: 5 },
+    ]);
   });
 
   it("爬坡 SLA 旧 dict 回填：方向表副本推断 op 转规则行", async () => {

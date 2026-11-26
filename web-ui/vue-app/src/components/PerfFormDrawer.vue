@@ -14,6 +14,7 @@ import * as F from "../api/functional";
 import { mockPerfDatasets } from "../data/mock";
 import { toast } from "../stores/toast";
 import {
+  JOIN_OPTS,
   LOWER_IS_BETTER,
   PERF_METRICS,
   emptyRuleRow,
@@ -36,14 +37,11 @@ const MODES = [
   { key: "probe", label: "摸高（SLA 二分）" },
   { key: "soak", label: "长稳（duration 驱动）" },
 ] as const;
-/** 规则行下拉选项（SelBox 用；v-model 值与后端 perf_common op/join 词汇一致） */
+/** 规则行下拉选项（SelBox 用；v-model 值与后端 perf_common op/join 词汇一致，
+ * JOIN_OPTS 自 perfMetrics 导入——阈值/SLA 行共用） */
 const OP_OPTS = [
   { value: ">=", label: "≥（大于等于）" },
   { value: "<", label: "＜（小于）" },
-];
-const JOIN_OPTS = [
-  { value: "and", label: "AND" },
-  { value: "or", label: "OR" },
 ];
 /** 指标候补（ComboBox 用；自由手填自定义键始终允许） */
 const METRIC_OPTS = PERF_METRICS.map((m) => ({ value: m.k, label: m.label }));
@@ -153,7 +151,8 @@ function compileRules(): PerfThresholdRule[] {
 }
 
 /** SLA 规则行 → spec 列表形状（后端 aite/tools/perf_common.resolve_sla 同构
- * 校验前置）；多行隐含 AND——全部合规才继续升档；全空行 = 不配（跑满全部档） */
+ * 校验前置）；join = 本行与下一行的连接符（末行不编译），行间 and/or 左结合
+ * ——组合规才继续升档；全空行 = 不配（跑满全部档） */
 function compileSla(): PerfThresholdRule[] {
   const out: PerfThresholdRule[] = [];
   form.slaRows.forEach((r, idx) => {
@@ -163,7 +162,9 @@ function compileSla(): PerfThresholdRule[] {
     if (!metric || !raw) throw new Error(`SLA 规则第 ${idx + 1} 行：指标与阈值需成对填写（不配请整行留空）`);
     const value = Number(raw);
     if (Number.isNaN(value) || value <= 0) throw new Error(`SLA 规则第 ${idx + 1} 行阈值须为正数：${raw}`);
-    out.push({ metric, op: r.op, value });
+    const rule: PerfThresholdRule = { metric, op: r.op, value };
+    if (idx < form.slaRows.length - 1) rule.join = r.join; // RISK: join 语义=本行连下一行，末行不写（与阈值行同构，后端折叠读上一行 join）
+    out.push(rule);
   });
   return out;
 }
@@ -366,19 +367,22 @@ function fillSpec(t: Task): void {
     form.gradFrom = str(carrier.from);
     form.gradTo = str(carrier.to);
     form.gradStep = str(carrier.step);
-    // SLA 规则行回填：列表形状直转；旧 {指标: 阈值} dict 按方向表副本推断 op
+    // SLA 规则行回填：列表形状直转（join：or 保留，其余含缺省归一 and）；
+    // 旧 {指标: 阈值} dict 按方向表副本推断 op
     const rawSla = carrier.sla as unknown;
     form.slaRows = Array.isArray(rawSla)
       ? (rawSla as PerfThresholdRule[]).map((r) => ({
           metric: String(r?.metric ?? ""),
           op: r?.op === ">=" ? (">=" as const) : ("<" as const),
           value: String(r?.value ?? ""),
+          join: r?.join === "or" ? ("or" as const) : ("and" as const), // RISK: 双形状兼容——缺省/非法 join 归一 and（旧任务 spec 无 join 字段）
         }))
       : rawSla && typeof rawSla === "object"
         ? Object.entries(rawSla as Record<string, number>).map(([k, v]) => ({
             metric: k,
             op: LOWER_IS_BETTER.has(k) ? ("<" as const) : (">=" as const),
             value: String(v),
+            join: "and" as const,
           }))
         : [emptySlaRow()];
     form.levelDuration = str(p.level_duration ?? p.duration);
@@ -687,8 +691,8 @@ async function submit(runAfter = true): Promise<void> {
             </div>
             <div v-for="(r, i) in form.slaRows" :key="i" class="p-row" style="gap: 8px; flex-wrap: wrap; align-items: center">
               <span class="p-label" style="min-width: 88px">
-                <template v-if="i > 0">且</template>
-                <template v-else>SLA 判据<i class="q" title="逐档收口判定，首次违反即停（不再升档）；多行 AND——全部合规才继续升档；不配则跑满全部档位">?</i></template>
+                <SelBox v-if="i > 0" v-model="form.slaRows[i - 1].join" :options="JOIN_OPTS" width="84px" title="本条与上一条的连接符" />
+                <template v-else>SLA 判据<i class="q" title="逐档收口判定，首次违反即停（不再升档）；行间 and/or 组合（左结合，缺省 AND）——组合规才继续升档；不配则跑满全部档位">?</i></template>
               </span>
               <ComboBox v-model="r.metric" :options="METRIC_OPTS" placeholder="指标（如 ttft_p95_ms）" width="200px" />
               <SelBox v-model="r.op" :options="OP_OPTS" width="132px" />
@@ -698,7 +702,7 @@ async function submit(runAfter = true): Promise<void> {
             <div class="p-row">
               <span class="p-label"></span>
               <button class="btn sm" type="button" @click="form.slaRows.push(emptySlaRow())">＋ 添加指标</button>
-              <span class="hint" style="font-size: 11px; color: var(--tx3)">逐档熔断 · 多行 AND · 留空跑满全部档</span>
+              <span class="hint" style="font-size: 11px; color: var(--tx3)">逐档熔断 · and / or 组合 · 留空跑满全部档</span>
             </div>
             <div class="p-row">
               <span class="p-label">每档时长（秒）</span>

@@ -61,6 +61,12 @@ export const emptyRuleRow = (): PerfThresholdRuleRow => ({
   join: "and",
 });
 
+/** 行间连接符下拉选项（阈值/SLA 规则行共用；值与后端 RULE_JOINS 词汇一致） */
+export const JOIN_OPTS = [
+  { value: "and", label: "AND" },
+  { value: "or", label: "OR" },
+];
+
 /** 后端 perf_common.LOWER_IS_BETTER 的前端副本——旧 dict 数值阈值回填时推断
  * op 用（越低越好 → <，其余 ≥）。两端漂移会把旧任务回填方向反：改任一侧
  * 搜另一侧同步（rg "LOWER_IS_BETTER" aite/ web-ui/vue-app/src） */
@@ -75,16 +81,19 @@ export const LOWER_IS_BETTER = new Set<string>([
   "error_rate",
 ]);
 
-/** SLA 熔断规则行（ramp.sla / rate.sla 列表形状的行模型，与阈值判定行同格式
- * 但无 not/join——多行隐含 AND，全部合规才继续升档） */
+/** SLA 熔断规则行（ramp.sla / rate.sla 列表形状的行模型，与阈值判定行同构但
+ * 无 not：join = 本行与下一行的连接符（缺省 and），行间 and/or 左结合——
+ * 组合规才继续升档） */
 export interface PerfSlaRow {
   metric: string;
   op: ">=" | "<";
   value: string;
+  join: "and" | "or";
 }
 
 export const emptySlaRow = (): PerfSlaRow => ({
   metric: "",
   op: "<",
   value: "",
+  join: "and",
 });

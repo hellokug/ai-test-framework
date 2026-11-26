@@ -9,6 +9,8 @@ from aite.tools.perf_common import (
     eval_metric_rules,
     expand_extra_flags,
     overall_metrics_map,
+    resolve_sla,
+    sla_verdict,
     validate_metric_rules,
 )
 
@@ -61,6 +63,27 @@ class TestEvalMetricRules:
              {"metric": "ttft_p95_ms", "op": "<", "value": 8000}], m)
         assert verdict2 is False
 
+    def test_join_consumes_previous_row(self):
+        # 判别性用例（join 错位回归钉）：第 k 行 join 连接第 k 与 k+1 行——
+        # [A join=or, B]：A 过 B 挂 → 组合（错读当前行 join 的旧实现按 and 判 False）
+        m = {"ttft_p95_ms": 750.0, "error_rate": 0.5}
+        verdict, _ = eval_metric_rules(
+            [{"metric": "ttft_p95_ms", "op": "<", "value": 800, "join": "or"},
+             {"metric": "error_rate", "op": "<", "value": 0.02}], m)
+        assert verdict is True
+        # 对照：同条件换 and → False
+        verdict2, _ = eval_metric_rules(
+            [{"metric": "ttft_p95_ms", "op": "<", "value": 800, "join": "and"},
+             {"metric": "error_rate", "op": "<", "value": 0.02}], m)
+        assert verdict2 is False
+        # 三行左结合：A过 or B挂 and C挂 → (True or False) and False = False
+        m3 = {"ttft_p95_ms": 750.0, "error_rate": 0.5, "qps": 1.0}
+        verdict3, _ = eval_metric_rules(
+            [{"metric": "ttft_p95_ms", "op": "<", "value": 800, "join": "or"},
+             {"metric": "error_rate", "op": "<", "value": 0.02, "join": "and"},
+             {"metric": "qps", "op": ">=", "value": 5}], m3)
+        assert verdict3 is False
+
     def test_missing_metric_is_unset(self):
         verdict, detail = eval_metric_rules(RULES, {"ttft_p95_ms": 750.0})
         assert verdict is None
@@ -92,7 +115,8 @@ class TestAttachThresholdVerdict:
         attach_threshold_verdict(out, RULES, [({"ttft_p95_ms": 750.0, "error_rate": 0.05, "qps": 6.0}, 100)])
         assert out.perf["threshold_verdict"]["verdict"] == "pass"
         out2 = ToolRunResult()
-        attach_threshold_verdict(out2, RULES, [({"ttft_p95_ms": 900.0, "error_rate": 0.0, "qps": 6.0}, 100)])
+        # join 消费修正后：False and !(0.0<0.02) or qps>=5 → 尾行 or 会兜底，fail 需三行全不满足
+        attach_threshold_verdict(out2, RULES, [({"ttft_p95_ms": 900.0, "error_rate": 0.0, "qps": 1.0}, 100)])
         assert out2.perf["threshold_verdict"]["verdict"] == "fail"
         out3 = ToolRunResult()
         attach_threshold_verdict(out3, RULES, [({"ttft_p95_ms": 750.0}, 100)])
@@ -148,6 +172,58 @@ class TestAppendMetricRowsWithRules:
         rows = []
         append_metric_rows(rows, {"ttft_p95_ms": 800}, "perf:c8", {"ttft_p95_ms": 750.0}, 10)
         assert rows[0].passed is True and rows[0].higher_is_better is False
+
+
+class TestResolveSla:
+    """resolve_sla 列表形状 join 校验/保留（与阈值 validate 同词汇）+ 旧 dict 兼容。"""
+
+    def test_list_form_keeps_join(self):
+        rules = resolve_sla({"ramp": {"from": 1, "to": 4, "step": 3,
+                                      "sla": [{"metric": "ttft_ms", "op": "<", "value": 3000, "join": "or"},
+                                              {"metric": "qps", "op": ">=", "value": 5}]}}, allow=True)
+        assert rules == [{"metric": "ttft_ms", "op": "<", "value": 3000.0, "join": "or"},
+                         {"metric": "qps", "op": ">=", "value": 5.0}]
+
+    def test_rejects_bad_join(self):
+        with pytest.raises(ValueError, match="join"):
+            resolve_sla({"ramp": {"from": 1, "to": 2, "step": 1,
+                                  "sla": [{"metric": "qps", "op": ">=", "value": 5, "join": "not"}]}},
+                        allow=True)
+
+    def test_dict_form_unchanged_and_joinless(self):
+        rules = resolve_sla({"ramp": {"from": 1, "to": 2, "step": 1, "sla": {"ttft_ms": 3000}}},
+                            allow=True)
+        assert rules == [{"metric": "ttft_ms", "op": "<", "value": 3000.0}]
+
+
+class TestSlaVerdict:
+    """sla_verdict 行间 join 左结合折叠（缺指标跳过；纯 AND 组与历史行为逐位一致）。"""
+
+    def test_default_and_matches_history(self):
+        # 全 AND：任一违反即整组违规，报首个违反指标
+        rules = [{"metric": "ttft_ms", "op": "<", "value": 3000},
+                 {"metric": "qps", "op": ">=", "value": 5}]
+        assert sla_verdict({"ttft_ms": 5000.0, "qps": 6.0}, rules) == (False, "ttft_ms")
+        assert sla_verdict({"ttft_ms": 5000.0, "qps": 1.0}, rules) == (False, "ttft_ms")
+        assert sla_verdict({"ttft_ms": 800.0, "qps": 6.0}, rules) == (True, None)
+
+    def test_or_group_passes_with_one_ok(self):
+        # [A or B]：A 挂 B 过 → 组合规（历史隐含 AND 会误熔断）
+        rules = [{"metric": "ttft_ms", "op": "<", "value": 3000, "join": "or"},
+                 {"metric": "qps", "op": ">=", "value": 5}]
+        assert sla_verdict({"ttft_ms": 5000.0, "qps": 6.0}, rules) == (True, None)
+        # 全挂 → 违规，报首个违反指标
+        assert sla_verdict({"ttft_ms": 5000.0, "qps": 1.0}, rules) == (False, "ttft_ms")
+
+    def test_missing_metrics_skipped(self):
+        # 缺指标行跳过（join 归其左右两行）；全缺 → 视为合规（宁缺毋错）
+        rules = [{"metric": "ttft_ms", "op": "<", "value": 3000},
+                 {"metric": "qps", "op": ">=", "value": 5, "join": "or"}]
+        # ttft 缺 → 只评 qps：qps 过 → 合规
+        assert sla_verdict({"qps": 6.0}, rules) == (True, None)
+        # qps 挂 → 违规（缺省跳过的 ttft 不参与折叠，qps 单行即组）
+        assert sla_verdict({"qps": 1.0}, rules) == (False, "qps")
+        assert sla_verdict({}, rules) == (True, None)
 
 
 class TestSuccessRate:

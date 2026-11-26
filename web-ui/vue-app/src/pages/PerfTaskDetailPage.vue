@@ -403,6 +403,13 @@ const gradText = computed(() => {
   const par = (p.baseline as Record<string, unknown>)?.parallel ?? (p.soak as Record<string, unknown>)?.parallel;
   return par !== undefined ? `固定 ${par}` : "—";
 });
+/** SLA 规则列表 → 单行文本：行间按上一行 join 显示 OR/AND（旧运行无 join →
+ * AND，与历史隐含 AND 口径一致），与阈值规则组文案同风格 */
+function slaRulesText(rules: { metric: string; op: string; value: number; join?: string }[]): string {
+  return rules
+    .map((r, i) => `${i > 0 ? (rules[i - 1].join === "or" ? " OR " : " AND ") : ""}${r.metric}${r.op === ">=" ? "≥" : "＜"}${r.value}`)
+    .join("");
+}
 const slaPairs = computed(() => {
   const p = (task.value?.spec?.perf || {}) as Record<string, unknown>;
   const sla =
@@ -412,10 +419,7 @@ const slaPairs = computed(() => {
     {};
   // RISK: 双形状兼容靠 Array.isArray 判别——形状由后端 resolve_sla 归一化保证，混入半结构数据会渲染 [object Object]
   if (Array.isArray(sla)) {
-    const parts = (sla as Record<string, unknown>[]).map(
-      (r) => `${r?.metric}${r?.op === ">=" ? "≥" : "＜"}${r?.value}`,
-    );
-    return parts.length ? parts.join(" · ") : "无 SLA";
+    return sla.length ? slaRulesText(sla as { metric: string; op: string; value: number; join?: string }[]) : "无 SLA";
   }
   const e = Object.entries((sla || {}) as Record<string, unknown>)[0];
   return e ? `${e[0]} ≤ ${e[1]}` : "无 SLA";
@@ -429,12 +433,12 @@ const durText = computed(() => {
 });
 const slaInfoTyped = computed(() => (slaInfo.value ? (slaInfo.value as NonNullable<PerfTimeseries["sla"]>) : null));
 const stopInfoTyped = computed(() => (stopInfo.value ? (stopInfo.value as NonNullable<PerfTimeseries["stop"]>) : null));
-/** SLA 判据回显（新运行 = 规则列表 [{metric, op, value}]；旧运行 = {指标: 阈值} dict） */
+/** SLA 判据回显（新运行 = 规则列表 [{metric, op, value, join?}]；旧运行 = {指标: 阈值} dict） */
 const slaCriteriaText = computed(() => {
   const m = slaInfoTyped.value?.metrics;
   if (!m) return "—";
   if (Array.isArray(m)) {
-    return m.map((r) => `${r.metric}${r.op === ">=" ? "≥" : "＜"}${r.value}`).join(" · ") || "—";
+    return slaRulesText(m) || "—";
   }
   return Object.entries(m as Record<string, number>).map(([k, v]) => `${k}≤${v}`).join(" · ") || "—";
 });

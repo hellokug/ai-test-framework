@@ -109,8 +109,9 @@ def _positive_finite(value) -> bool:
 def resolve_sla(cfg: dict, *, allow: bool) -> list[dict]:
     """爬坡 SLA（ramp.sla / rate.sla）→ 归一化判据规则列表（空 = 未配）。
 
-    新形状 [{metric, op, value}]（低代码行，与 tools.metric_thresholds 同构：
-    op ∈ RULE_OPS，多行隐含 AND——全部合规才继续升档）；兼容旧 {指标: 阈值}
+    新形状 [{metric, op, value, join?}]（低代码行，与 tools.metric_thresholds
+    同构：op ∈ RULE_OPS，join = 本行与下一行的连接符（缺省 and），行间
+    and/or 左结合——组合规才继续升档）；兼容旧 {指标: 阈值}
     dict（方向按 LOWER_IS_BETTER 推断：≤ 阈值合规，其余 ≥）。配置后压测逐档
     收口判定、首次违反即停（不再升档）并报告最大合规档。
     allow=False（无逐档熔断能力的引擎）配了即报错——错误显式化，不静默忽略。
@@ -158,28 +159,47 @@ def resolve_sla(cfg: dict, *, allow: bool) -> list[dict]:
                              f"{' / '.join(RULE_OPS)}，得到 {op!r}")
         if not _positive_finite(item.get("value")):
             raise ValueError(f"SLA 规则第 {i} 条（{metric}）value 须为正数")
-        rules.append({"metric": metric, "op": op,
-                      "value": float(item["value"])})
+        rule: dict = {"metric": metric, "op": op, "value": float(item["value"])}
+        join = item.get("join")
+        if join is not None:
+            if join not in RULE_JOINS:
+                raise ValueError(f"SLA 规则第 {i} 条（{metric}）join 须为 "
+                                 f"{' / '.join(RULE_JOINS)}，得到 {join!r}")
+            rule["join"] = join
+        rules.append(rule)
     return rules
 
 
 def sla_verdict(metrics: dict, rules: list[dict]) -> tuple[bool, str | None]:
-    """档级指标 × SLA 规则组 → (是否全部合规, 首个违反指标)。
+    """档级指标 × SLA 规则组 → (规则组是否合规, 首个违反指标)。
 
     逐条 cond = observed OP value（等于边界按 op 精确区分 ≥ 与 <，与
     tools.metric_thresholds 同语义）；该指标本档未产出（None）不判定——
-    宁缺毋错，不让缺数据误触发熔断。
+    宁缺毋错，不让缺数据误触发熔断。行间 join（缺省 and）左结合折叠：
+    第 k 行 join 连接第 k 与 k+1 行，缺指标行跳过后连接符仍归其左右两行；
+    纯 AND 组与历史隐含 AND 行为逐位一致。
     """
-    violated = None
-    for rule in rules:
+    violated: str | None = None
+    result: bool | None = None
+    prev_idx = -1   # 上一「已评估」行下标（缺指标行跳过，join 读它的）
+    for idx, rule in enumerate(rules):
         value = metrics.get(rule["metric"])
         if value is None:
             continue
-        ok = (float(value) >= rule["value"] if rule["op"] == ">="
-              else float(value) < rule["value"])
-        if not ok and violated is None:
-            violated = rule["metric"]
-    return violated is None, violated
+        cond = (float(value) >= rule["value"] if rule["op"] == ">="
+                else float(value) < rule["value"])
+        if result is None:
+            result = cond
+        else:
+            # RISK: join 读上一已评估行（prev_idx），非当前行——与阈值 eval 同约定
+            result = ((result and cond)
+                      if rules[prev_idx].get("join", "and") == "and"
+                      else (result or cond))
+        if not cond and violated is None:
+            violated = rule["metric"]   # 首个违反行（仅整组违规时返回）
+        prev_idx = idx
+    # result None = 无可评估指标（宁缺毋错，视为合规）；False 必有违反行（折叠不变量）
+    return (result is None or result), (violated if result is False else None)
 
 
 def resolve_load(cfg: dict) -> tuple[str, str, dict | None]:
@@ -436,7 +456,7 @@ def validate_metric_rules(raw: Any) -> list[dict]:
     """tools.metric_thresholds 列表形状 → 归一化规则列表（创建/运行前校验）。
 
     每条 {metric, op, value, not?, join?}：op ∈ {">=", "<"}；not（表单的 !）
-    逐条取反；join 是本行与下一行的连接符（"and" / "or"，首行的 join 忽略）。
+    逐条取反；join 是本行与下一行的连接符（"and" / "or"，末行的 join 无下一行不消费）。
     """
     if not isinstance(raw, list) or not raw:
         raise ValueError("阈值规则须为非空数组（低代码行编译产物）")
@@ -492,8 +512,11 @@ def eval_metric_rules(rules: list[dict],
                            "value": rule["value"], "observed": None,
                            "cond": None, "not": bool(rule.get("not"))})
             return None, detail
+        # RISK: join 消费读上一行（i≥2 时 rules[i-2]）——第 k 行 join 是第 k 与
+        # k+1 行的连接符，与前端编译（非末行写 join）和详情页分隔文案同约定
+        # （曾错读成当前行自身 join：两行组 [A join=or, B] 显示 OR 实判 AND）
         result = cond if result is None else (
-            (result and cond) if rules[i - 1].get("join", "and") == "and"
+            (result and cond) if rules[i - 2].get("join", "and") == "and"
             else (result or cond))
         detail.append({"metric": rule["metric"], "op": rule["op"],
                        "value": rule["value"], "observed": observed,
