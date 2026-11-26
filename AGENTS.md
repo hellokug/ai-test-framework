@@ -229,6 +229,13 @@ tests/integration/test_accuracy_assets_api.py -q`；功能资产层 →
   extra_body）→ 结论卡 `PerfTaskDetailPage.vue` thresholdVerdict（详情页整组
   and/or/! 判定）→ 测试 `tests/unit/test_perf_common.py`、
   `src/components/__tests__/PerfFormDrawer.mount.test.ts`。
+- **perf 详情统计矩阵（2026-11-26）**：PerfTaskDetailPage「统计结果」卡 = 原整体统计条
+  + overall 精简表合并，一列一指标、行固定 值/阈值/结果；列模型 STAT_COLS 经
+  useColModel 注册 tableId `perf-detail-stats`（⚙ 显隐/拖宽/恢复默认全复用
+  ColSettings + tableCols 同一 localStorage 键，默认全显），max_concurrency 列取
+  runLoad 不走 summaries；表 minWidth=角列+可见列宽和（table-layout:fixed +
+  .tbl-wrap 横滚 + 行标签 sticky 左固定）；加指标 = STAT_COLS 加一行 + mock/后端
+  summaries 对应 metric。
 
 ## 改动收尾必答：要不要重启（2026-11-11 owner 要求，长期有效）
 

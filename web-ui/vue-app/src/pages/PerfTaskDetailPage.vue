@@ -1,17 +1,20 @@
 <script setup lang="ts">
 /** 性能任务详情（对齐 v1 showPerfTask）：运行态 4 迷你卡（已运行/时长口径/SLA 判据/
- * 梯度）+ 标签页布局——结果统计（整体统计条 + SLA 爬坡结论 + 阈值判定 + overall
- * 精简表 + 报告产物）、详情（指标图单列全宽逐行下排 timeseries.combined）、日志
- * （work_dir 全产物 scope=all + 关键行抽取，仅激活时拉取并按 run 缓存）、执行记录
- * （任务定义快照 + 全部轮次明细，点行切轮——selRunId 覆盖默认取最新）。运行中 5s
- * 自轮询只打当前 tab。整体统计条两段：端到端时延 + 吞吐与负载（RPS/TPS/平均输入
- * 输出长度/最大并发）；详情图首位为并发梯度阶梯。 */
+ * 梯度）+ 标签页布局——结果统计（统计矩阵 + SLA 爬坡结论 + 阈值判定 + 报告产物）、
+ * 详情（指标图单列全宽逐行下排 timeseries.combined）、日志（work_dir 全产物 scope=all
+ * + 关键行抽取，仅激活时拉取并按 run 缓存）、执行记录（任务定义快照 + 全部轮次明细，
+ * 点行切轮——selRunId 覆盖默认取最新）。运行中 5s 自轮询只打当前 tab。统计矩阵合并
+ * 原「整体统计条」（端到端时延 + 吞吐与负载）与「overall 精简表」（值/阈值/结果）：
+ * 一列一指标、行固定 值/阈值/结果，列默认全显、右上 ⚙ 显隐（tableCols 持久化）；
+ * 详情图首位为并发梯度阶梯。 */
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ensureLive, live } from "../api/client";
 import * as P from "../api/perf";
 import { mockPerfRun, mockPerfTask, mockPerfTimeseries } from "../data/mock";
 import { toast } from "../stores/toast";
+import { tableCols, type ColDef } from "../stores/tableCols";
+import { useColModel } from "../composables/useColModel";
 import type { HistoryRound, PerfLoadInfo, PerfTimeseries, RunLogs, RunRecord, RunSummary, Task } from "../types";
 import { baseAxis, baseTooltip, clockAxis, getChartTheme, type ChartTheme } from "../utils/chart";
 import { fmtNum, roundDur, shortTime } from "../utils/format";
@@ -20,6 +23,7 @@ import EChart from "../components/EChart.vue";
 import PerfFormDrawer from "../components/PerfFormDrawer.vue";
 import DetailTabs from "../components/DetailTabs.vue";
 import RunLogsPanel from "../components/RunLogsPanel.vue";
+import ColSettings from "../components/ColSettings.vue";
 
 type TabKey = "stats" | "detail" | "logs" | "record";
 const TABS: { key: TabKey; label: string }[] = [
@@ -50,7 +54,7 @@ const drawer = ref<{ mode: "edit" | "copy" } | null>(null);
 const tabHint = computed(
   () =>
     ({
-      stats: "整体统计 + SLA 爬坡结论 + 阈值判定 + overall 精简表",
+      stats: "统计矩阵（一列一指标 · ⚙ 列显隐） + SLA 爬坡结论 + 阈值判定",
       detail: "指标时序图单列全宽逐行下排（timeseries.combined）",
       logs: "work_dir 全产物：执行日志（关键行）· 运行状态 · 报告产物",
       record: "任务定义快照 + 全部轮次明细（点行切轮）",
@@ -436,40 +440,42 @@ const slaCriteriaText = computed(() => {
   return Object.entries(m as Record<string, number>).map(([k, v]) => `${k}≤${v}`).join(" · ") || "—";
 });
 
-/* ---------------- 整体统计（仅端到端）与精简统计表（结果统计 tab） ---------------- */
+/* ---------------- 统计矩阵（结果统计 tab：一列一指标，右上 ⚙ 列显隐） ---------------- */
 
-/** 整体统计条第一段：端到端时延 overall 行（avg/p50/p95/p99/max）；上游 None
- * 值不发行 → 显示 —；第二段吞吐与负载见 THRUPUT_STATS */
-const E2E_STATS = [
-  { k: "latency_avg_ms", label: "端到端 avg（ms）" },
-  { k: "latency_p50_ms", label: "端到端 p50（ms）" },
-  { k: "latency_p95_ms", label: "端到端 p95（ms）" },
-  { k: "latency_p99_ms", label: "端到端 p99（ms）" },
-  { k: "latency_max_ms", label: "端到端 max（ms）" },
-] as const;
-
-/** 吞吐与负载大数（整体统计条第二段）：取 overall 行（perf_adapter
- * _SUMMARY_METRICS 两适配器同名产出），TPS 即输出吞吐 output_tps */
-const THRUPUT_STATS = [
-  { k: "qps", label: "RPS（请求/秒）" },
-  { k: "output_tps", label: "TPS（tokens/s）" },
-  { k: "avg_input_tokens", label: "平均输入长度（tokens）" },
-  { k: "avg_output_tokens", label: "平均输出长度（tokens）" },
-] as const;
-
-/** 精简统计表：overall 行核心指标的阈值判定（qps/吞吐族与上方大数条同源：
- * 条=概览无阈值、表=达标判定；档级明细与全部分位进「压测大屏」） */
-const OVERALL_ROWS = [
-  { k: "qps", label: "QPS（请求/秒）" },
-  { k: "output_tps", label: "TPS（tokens/s）" },
-  { k: "avg_input_tokens", label: "平均输入长度（tokens）" },
-  { k: "avg_output_tokens", label: "平均输出长度（tokens）" },
-  { k: "error_rate", label: "错误率" },
-  { k: "ttft_ms", label: "TTFT avg（ms）" },
-  { k: "ttft_p95_ms", label: "TTFT p95（ms）" },
-  { k: "tpot_ms", label: "TPOT avg（ms）" },
-  { k: "itl_ms", label: "ITL avg（ms）" },
-] as const;
+/** 合并统计矩阵 = 原「整体统计条」（端到端时延 + 吞吐与负载大数）∪「overall 精简表」：
+ * 一列一指标，行固定 值/阈值/结果；列默认全显（当前全部指标都在），⚙ 弹层可隐藏
+ * 不常用项（tableCols 持久化 localStorage，「恢复默认」复位）。列序按 吞吐负载 →
+ * 时延 → 端到端分位 → 最大并发 分组；max_concurrency 不在 summaries（取
+ * run.details.perf.load 实际产出，见 runLoad）。 */
+const STATS_TABLE_ID = "perf-detail-stats";
+const STAT_COLS: ColDef[] = [
+  { key: "qps", label: "RPS（请求/s）", w: 116 },
+  { key: "output_tps", label: "TPS（tokens/s）", w: 120 },
+  { key: "avg_input_tokens", label: "平均输入长度", w: 108 },
+  { key: "avg_output_tokens", label: "平均输出长度", w: 108 },
+  { key: "error_rate", label: "错误率", w: 88 },
+  { key: "ttft_ms", label: "TTFT avg（ms）", w: 120 },
+  { key: "ttft_p95_ms", label: "TTFT p95（ms）", w: 116 },
+  { key: "tpot_ms", label: "TPOT avg（ms）", w: 116 },
+  { key: "itl_ms", label: "ITL avg（ms）", w: 116 },
+  { key: "latency_avg_ms", label: "端到端 avg（ms）", w: 124 },
+  { key: "latency_p50_ms", label: "端到端 p50（ms）", w: 120 },
+  { key: "latency_p95_ms", label: "端到端 p95（ms）", w: 120 },
+  { key: "latency_p99_ms", label: "端到端 p99（ms）", w: 120 },
+  { key: "latency_max_ms", label: "端到端 max（ms）", w: 120 },
+  { key: "max_concurrency", label: "最大并发", w: 92 },
+];
+const { visibleCols, colW, startResize } = useColModel(STATS_TABLE_ID, STAT_COLS, "统计结果");
+/** 表最小宽 = 角列 + 可见列宽和：table-layout:fixed 下列宽不被内容压缩，
+ * 放不下时 .tbl-wrap 横向滚动（行标签列 sticky 左固定） */
+const statMinWidth = computed(
+  () => `${88 + visibleCols.value.reduce((s, c) => s + tableCols.widthOf(STATS_TABLE_ID, c.key), 0)}px`,
+);
+/** 值行取数：max_concurrency 走 runLoad，其余取 overall 行 summaries */
+function statCell(k: string): string | number {
+  if (k === "max_concurrency") return runLoad.value?.max_concurrency ?? "—";
+  return fmtNum(byMetric(k)?.value) ?? "—";
+}
 </script>
 
 <template>
@@ -524,30 +530,58 @@ const OVERALL_ROWS = [
       <DetailTabs v-model="activeTab" :tabs="TABS" :hint="tabHint" />
 
       <template v-if="activeTab === 'stats'">
-        <section class="card">
+        <section v-if="running" class="card">
           <div class="card-head">
-            <h3>{{ running ? "执行状态" : "整体统计" }}</h3>
-            <span class="sub">{{ running ? "压测运行中——曲线随请求完成实时刷新（「详情」标签页 / 压测大屏）· 本卡 5s 轮询" : "overall 行 · 端到端时延 + 吞吐与负载（TPS=输出吞吐）· 阈值判定见下方精简表 · 指标曲线进「详情」标签页" }}</span>
+            <h3>执行状态</h3>
+            <span class="sub">压测运行中——曲线随请求完成实时刷新（「详情」标签页 / 压测大屏）· 本卡 5s 轮询</span>
             <span class="tag mono">{{ task.spec?.engine }} · {{ modeLabel }}</span>
           </div>
-          <div v-if="running" class="mini-stats">
+          <div class="mini-stats">
             <div class="mstat"><b>{{ roundDur(task) ?? "—" }}</b><span>已运行</span></div>
             <div class="mstat"><b>{{ durText }}</b><span>时长口径</span></div>
             <div class="mstat ac"><b>{{ slaPairs }}</b><span>SLA 判据</span></div>
             <div class="mstat"><b>{{ gradText }}</b><span>并发 / QPS 梯度</span></div>
           </div>
-          <div v-else>
-            <div class="mini-stats" style="grid-template-columns: repeat(5, 1fr)">
-              <div v-for="st in E2E_STATS" :key="st.k" class="mstat">
-                <b>{{ fmtNum(byMetric(st.k)?.value) ?? "—" }}</b><span>{{ st.label }}</span>
-              </div>
-            </div>
-            <div class="mini-stats" style="grid-template-columns: repeat(5, 1fr); margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line)">
-              <div v-for="st in THRUPUT_STATS" :key="st.k" class="mstat">
-                <b>{{ fmtNum(byMetric(st.k)?.value) ?? "—" }}</b><span>{{ st.label }}</span>
-              </div>
-              <div class="mstat"><b>{{ runLoad?.max_concurrency ?? "—" }}</b><span>最大并发</span></div>
-            </div>
+        </section>
+
+        <section class="card">
+          <div class="card-head">
+            <h3>统计结果</h3>
+            <span class="sub">overall 行 · 总请求 {{ overall?.count ?? "—" }}<template v-if="runLoad"> · 实际档位 {{ runLoad.levels.join("→") }} · 最大并发 {{ runLoad.max_concurrency ?? "—" }}</template> · 一列一指标，右上 ⚙ 可隐藏不常用列（默认全展示）</span>
+            <ColSettings />
+          </div>
+          <div class="tbl-wrap">
+            <table class="fixcols stat-matrix" :style="{ minWidth: statMinWidth }">
+              <thead>
+                <tr>
+                  <th class="corner" :style="{ width: '88px' }"></th>
+                  <th v-for="c in visibleCols" :key="c.key" class="rz" :style="{ width: colW(c.key) }">
+                    {{ c.label }}
+                    <span class="rz-handle" aria-hidden="true" @mousedown="startResize($event, c.key)"></span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-if="!overall"><td :colspan="visibleCols.length + 1" class="empty">暂无 overall 指标摘要（运行结束 collect 后产出）</td></tr>
+                <template v-else>
+                  <tr>
+                    <td class="rowlab">值</td>
+                    <td v-for="c in visibleCols" :key="c.key" class="num mono">{{ statCell(c.key) }}</td>
+                  </tr>
+                  <tr>
+                    <td class="rowlab">阈值</td>
+                    <td v-for="c in visibleCols" :key="c.key" class="num dim">{{ byMetric(c.key)?.threshold ?? "—" }}</td>
+                  </tr>
+                  <tr>
+                    <td class="rowlab">结果</td>
+                    <td v-for="c in visibleCols" :key="c.key">
+                      <span v-if="byMetric(c.key)?.passed == null" class="faint">—</span>
+                      <span v-else class="lamp" :class="byMetric(c.key)!.passed ? 'ok' : 'bad'"><i></i>{{ byMetric(c.key)!.passed ? "达标" : "未达标" }}</span>
+                    </td>
+                  </tr>
+                </template>
+              </tbody>
+            </table>
           </div>
         </section>
 
@@ -578,46 +612,20 @@ const OVERALL_ROWS = [
           </div>
         </section>
 
-        <div class="grid2" style="align-items: start; margin-bottom: 14px">
-          <section class="card" style="margin-bottom: 0">
-            <div class="card-head"><h3>统计结果表</h3><span class="sub">overall 行 · 总请求 {{ overall?.count ?? "—" }}<template v-if="runLoad"> · 实际档位 {{ runLoad.levels.join("→") }} · 最大并发 {{ runLoad.max_concurrency ?? "—" }}</template></span></div>
-            <table>
-              <thead><tr><th>指标</th><th>值</th><th>阈值</th><th>结果</th></tr></thead>
-              <tbody>
-                <tr v-if="runLoad">
-                  <td>实际最大并发</td>
-                  <td class="num mono">{{ runLoad.max_concurrency ?? "—" }}</td>
-                  <td class="num dim">—</td>
-                  <td><span class="faint">—</span></td>
-                </tr>
-                <tr v-if="!summaries.length"><td colspan="4" class="empty">暂无指标摘要（运行结束 collect 后产出）</td></tr>
-                <tr v-for="row in OVERALL_ROWS" :key="row.k">
-                  <td>{{ row.label }}</td>
-                    <td class="num mono">{{ fmtNum(byMetric(row.k)?.value) ?? "—" }}</td>
-                  <td class="num dim">{{ byMetric(row.k)?.threshold ?? "—" }}</td>
-                  <td>
-                    <span v-if="byMetric(row.k)?.passed == null" class="faint">—</span>
-                    <span v-else class="lamp" :class="byMetric(row.k)!.passed ? 'ok' : 'bad'"><i></i>{{ byMetric(row.k)!.passed ? "达标" : "未达标" }}</span>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </section>
-          <section class="card" style="margin-bottom: 0">
-            <div class="card-head"><h3>报告产物</h3><span class="sub">落盘 work_dir（全文内容见「日志」标签页）</span></div>
-            <div class="kv" style="padding: 12px 16px">
-              <template v-for="(v, k) in reports" :key="k">
-                <span class="k">{{ k }}</span><span class="v mono">{{ v }}</span>
-              </template>
-              <span v-if="!Object.keys(reports).length" class="k">—</span>
-              <span v-if="!Object.keys(reports).length" class="v faint">暂无报告产物</span>
-              <template v-if="run?.details?.work_dir">
-                <span class="k">work_dir</span><span class="v mono">{{ run.details.work_dir }}</span>
-                <span class="k">运行日志</span><span class="v mono">{{ run.details.work_dir }}/logs/{{ task.spec?.engine === "locust" ? "locust" : "perf" }}.log</span>
-              </template>
-            </div>
-          </section>
-        </div>
+        <section class="card">
+          <div class="card-head"><h3>报告产物</h3><span class="sub">落盘 work_dir（全文内容见「日志」标签页）</span></div>
+          <div class="kv" style="padding: 12px 16px">
+            <template v-for="(v, k) in reports" :key="k">
+              <span class="k">{{ k }}</span><span class="v mono">{{ v }}</span>
+            </template>
+            <span v-if="!Object.keys(reports).length" class="k">—</span>
+            <span v-if="!Object.keys(reports).length" class="v faint">暂无报告产物</span>
+            <template v-if="run?.details?.work_dir">
+              <span class="k">work_dir</span><span class="v mono">{{ run.details.work_dir }}</span>
+              <span class="k">运行日志</span><span class="v mono">{{ run.details.work_dir }}/logs/{{ task.spec?.engine === "locust" ? "locust" : "perf" }}.log</span>
+            </template>
+          </div>
+        </section>
       </template>
 
       <template v-else-if="activeTab === 'detail'">
@@ -715,4 +723,12 @@ const OVERALL_ROWS = [
 .rnd-row:hover td { background: color-mix(in srgb, var(--ac) 6%, transparent); }
 .rnd-row.cur td { background: color-mix(in srgb, var(--ac) 10%, transparent); }
 .err-cell { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--bad); }
+/* 统计矩阵：fixed 布局列宽不被内容压缩（minWidth 兜底 → .tbl-wrap 横向滚动）；
+ * 角列/行标签列 sticky 左固定，横滚时「值/阈值/结果」行头始终可见 */
+.stat-matrix { table-layout: fixed; }
+.stat-matrix th.corner { position: sticky; left: 0; z-index: 2; border-right: 1px solid var(--line); }
+.stat-matrix td.rowlab {
+  position: sticky; left: 0; z-index: 1; background: var(--panel);
+  border-right: 1px solid var(--line); font-weight: 600; color: var(--tx2); white-space: nowrap;
+}
 </style>

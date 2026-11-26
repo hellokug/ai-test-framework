@@ -688,6 +688,10 @@ export function mockPerfRun(runId: number): RunRecord | null {
       mk(undefined, "output_tps", 760.5, 200),
       mk(undefined, "avg_input_tokens", 1820, 200),
       mk(undefined, "avg_output_tokens", 512, 200),
+      mk(undefined, "error_rate", 0, 200),
+      mk(undefined, "ttft_ms", 780, 200),
+      mk(undefined, "tpot_ms", 42, 200),
+      mk(undefined, "itl_ms", 38, 200),
     ],
     details: {
       work_dir: `./reports/tool/perf/${t.name}/${runId}`,
