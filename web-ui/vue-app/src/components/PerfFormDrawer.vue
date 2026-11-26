@@ -7,6 +7,7 @@
  * PATCH（名字冲突时副本已按「· 副本」名留在列表）；旧 dict 阈值回填按方向表副本（LOWER_IS_BETTER）推断 op。 */
 import { computed, onMounted, reactive, ref } from "vue";
 import SelBox from "./SelBox.vue";
+import ComboBox from "./ComboBox.vue";
 import { ensureLive, live } from "../api/client";
 import * as P from "../api/perf";
 import * as F from "../api/functional";
@@ -44,6 +45,8 @@ const JOIN_OPTS = [
   { value: "and", label: "AND" },
   { value: "or", label: "OR" },
 ];
+/** 指标候补（ComboBox 用；自由手填自定义键始终允许） */
+const METRIC_OPTS = PERF_METRICS.map((m) => ({ value: m.k, label: m.label }));
 
 const busy = ref(false);
 const perfDatasets = ref<PerfDataset[]>([]);
@@ -502,9 +505,6 @@ async function submit(runAfter = true): Promise<void> {
         <div class="crumb">压测客户端不自研（evalscope-perf / locust）· aite 编排与统一入库 · TTFT/TPOT/ITL/吞吐分档</div>
       </div>
       <div class="d-body">
-        <datalist id="perf-metric-opts">
-          <option v-for="m in PERF_METRICS" :key="m.k" :value="m.k">{{ m.label }}</option>
-        </datalist>
         <div class="form-sec">
           <div class="sec-head"><span class="sec-num">1</span><b>引擎与模式</b></div>
           <div class="chips-edit" style="margin-bottom: 10px">
@@ -690,7 +690,7 @@ async function submit(runAfter = true): Promise<void> {
                 <template v-if="i > 0">且</template>
                 <template v-else>SLA 判据<i class="q" title="逐档收口判定，首次违反即停（不再升档）；多行 AND——全部合规才继续升档；不配则跑满全部档位">?</i></template>
               </span>
-              <input v-model="r.metric" class="in mono" list="perf-metric-opts" placeholder="指标（如 ttft_p95_ms）" style="width: 200px" />
+              <ComboBox v-model="r.metric" :options="METRIC_OPTS" placeholder="指标（如 ttft_p95_ms）" width="200px" />
               <SelBox v-model="r.op" :options="OP_OPTS" width="132px" />
               <input v-model="r.value" class="in" placeholder="阈值" style="width: 120px" />
               <span class="op" title="删除该行" style="cursor: pointer" @click="form.slaRows.splice(i, 1)">✕</span>
@@ -708,7 +708,7 @@ async function submit(runAfter = true): Promise<void> {
           <template v-else-if="form.perfMode === 'probe'">
             <div class="p-row">
               <span class="p-label">SLA 指标<i class="req">*</i><i class="q" title="二分搜索的合规约束（引擎按上限 AND 组判）">?</i></span>
-              <input v-model="form.slaMetric" class="in mono" list="perf-metric-opts" placeholder="选择或手填，如 ttft_p95_ms" style="max-width: 300px" />
+              <ComboBox v-model="form.slaMetric" :options="METRIC_OPTS" placeholder="选择或手填，如 ttft_p95_ms" width="300px" />
             </div>
             <div class="p-row">
               <span class="p-label">SLA 上限<i class="req">*</i></span>
@@ -773,7 +773,7 @@ async function submit(runAfter = true): Promise<void> {
               <template v-else>当</template>
             </span>
             <span class="chip" :class="{ on: r.not }" style="cursor: pointer" title="取反该条（!）" @click="r.not = !r.not">!</span>
-            <input v-model="r.metric" class="in mono" list="perf-metric-opts" placeholder="指标（如 ttft_p95_ms）" style="width: 220px" />
+            <ComboBox v-model="r.metric" :options="METRIC_OPTS" placeholder="指标（如 ttft_p95_ms）" width="220px" />
             <SelBox v-model="r.op" :options="OP_OPTS" width="132px" />
             <input v-model="r.value" class="in" placeholder="阈值" style="width: 130px" />
             <span class="op" title="删除该行" style="cursor: pointer" @click="form.ruleRows.splice(i, 1)">✕</span>

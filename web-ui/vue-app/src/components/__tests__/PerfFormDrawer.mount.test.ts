@@ -108,10 +108,10 @@ describe("PerfFormDrawer 挂载（v2 五分区）", () => {
 
   it("阈值判定：edit 态列表形状回填（指标/op/not 还原）", async () => {
     const w = await newDrawer({ mode: "edit", task: mkTask() });
-    const metricInputs = w.findAll("input[list]");
-    expect(metricInputs.length).toBe(2); // 两行规则指标（baseline 模式无 SLA 输入）
-    expect((metricInputs[0].element as HTMLInputElement).value).toBe("ttft_p95_ms");
-    expect((metricInputs[1].element as HTMLInputElement).value).toBe("qps");
+    const metricCombos = w.findAllComponents({ name: "ComboBox" });
+    expect(metricCombos.length).toBe(2); // 两行规则指标（baseline 模式无 SLA 输入）
+    expect(metricCombos[0].props("modelValue")).toBe("ttft_p95_ms");
+    expect(metricCombos[1].props("modelValue")).toBe("qps");
     const ops = w.findAllComponents({ name: "SelBox" }).map((c) => c.props("modelValue"));
     expect(ops).toContain("<");
     expect(w.findAll(".chip").some((c) => c.text() === "!" && c.classes().includes("on"))).toBe(true); // 第二行 not
@@ -125,7 +125,7 @@ describe("PerfFormDrawer 挂载（v2 五分区）", () => {
         tools: { metric_thresholds: [{ metric: "error_rate", op: "<", value: 0.02 }] },
       }),
     });
-    await w.findAll("input[list]")[0].setValue("ttft_p95_ms");
+    await w.findAllComponents({ name: "ComboBox" })[0].find("input").setValue("ttft_p95_ms");
     await w.findAll("button").find((b) => b.text() === "保存配置")!.trigger("click");
     await flushPromises();
     expect(mockPerf.patchTask).toHaveBeenCalledTimes(1);
@@ -142,8 +142,8 @@ describe("PerfFormDrawer 挂载（v2 五分区）", () => {
       mode: "edit",
       task: mkTask({ tools: { metric_thresholds: [{ metric: "ttft_p95_ms", op: "<", value: 800 }] } }),
     });
-    const row = w.findAll(".p-row").find((r) => r.find("input[list]").exists());
-    const valInput = row!.findAll("input").find((i) => i.attributes("list") === undefined);
+    const row = w.findAll(".p-row").find((r) => r.find(".combobox").exists());
+    const valInput = row!.findAll("input").find((i) => !i.classes().includes("mono"));
     await valInput!.setValue("");
     await w.findAll("button").find((b) => b.text() === "保存配置")!.trigger("click");
     await flushPromises();
@@ -166,11 +166,11 @@ describe("PerfFormDrawer 挂载（v2 五分区）", () => {
         },
       }),
     });
-    const metricInputs = w.findAll("input[list]");
+    const metricCombos = w.findAllComponents({ name: "ComboBox" });
     // DOM 顺序：压力分区 SLA 两行在前，阈值判定两行在后
-    expect(metricInputs.length).toBe(4);
-    expect((metricInputs[0].element as HTMLInputElement).value).toBe("ttft_ms");
-    expect((metricInputs[1].element as HTMLInputElement).value).toBe("qps");
+    expect(metricCombos.length).toBe(4);
+    expect(metricCombos[0].props("modelValue")).toBe("ttft_ms");
+    expect(metricCombos[1].props("modelValue")).toBe("qps");
     await w.findAll("button").find((b) => b.text() === "保存配置")!.trigger("click");
     await flushPromises();
     expect(mockPerf.patchTask).toHaveBeenCalledTimes(1);
@@ -189,9 +189,10 @@ describe("PerfFormDrawer 挂载（v2 五分区）", () => {
         perf: { ramp: { from: 1, to: 4, step: 3, sla: { ttft_ms: 3000, qps: 5 } } },
       }),
     });
-    const metricInputs = w.findAll("input[list]");
-    expect((metricInputs[0].element as HTMLInputElement).value).toBe("ttft_ms");
-    expect((metricInputs[1].element as HTMLInputElement).value).toBe("qps");
+    const metricCombos = w.findAllComponents({ name: "ComboBox" });
+    expect(metricCombos.length).toBe(4); // ramp 模式：SLA 两行 + 阈值两行
+    expect(metricCombos[0].props("modelValue")).toBe("ttft_ms");
+    expect(metricCombos[1].props("modelValue")).toBe("qps");
     const ops = w.findAllComponents({ name: "SelBox" }).map((c) => c.props("modelValue"));
     expect(ops).toContain("<");   // ttft_ms → LOWER_IS_BETTER → ＜
     expect(ops).toContain(">=");  // qps → ≥
