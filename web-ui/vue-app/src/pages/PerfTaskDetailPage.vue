@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** 性能任务详情（对齐 v1 showPerfTask）：运行态 4 迷你卡（已运行/时长口径/SLA 判据/
- * 梯度）+ 标签页布局——结果统计（统计矩阵 + SLA 爬坡结论 + 阈值判定 + 报告产物）、
+ * 梯度）+ 标签页布局——结果统计（统计矩阵 + SLA 爬坡结论 + 阈值判定）、
  * 详情（指标图单列全宽逐行下排 timeseries.combined）、日志（work_dir 全产物 scope=all
  * + 关键行抽取，仅激活时拉取并按 run 缓存）、执行记录（任务定义快照 + 全部轮次明细，
  * 点行切轮——selRunId 覆盖默认取最新）。运行中 5s 自轮询只打当前 tab。统计矩阵合并
@@ -56,7 +56,7 @@ const tabHint = computed(
     ({
       stats: "统计矩阵（一列一指标 · ⚙ 列显隐） + SLA 爬坡结论 + 阈值判定",
       detail: "指标时序图单列全宽逐行下排（timeseries.combined）",
-      logs: "work_dir 全产物：执行日志（关键行）· 运行状态 · 报告产物",
+      logs: "work_dir 全产物：执行日志（关键行）· 运行状态（报告路径在日志首行）",
       record: "任务定义快照 + 全部轮次明细（点行切轮）",
     })[activeTab.value],
 );
@@ -118,7 +118,6 @@ const thresholdRulesText = computed(() => {
     .join("");
 });
 const runError = computed(() => task.value?.error || (run.value?.status === "error" ? run.value.error : "") || "");
-const reports = computed(() => run.value?.details?.reports || {});
 
 /** 当前 ts 归属的 run 键：保留旧图仅限同一 run（切轮换 run 必须清图防串图）；
  * 同 run 轮询瞬断（运行中读库撞写锁 404/5xx）不清图，下一轮 5s 轮询自动恢复 */
@@ -445,7 +444,8 @@ const slaCriteriaText = computed(() => {
 /** 合并统计矩阵 = 原「整体统计条」（端到端时延 + 吞吐与负载大数）∪「overall 精简表」：
  * 一列一指标，行固定 值/阈值/结果；列默认全显（当前全部指标都在），⚙ 弹层可隐藏
  * 不常用项（tableCols 持久化 localStorage，「恢复默认」复位）。列序按 吞吐负载 →
- * 时延 → 端到端分位 → 最大并发 分组；max_concurrency 不在 summaries（取
+ * 时延 → 端到端分位 → 最大并发 分组；比率列（成功率/缓存命中率）展示口径为
+ * 百分数；max_concurrency 不在 summaries（取
  * run.details.perf.load 实际产出，见 runLoad）。 */
 const STATS_TABLE_ID = "perf-detail-stats";
 const STAT_COLS: ColDef[] = [
@@ -453,7 +453,8 @@ const STAT_COLS: ColDef[] = [
   { key: "output_tps", label: "TPS（tokens/s）", w: 120 },
   { key: "avg_input_tokens", label: "平均输入长度", w: 108 },
   { key: "avg_output_tokens", label: "平均输出长度", w: 108 },
-  { key: "error_rate", label: "错误率", w: 88 },
+  { key: "success_rate", label: "成功率", w: 88 },
+  { key: "cache_hit_rate", label: "缓存命中率", w: 108 },
   { key: "ttft_ms", label: "TTFT avg（ms）", w: 120 },
   { key: "ttft_p95_ms", label: "TTFT p95（ms）", w: 116 },
   { key: "tpot_ms", label: "TPOT avg（ms）", w: 116 },
@@ -471,10 +472,45 @@ const { visibleCols, colW, startResize } = useColModel(STATS_TABLE_ID, STAT_COLS
 const statMinWidth = computed(
   () => `${88 + visibleCols.value.reduce((s, c) => s + tableCols.widthOf(STATS_TABLE_ID, c.key), 0)}px`,
 );
-/** 值行取数：max_concurrency 走 runLoad，其余取 overall 行 summaries */
+/** 成功率行取数：优先新 run 的 success_rate 行；老运行无该行时由 error_rate
+ * 反推（成功率 = 1 − 错误率；error_rate 行带的阈值与判定原样继承——旧规则
+ * 语义是错误率侧的，结论不换算）。展示口径为百分数（99.5%） */
+function rateRow(): { value: number; threshold: number | null; passed: boolean | null } | null {
+  const row = byMetric("success_rate");
+  if (row) return { value: row.value ?? 0, threshold: row.threshold ?? null, passed: row.passed ?? null };
+  const er = byMetric("error_rate");
+  if (!er || er.value == null) return null;
+  return {
+    value: 1 - er.value,
+    threshold: er.threshold != null ? 1 - er.threshold : null,
+    passed: er.passed ?? null,
+  };
+}
+/** 百分数格式（成功率列值/阈值行专用）：0.995 → 99.5% */
+function fmtRatePct(v: number | null | undefined): string {
+  return v == null ? "—" : `${(v * 100).toFixed(1)}%`;
+}
+/** 值行取数：max_concurrency 走 runLoad，成功率走 rateRow（百分数），其余取 overall 行 summaries */
 function statCell(k: string): string | number {
   if (k === "max_concurrency") return runLoad.value?.max_concurrency ?? "—";
+  if (k === "success_rate") return fmtRatePct(rateRow()?.value);
+  if (k === "cache_hit_rate") return fmtRatePct(byMetric(k)?.value);
   return fmtNum(byMetric(k)?.value) ?? "—";
+}
+/** 阈值行取数：成功率列按百分数换算显示，其余列原样 */
+function thresholdCell(k: string): string | number {
+  if (k === "success_rate") {
+    const t = rateRow()?.threshold;
+    return t == null ? "—" : `${(t * 100).toFixed(1)}%`;
+  }
+  if (k === "cache_hit_rate") return fmtRatePct(byMetric(k)?.threshold);
+  return byMetric(k)?.threshold ?? "—";
+}
+/** 结果行取数：成功率列走 rateRow（老运行继承 error_rate 行判定，不换算），
+ * 其余列原样 */
+function passedOf(k: string): boolean | null {
+  if (k === "success_rate") return rateRow()?.passed ?? null;
+  return byMetric(k)?.passed ?? null;
 }
 </script>
 
@@ -570,13 +606,13 @@ function statCell(k: string): string | number {
                   </tr>
                   <tr>
                     <td class="rowlab">阈值</td>
-                    <td v-for="c in visibleCols" :key="c.key" class="num dim">{{ byMetric(c.key)?.threshold ?? "—" }}</td>
+                    <td v-for="c in visibleCols" :key="c.key" class="num dim">{{ thresholdCell(c.key) }}</td>
                   </tr>
                   <tr>
                     <td class="rowlab">结果</td>
                     <td v-for="c in visibleCols" :key="c.key">
-                      <span v-if="byMetric(c.key)?.passed == null" class="faint">—</span>
-                      <span v-else class="lamp" :class="byMetric(c.key)!.passed ? 'ok' : 'bad'"><i></i>{{ byMetric(c.key)!.passed ? "达标" : "未达标" }}</span>
+                      <span v-if="passedOf(c.key) == null" class="faint">—</span>
+                      <span v-else class="lamp" :class="passedOf(c.key) ? 'ok' : 'bad'"><i></i>{{ passedOf(c.key) ? "达标" : "未达标" }}</span>
                     </td>
                   </tr>
                 </template>
@@ -612,20 +648,6 @@ function statCell(k: string): string | number {
           </div>
         </section>
 
-        <section class="card">
-          <div class="card-head"><h3>报告产物</h3><span class="sub">落盘 work_dir（全文内容见「日志」标签页）</span></div>
-          <div class="kv" style="padding: 12px 16px">
-            <template v-for="(v, k) in reports" :key="k">
-              <span class="k">{{ k }}</span><span class="v mono">{{ v }}</span>
-            </template>
-            <span v-if="!Object.keys(reports).length" class="k">—</span>
-            <span v-if="!Object.keys(reports).length" class="v faint">暂无报告产物</span>
-            <template v-if="run?.details?.work_dir">
-              <span class="k">work_dir</span><span class="v mono">{{ run.details.work_dir }}</span>
-              <span class="k">运行日志</span><span class="v mono">{{ run.details.work_dir }}/logs/{{ task.spec?.engine === "locust" ? "locust" : "perf" }}.log</span>
-            </template>
-          </div>
-        </section>
       </template>
 
       <template v-else-if="activeTab === 'detail'">

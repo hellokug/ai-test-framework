@@ -1,6 +1,7 @@
 /** 压测指标清单 + 低代码阈值规则行模型（PerfFormDrawer 阈值判定/压力 SLA
- * 指标下拉共享）。指标家族对齐后端 aite/tools/perf_adapter.py list_tasks
- * 的 29 指标；方向表对齐 perf_common.LOWER_IS_BETTER。 */
+ * 指标下拉共享）。指标家族对齐后端两适配器 list_tasks（error_rate 仍产出，
+ * 候选位换成 success_rate——2026-11-26 owner 要求展示口径只出成功率）；方向表
+ * 对齐 perf_common.LOWER_IS_BETTER（成功率越高越好，不入此集）。 */
 
 export interface PerfMetricOption {
   k: string;
@@ -37,7 +38,8 @@ export const PERF_METRICS: PerfMetricOption[] = [
   { k: "output_tps", label: "输出吞吐（token/秒）" },
   { k: "avg_input_tokens", label: "平均输入 tokens" },
   { k: "avg_output_tokens", label: "平均输出 tokens" },
-  { k: "error_rate", label: "错误率" },
+  { k: "success_rate", label: "成功率（0~1）" },
+  { k: "cache_hit_rate", label: "缓存命中率（0~1）" },
 ];
 
 /** 低代码阈值规则行（tools.metric_thresholds 列表形状的前端行模型）：
