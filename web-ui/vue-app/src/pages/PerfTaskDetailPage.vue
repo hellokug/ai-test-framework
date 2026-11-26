@@ -448,8 +448,8 @@ const slaCriteriaText = computed(() => {
 /** 合并统计矩阵 = 原「整体统计条」（端到端时延 + 吞吐与负载大数）∪「overall 精简表」：
  * 一列一指标，行固定 值/阈值/结果；列默认全显（当前全部指标都在），⚙ 弹层可隐藏
  * 不常用项（tableCols 持久化 localStorage，「恢复默认」复位）。列序按 吞吐负载 →
- * 时延 → 端到端分位 → 最大并发 分组；比率列（成功率/缓存命中率）展示口径为
- * 百分数；max_concurrency 不在 summaries（取
+ * 时延族（avg/p95/p99/max，端到端另有 p50）→ 最大并发 分组；比率列（成功率/
+ * 缓存命中率）展示口径为百分数；max_concurrency 不在 summaries（取
  * run.details.perf.load 实际产出，见 runLoad）。 */
 const STATS_TABLE_ID = "perf-detail-stats";
 const STAT_COLS: ColDef[] = [
@@ -461,8 +461,14 @@ const STAT_COLS: ColDef[] = [
   { key: "cache_hit_rate", label: "缓存命中率", w: 108 },
   { key: "ttft_ms", label: "TTFT avg（ms）", w: 120 },
   { key: "ttft_p95_ms", label: "TTFT p95（ms）", w: 116 },
+  { key: "ttft_p99_ms", label: "TTFT p99（ms）", w: 116 },
+  { key: "ttft_max_ms", label: "TTFT max（ms）", w: 118 },
   { key: "tpot_ms", label: "TPOT avg（ms）", w: 116 },
-  { key: "itl_ms", label: "ITL avg（ms）", w: 116 },
+  { key: "tpot_p99_ms", label: "TPOT p99（ms）", w: 112 },
+  { key: "tpot_max_ms", label: "TPOT max（ms）", w: 114 },
+  { key: "itl_ms", label: "ITL avg（ms）", w: 112 },
+  { key: "itl_p99_ms", label: "ITL p99（ms）", w: 112 },
+  { key: "itl_max_ms", label: "ITL max（ms）", w: 112 },
   { key: "latency_avg_ms", label: "端到端 avg（ms）", w: 124 },
   { key: "latency_p50_ms", label: "端到端 p50（ms）", w: 120 },
   { key: "latency_p95_ms", label: "端到端 p95（ms）", w: 120 },
@@ -516,6 +522,59 @@ function passedOf(k: string): boolean | null {
   if (k === "success_rate") return rateRow()?.passed ?? null;
   return byMetric(k)?.passed ?? null;
 }
+/* ---------------- 总览统计（详情 tab 曲线区顶部：请求计数 + 响应码分布 + 分位矩阵） ---------------- */
+
+/** 请求计数：总数优先 overall.count（档级求和权威口径），运行中无 overall 行时
+ * 由时序点 resp_codes 求和兜底；成功数优先逐点 resp_ok 聚合（两引擎时序点均
+ * 产出），缺测由 成功率×总数 反推；失败数 = 总 − 成功 */
+const reqTotals = computed(() => {
+  let count = overall.value?.count ?? null;
+  const rate = rateRow()?.value ?? null;
+  if (count == null) {
+    let sum = 0;
+    for (const p of pts.value) {
+      for (const n of Object.values(p.resp_codes || {})) sum += n ?? 0;
+    }
+    count = sum > 0 ? sum : null;
+  }
+  let ok: number | null = null;
+  for (const p of pts.value) {
+    if (p.resp_ok != null) ok = (ok ?? 0) + p.resp_ok;
+  }
+  // RISK: ok 缺测时由 成功率×总数 四舍五入反推，与真实成功数可能差 ±1；
+  // running 中 overall 未产出时计数取时序点聚合，收口后与 summaries 一致
+  if (ok == null && count != null && rate != null) ok = Math.round(count * rate);
+  const fail = count != null && ok != null ? count - ok : null;
+  return { count, ok, fail, rate };
+});
+
+/** 响应码分布聚合：combined 逐点 resp_codes 求和——"200" 记成功侧（两引擎
+ * 成功请求统一记 200），其余码与 "error" 记失败侧；时序点全无响应码（极旧
+ * 产物）返回 null → 卡片对应区显示缺测 */
+const codeStats = computed(() => {
+  const ok: Record<string, number> = {};
+  const bad: Record<string, number> = {};
+  let seen = false;
+  for (const p of pts.value) {
+    for (const [c, n] of Object.entries(p.resp_codes || {})) {
+      if (!n) continue;
+      seen = true;
+      const dst = c === "200" ? ok : bad;
+      dst[c] = (dst[c] ?? 0) + n;
+    }
+  }
+  return seen ? { ok, bad } : null;
+});
+
+/** 总览分位矩阵：指标族 × overall 行键（avg/p50/p90/p95/p99/max，两引擎同
+ * 键名，缺档显示 —，取数与 STAT_COLS 同口径） */
+const PCT_ROWS: { label: string; keys: string[] }[] = [
+  { label: "TTFT（ms）", keys: ["ttft_ms", "ttft_p50_ms", "ttft_p90_ms", "ttft_p95_ms", "ttft_p99_ms", "ttft_max_ms"] },
+  { label: "TPOT（ms）", keys: ["tpot_ms", "tpot_p50_ms", "tpot_p90_ms", "tpot_p95_ms", "tpot_p99_ms", "tpot_max_ms"] },
+  { label: "ITL（ms）", keys: ["itl_ms", "itl_p50_ms", "itl_p90_ms", "itl_p95_ms", "itl_p99_ms", "itl_max_ms"] },
+  { label: "端到端时延（ms）", keys: ["latency_avg_ms", "latency_p50_ms", "latency_p90_ms", "latency_p95_ms", "latency_p99_ms", "latency_max_ms"] },
+];
+const PCT_HEADS = ["avg", "p50", "p90", "p95", "p99", "max"];
 </script>
 
 <template>
@@ -656,6 +715,47 @@ function passedOf(k: string): boolean | null {
 
       <template v-else-if="activeTab === 'detail'">
         <template v-if="pts.length">
+          <section class="card" style="margin-bottom: 14px">
+            <div class="card-head">
+              <h3>总览统计</h3>
+              <span class="sub">全场汇总：请求计数 / 响应码分布 / 时延族分位（逐桶走势看下方曲线，多档对比进「压测大屏」）</span>
+            </div>
+            <div class="mini-stats">
+              <div class="mstat"><b>{{ reqTotals.rate == null ? "—" : fmtRatePct(reqTotals.rate) }}</b><span>成功率</span></div>
+              <div class="mstat"><b>{{ reqTotals.count ?? "—" }}</b><span>请求数量</span></div>
+              <div class="mstat ac"><b>{{ reqTotals.ok ?? "—" }}</b><span>成功数量</span></div>
+              <div class="mstat" :class="(reqTotals.fail ?? 0) > 0 ? 'bad' : 'ac'"><b>{{ reqTotals.fail ?? "—" }}</b><span>失败数量</span>
+              </div>
+            </div>
+            <div class="ov-codes">
+              <span class="ov-lab">成功码</span>
+              <template v-if="codeStats && Object.keys(codeStats.ok).length">
+                <span v-for="(n, c) in codeStats.ok" :key="`ok-${c}`" class="ov-chip ok mono">{{ c }} × {{ n }}</span>
+              </template>
+              <span v-else class="faint">—</span>
+              <span class="ov-lab">失败码</span>
+              <template v-if="codeStats && Object.keys(codeStats.bad).length">
+                <span v-for="(n, c) in codeStats.bad" :key="`bad-${c}`" class="ov-chip bad mono">{{ c === "error" ? "未记录码" : c }} × {{ n }}</span>
+              </template>
+              <span v-else class="faint">无失败请求</span>
+            </div>
+            <div class="tbl-wrap">
+              <table class="ov-matrix">
+                <thead>
+                  <tr>
+                    <th>指标</th>
+                    <th v-for="th in PCT_HEADS" :key="th">{{ th }}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="row in PCT_ROWS" :key="row.label">
+                    <td class="rowlab">{{ row.label }}</td>
+                    <td v-for="k in row.keys" :key="k" class="num mono">{{ fmtNum(byMetric(k)?.value) ?? "—" }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
           <section v-for="def in CHART_DEFS" :key="def.id" class="card" style="margin-bottom: 14px">
             <div class="card-head">
               <h3>{{ def.title }}</h3>
@@ -757,4 +857,12 @@ function passedOf(k: string): boolean | null {
   position: sticky; left: 0; z-index: 1; background: var(--panel);
   border-right: 1px solid var(--line); font-weight: 600; color: var(--tx2); white-space: nowrap;
 }
+/* 总览统计卡（详情 tab 顶部）：响应码 chips + 分位矩阵（复用全局 .mini-stats 大数条） */
+.ov-codes { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 10px 2px 12px; }
+.ov-lab { font-size: 12px; color: var(--tx2); }
+.ov-chip { padding: 2px 10px; border-radius: 10px; font-size: 12px; border: 1px solid var(--line); }
+.ov-chip.ok { color: var(--ac); border-color: color-mix(in srgb, var(--ac) 45%, transparent); background: color-mix(in srgb, var(--ac) 8%, transparent); }
+.ov-chip.bad { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, transparent); background: color-mix(in srgb, var(--bad) 8%, transparent); }
+.ov-matrix th { text-align: left; color: var(--tx2); font-weight: 500; white-space: nowrap; }
+.ov-matrix td.rowlab { font-weight: 600; color: var(--tx2); white-space: nowrap; }
 </style>
