@@ -2,7 +2,11 @@
 import { computed, ref } from "vue";
 import { clampPage, pageMarks, totalPages } from "../composables/usePager";
 
-const props = defineProps<{ total: number; page: number; pageSize: number }>();
+// sizes：每页档位（不含「全部」=0，组件固定附带）；unit：计数单位文案（列表页「条」，日志面板「行」）
+const props = withDefaults(
+  defineProps<{ total: number; page: number; pageSize: number; sizes?: number[]; unit?: string }>(),
+  { sizes: () => [15, 30, 50], unit: "条" },
+);
 const emit = defineEmits<{ "update:page": [p: number]; "update:pageSize": [s: number] }>();
 
 const pages = computed(() => totalPages(props.total, props.pageSize));
@@ -30,7 +34,7 @@ function doJump(): void {
 
 <template>
   <div class="pager">
-    <span>共 {{ total }} 条</span>
+    <span>共 {{ total }} {{ unit }}</span>
     <span class="gap"></span>
     <template v-if="pages > 1 || pageSize === 0">
       <div class="pg" :class="{ off: page <= 1 }" title="跳至最前页" @click="page > 1 && go(1)">«</div>
@@ -53,7 +57,7 @@ function doJump(): void {
       <span class="pginfo">页</span>
     </template>
     <select v-model.number="sizeModel" class="in pgsel" title="每页行数；「全部」一页铺完不翻页">
-      <option v-for="s in [15, 30, 50]" :key="s" :value="s">{{ s }} 条/页</option>
+      <option v-for="s in sizes" :key="s" :value="s">{{ s }} {{ unit }}/页</option>
       <option :value="0">全部</option>
     </select>
   </div>
