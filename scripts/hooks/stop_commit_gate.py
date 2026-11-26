@@ -58,12 +58,25 @@ def _stdin() -> dict:
 
 
 def _expand_braces(token: str) -> list[str]:
-    """一层花括号展开：aite/storage/{models,repositories}.py → 两个具体路径。"""
-    match = re.search(r"\{([^{}]+)\}", token)
-    if not match:
-        return [token]
-    head, tail = token[:match.start()], token[match.end():]
-    return [f"{head}{option}{tail}" for option in match.group(1).split(",")]
+    """花括号展开（最内层逐轮展开，支持嵌套）：aite/storage/{models,repositories}.py
+    → 两个具体路径；src/{a.ts,pages/{A,B}.vue} 这类嵌套也全展开成具体路径。"""
+    out = [token]
+    for _ in range(5):                       # RISK: 嵌套层数上限，防手误写出的环形嵌套死循环
+        nxt: list[str] = []
+        changed = False
+        for tok in out:
+            match = re.search(r"\{([^{}]+)\}", tok)
+            if match is None:
+                nxt.append(tok)
+                continue
+            head, tail = tok[:match.start()], tok[match.end():]
+            nxt.extend(f"{head}{option}{tail}"
+                       for option in match.group(1).split(","))
+            changed = True
+        out = nxt
+        if not changed:
+            break
+    return list(dict.fromkeys(out))          # 去重保序（嵌套展开会产生重复中间项）
 
 
 def _scope_tokens(scope: str) -> list[str]:
@@ -97,7 +110,9 @@ def _claimed_prefixes() -> list[str]:
         text = CLAIMS.read_text(encoding="utf-8")
     except OSError:
         return []
-    section = text.split("## 在认领", 1)[-1].split("## ", 1)[0]
+    # 行首锚定（\n 前缀）：引言里的「## 在认领」字样（非行首）不再被当成段头，
+    # 否则认领段被抢成引言、claimed 恒空表、认领豁免整体失效（2026-11-26 实测）。
+    section = text.split("\n## 在认领", 1)[-1].split("\n## ", 1)[0]
     prefixes: list[str] = []
     for line in section.splitlines():
         line = line.strip()

@@ -346,6 +346,10 @@ def test_commit_gate_claim_scope_parsing_and_exclusion(tmp_path, monkeypatch):
     gate = _load("commit_gate_claims", SCRIPTS / "hooks" / "stop_commit_gate.py")
     assert gate._expand_braces("aite/storage/{models,repositories}.py") == [
         "aite/storage/models.py", "aite/storage/repositories.py"]
+    assert gate._expand_braces(
+        "web-ui/vue-app/src/{utils/x.ts,pages/{A,B}.vue,data/m.ts}") == [
+        "web-ui/vue-app/src/utils/x.ts", "web-ui/vue-app/src/pages/A.vue",
+        "web-ui/vue-app/src/data/m.ts", "web-ui/vue-app/src/pages/B.vue"]
     repo = _git_repo(tmp_path)
     past = time.time() - 3600
     for rel in ("aite/core/taskkit.py", "aite/web/x.py"):      # 一在写（认领中）一积压
@@ -356,7 +360,7 @@ def test_commit_gate_claim_scope_parsing_and_exclusion(tmp_path, monkeypatch):
     claims = repo / "docs" / "session-claims.md"
     claims.parent.mkdir(parents=True, exist_ok=True)
     claims.write_text(
-        "# 认领\n\n## 在认领\n\n"
+        "# 认领\n\n动工时在「## 在认领」下加一行；收尾删行\n\n## 在认领\n\n"
         "- 2026-11-12 10:00｜会话 A 改任务历史｜aite/core/taskkit.py + "
         "aite/storage/{models,repositories}.py｜预计 1-2 天\n\n## 已释放\n\n",
         encoding="utf-8")
