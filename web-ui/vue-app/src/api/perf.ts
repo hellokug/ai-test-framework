@@ -2,7 +2,7 @@
  * mode 双档）；时序 GET /runs/{id}/timeseries；负载生成 /perf/datasets。 */
 import { api } from "./client";
 import { domainTasks } from "./domain";
-import type { Paged, PerfArchive, PerfArchiveIn, PerfCompareResult, PerfDataset, PerfGenBody, PerfScript, PerfScriptBody, PerfTimeseries, RunLogs, RunRecord, TaskSpec } from "../types";
+import type { Paged, PerfArchive, PerfArchiveIn, PerfCompareResult, PerfDataset, PerfGenBody, PerfScript, PerfScriptBody, PerfTimeseries, RequestTracePage, RunLogs, RunRecord, TaskSpec } from "../types";
 
 export const {
   listTasks,
@@ -24,6 +24,21 @@ export const getRunTimeseries = (id: number | string) =>
  * 无 work_dir）由调用方 catch 降级为 null */
 export const getRunLogs = (id: number | string, all = false) =>
   api.get<RunLogs>(`/runs/${id}/logs${all ? "?scope=all" : ""}`);
+/** 压测每请求留痕（perf/locust 统一形状；message 内容后端已打码 ***）。
+ * 404（非压测 run / 无 work_dir）由调用方 catch 降级为 null */
+export const getRunRequests = (
+  id: number | string,
+  query: { level?: string; failed?: boolean; q?: string; offset?: number; limit?: number } = {},
+) => {
+  const qp = new URLSearchParams();
+  if (query.level) qp.set("level", query.level);
+  if (query.failed) qp.set("failed", "true");
+  if (query.q) qp.set("q", query.q);
+  if (query.offset) qp.set("offset", String(query.offset));
+  if (query.limit) qp.set("limit", String(query.limit));
+  const s = qp.toString();
+  return api.get<RequestTracePage>(`/runs/${id}/requests${s ? `?${s}` : ""}`);
+};
 
 /* ---------------- 性能数据集（生成负载） ---------------- */
 

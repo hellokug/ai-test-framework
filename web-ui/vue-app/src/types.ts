@@ -232,6 +232,37 @@ export interface RunLogs {
   items: RunLogFile[];
 }
 
+/** 压测每请求留痕行（perf/locust 统一形状）：request/response 已由后端打码
+ * （message 内容 ***、结构保留）；request_id 客户端序号，resp_id 服务端响应
+ * id（去服务端日志对定位的键）。 */
+export interface RequestTraceRow {
+  request_id: string;
+  resp_id?: string | null;
+  level: string;
+  ok: number;
+  status?: number | null;
+  error?: string | null;
+  t?: number | null;
+  latency_ms?: number | null;
+  ttft_ms?: number | null;
+  tokens?: number | null;
+  prompt_tokens?: number | null;
+  request?: unknown;
+  response?: unknown;
+}
+
+export interface RequestTracePage {
+  items: RequestTraceRow[];
+  total: number;
+  /** 全量档位清单（筛选下拉数据源，不受过滤影响） */
+  levels: string[];
+  /** false = 该轮无留痕可查（perf 运行中未收口 / 旧版本采集端），看 reason */
+  available: boolean;
+  reason?: string;
+  run_id?: string;
+  status?: string;
+}
+
 export interface CaseMetric {
   passed?: boolean;
   [key: string]: unknown;

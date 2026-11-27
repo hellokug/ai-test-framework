@@ -1,7 +1,8 @@
 <script setup lang="ts">
 /** 性能任务详情（对齐 v1 showPerfTask）：运行态 4 迷你卡（已运行/时长口径/SLA 判据/
  * 梯度）+ 标签页布局——结果统计（统计矩阵 + 档级明细 + SLA 爬坡结论 + 阈值判定）、
- * 详情（指标图单列全宽逐行下排 timeseries.combined）、日志（work_dir 全产物 scope=all
+ * 详情（指标图单列全宽逐行下排 timeseries.combined）、请求留痕（每请求打码留痕
+ * 查询，RequestTracePanel 自包含取数不进轮询）、日志（work_dir 全产物 scope=all
  * + 关键行抽取，仅激活时拉取并按 run 缓存）、执行记录（任务定义快照 + 全部轮次明细，
  * 点行切轮——selRunId 覆盖默认取最新）。运行中 5s 自轮询只打当前 tab。统计矩阵合并
  * 原「整体统计条」（端到端时延 + 吞吐与负载）与「overall 精简表」（值/阈值/结果）：
@@ -24,12 +25,14 @@ import PerfFormDrawer from "../components/PerfFormDrawer.vue";
 import PerfArchiveDrawer from "../components/PerfArchiveDrawer.vue";
 import DetailTabs from "../components/DetailTabs.vue";
 import RunLogsPanel from "../components/RunLogsPanel.vue";
+import RequestTracePanel from "../components/RequestTracePanel.vue";
 import ColSettings from "../components/ColSettings.vue";
 
-type TabKey = "stats" | "detail" | "logs" | "record";
+type TabKey = "stats" | "detail" | "trace" | "logs" | "record";
 const TABS: { key: TabKey; label: string }[] = [
   { key: "stats", label: "结果统计" },
   { key: "detail", label: "详情" },
+  { key: "trace", label: "请求留痕" },
   { key: "logs", label: "日志" },
   { key: "record", label: "执行记录" },
 ];
@@ -59,6 +62,7 @@ const tabHint = computed(
     ({
       stats: "统计矩阵（一列一指标 · ⚙ 列显隐） + 档级明细（逐档阈值/达标） + SLA 爬坡结论 + 阈值判定",
       detail: "指标时序图单列全宽逐行下排（timeseries.combined）",
+      trace: "每请求留痕（message 打码 *** · 结构保留）：request_id / resp_id 定位，档位与失败筛选",
       logs: "work_dir 全产物：执行日志（关键行）· 运行状态（报告路径在日志首行）",
       record: "任务定义快照 + 全部轮次明细（点行切轮）",
     })[activeTab.value],
@@ -823,6 +827,10 @@ const PCT_HEADS = ["avg", "p50", "p90", "p95", "p99", "max"];
         <section v-else class="card">
           <div class="empty">{{ running ? "压测运行中——已完成请求的曲线实时生成中（首个请求完成后出图）" : "暂无时序产物（旧版运行或引擎未落 timeseries.json）" }}</div>
         </section>
+      </template>
+
+      <template v-else-if="activeTab === 'trace'">
+        <RequestTracePanel :run-id="runId" :live="!!live" />
       </template>
 
       <template v-else-if="activeTab === 'logs'">
