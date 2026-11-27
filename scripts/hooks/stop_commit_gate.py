@@ -124,7 +124,11 @@ def _claimed_prefixes() -> list[str]:
         for token in _scope_tokens(parts[2]):
             token = token.strip().replace("\\", "/").rstrip("*")
             if "/" in token or "." in token:
-                prefixes.extend(_expand_braces(token))
+                # 路径尾缀注记（「(新)/(均新)」等）不是路径本体：花括号展开后逐路径
+                # 剥离再做前缀匹配——否则 aite/service/perf_scripts.py(新) 这类声明
+                # 永远对不上实际文件、认领豁免失效（2026-11-27 实测 10 文件被当积压）
+                for path in _expand_braces(token):
+                    prefixes.append(re.sub(r"\([^()]*\)$", "", path))
     return prefixes
 
 

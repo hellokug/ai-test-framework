@@ -375,6 +375,35 @@ def test_commit_gate_claim_scope_parsing_and_exclusion(tmp_path, monkeypatch):
     assert stale is not None and stale[1] == "aite/web/x.py"
 
 
+def test_commit_gate_claim_suffix_annotation_stripped(tmp_path, monkeypatch):
+    """路径尾缀注记「(新)/(均新)」剥离后才参与前缀匹配：2026-11-27 实测
+    「aite/service/perf_scripts.py(新)」前缀对不上、10 个认领文件被当积压催提交。"""
+    gate = _load("commit_gate_suffix", SCRIPTS / "hooks" / "stop_commit_gate.py")
+    repo = _git_repo(tmp_path)
+    past = time.time() - 3600
+    for rel in ("aite/service/perf_scripts.py", "tests/unit/test_perf_scripts.py"):
+        path = repo / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("wip", encoding="utf-8")
+        os.utime(path, (past, past))
+    claims = repo / "docs" / "session-claims.md"
+    claims.parent.mkdir(parents=True, exist_ok=True)
+    claims.write_text(
+        "## 在认领\n\n"
+        "- 2026-11-27 00:05｜perf 脚本库 CRUD｜aite/service/perf_scripts.py(新) + "
+        "tests/{unit/test_perf_scripts.py,integration/test_perf_scripts_api.py}(新)"
+        "｜收尾释放\n",
+        encoding="utf-8")
+    monkeypatch.setattr(gate, "PROJECT_DIR", repo)
+    monkeypatch.setattr(gate, "CLAIMS", claims)
+    prefixes = gate._claimed_prefixes()
+    assert "aite/service/perf_scripts.py" in prefixes           # 直写路径剥 (新) 尾缀
+    assert "tests/unit/test_perf_scripts.py" in prefixes        # 花括号展开后再剥尾缀
+    pool = [e for e in gate._dirty_entries()
+            if e[1] not in gate.NOISE and not gate._is_claimed(e[1], prefixes)]
+    assert pool == []                                           # 两文件均豁免，不再催提交
+
+
 # ---------------------------------------------------------------- stop_teach_gate
 
 def test_teach_gate_detects_code_edits_and_delivery_items():
