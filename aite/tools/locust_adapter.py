@@ -49,6 +49,7 @@ from aite.tools.base import (
     run_sync_in_thread,
 )
 from aite.tools.perf_common import (
+    LOWER_IS_BETTER,
     append_metric_rows,
     attach_threshold_verdict,
     export_prompts,
@@ -863,4 +864,60 @@ def rebuild_timeseries(work_dir: Path) -> dict | None:
     # RISK: 读路径（web_service）调用时回写重建产物到 work_dir（同 evalscope 自愈写回）
     ts_path.write_text(json.dumps(merged, ensure_ascii=False), encoding="utf-8")
     return merged
+
+
+def partial_timeseries(work_dir: Path) -> dict | None:
+    """运行中部分时序合成（locust 实时曲线数据源）：timeseries.json 只在
+    collect 收口写盘，运行中据 locust_raw 下逐请求 metrics jsonl（采集端
+    _record 完成一条 append 一行即落盘）现算部分曲线——已完成请求全部计入、
+    在途不计（与终态统计口径一致）。
+
+    与 collect 同款管线：_read_recs（跳损坏行）→ 缓冲门禁（与 _collect_level
+    同款：TTFT≈延迟 ≥90% 剔除假流式 TPOT/ITL）→ _series_from_recs →
+    _errors_summary；点 ts 即采集端完成时刻 epoch（jsonl t 键，与终态产物
+    同源），轮询逐次整条重算（幂等，天然随进度增长）。响应带 partial=True
+    标记；summaries 为逐档行（无 overall 行，threshold/passed=None——收口后
+    终态产物接替）。无 jsonl / 无有效点 → None（调用方保持 404 语义，
+    下一轮轮询自然重试）。
+    """
+    adapter = LocustAdapter()
+    recs: list[dict] = []
+    levels: list[tuple[str, list[dict]]] = []
+    for mf in sorted(work_dir.glob("locust_raw/locust_u*_metrics.jsonl")):
+        stem = mf.name[len("locust_u"):-len("_metrics.jsonl")]
+        users = int(stem.partition("_")[0])
+        level_recs = LocustAdapter._read_recs(mf)
+        if not level_recs:
+            continue
+        ok = [r for r in level_recs if r.get("ok")]
+        if adapter._buffered_share(ok) >= 0.9:
+            # 假流式测量就地剔除（与 collect/_collect_level 同款门禁口径）
+            for r in level_recs:
+                for k in ("tpot_ms", "itl_avg", "itl_p50", "itl_p90",
+                          "itl_p95", "itl_p99", "itl_max", "gen_ms"):
+                    r[k] = None
+        levels.append(("locust:u" + stem.replace("_", "#"), level_recs))
+        recs.extend({**r, "users": users} for r in level_recs)
+    if not recs:
+        return None
+    series, combined = adapter._series_from_recs(recs)
+    if not series:
+        return None
+    summaries: list[dict] = []
+    for label, level_recs in levels:
+        ok_recs = [r for r in level_recs if r.get("ok")]
+        metrics = adapter._aggregate_request_metrics(ok_recs, level_recs)
+        for name, v in metrics.items():
+            if v is None:
+                continue
+            summaries.append({"metric": name, "dataset": label,
+                              "value": float(v), "count": len(level_recs),
+                              "threshold": None, "passed": None,
+                              "higher_is_better": name not in LOWER_IS_BETTER})
+    return {"engine": "locust", "run_name": work_dir.name,
+            "bucket_seconds": 1.0, "version": 3, "partial": True,
+            "series": series, "combined": combined,
+            "errors": adapter._errors_summary(recs),
+            "sla": None, "stop": None, "load": None,
+            "summaries": summaries}
 

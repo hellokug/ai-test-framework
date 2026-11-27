@@ -6,7 +6,11 @@ from pathlib import Path
 import pytest
 
 from aite.tools.base import ToolRunRequest
-from aite.tools.locust_adapter import LocustAdapter, rebuild_timeseries
+from aite.tools.locust_adapter import (
+    LocustAdapter,
+    partial_timeseries,
+    rebuild_timeseries,
+)
 
 
 def make_request(**kw):
@@ -554,3 +558,66 @@ class TestRebuildTimeseries:
         """jsonl 全无 → None（调用侧记忆跳过，读路径不再重试）。"""
         (tmp_path / "timeseries.json").write_text("{}", encoding="utf-8")
         assert rebuild_timeseries(tmp_path) is None
+
+
+class TestPartialTimeseries:
+    """运行中部分时序（实时曲线）：jsonl 现算、缓冲门禁、web_service 布局路由。"""
+
+    def test_shape_and_labels(self, tmp_path):
+        raw = tmp_path / "locust_raw"
+        _write_metrics(raw / "locust_u4_metrics.jsonl",
+                       [_ok_rec(t=100.0 + i) for i in range(3)])
+        data = partial_timeseries(tmp_path)
+        assert data["partial"] is True and data["engine"] == "locust"
+        assert data["run_name"] == tmp_path.name
+        assert [s["label"] for s in data["series"]] == ["locust:u4"]
+        assert len(data["combined"]) == 3
+        pt = data["combined"][0]
+        for key in ("ttft_avg", "latency_avg", "tpot_avg", "itl_avg",
+                    "resp_codes", "cache_hit", "ts"):
+            assert key in pt
+        assert pt["ts"] == 100.0            # epoch 直取采集端 t（与终态同源）
+        s0 = data["summaries"][0]
+        assert s0["dataset"] == "locust:u4"
+        assert s0["threshold"] is None and s0["passed"] is None
+        by_metric = {s["metric"]: s for s in data["summaries"]}
+        assert by_metric["qps"]["higher_is_better"] is True
+        assert by_metric["latency_avg_ms"]["higher_is_better"] is False
+
+    def test_empty_and_missing(self, tmp_path):
+        assert partial_timeseries(tmp_path) is None          # 无 jsonl → 404 语义
+        raw = tmp_path / "locust_raw"
+        _write_metrics(raw / "locust_u4_metrics.jsonl", [])
+        assert partial_timeseries(tmp_path) is None          # 空文件同语义
+
+    def test_broken_lines_skipped(self, tmp_path):
+        p = tmp_path / "locust_raw" / "locust_u2_metrics.jsonl"
+        _write_metrics(p, [_ok_rec(t=10.0)])
+        with open(p, "a", encoding="utf-8") as fh:           # 采集端写盘中途的截断行
+            fh.write("{broken json\n")
+        data = partial_timeseries(tmp_path)
+        assert len(data["combined"]) == 1
+
+    def test_buffered_gate_matches_collect(self, tmp_path):
+        recs = [_ok_rec(t=100.0 + i, ttft_ms=899.0, latency_ms=900.0,
+                        tpot_ms=5.0, itl_avg=4.0, itl_p95=6.0, itl_n=100,
+                        gen_ms=1.0, tokens=200.0) for i in range(5)]
+        _write_metrics(tmp_path / "locust_raw" / "locust_u4_metrics.jsonl", recs)
+        data = partial_timeseries(tmp_path)
+        assert all(p["tpot_avg"] is None and p["itl_avg"] is None
+                   for p in data["combined"])
+        names = {s["metric"] for s in data["summaries"]}
+        assert {"tpot_ms", "itl_ms"}.isdisjoint(names)
+
+    def test_web_service_routes_locust_layout(self, tmp_path):
+        from aite.service.web_service import load_run_timeseries
+        _write_metrics(tmp_path / "locust_raw" / "locust_u4_metrics.jsonl",
+                       [_ok_rec(t=100.0 + i) for i in range(2)])
+        run = {"status": "running",
+               "details": {"work_dir": str(tmp_path)},
+               "config": {"perf": {"bucket_seconds": 5}}}
+        data = load_run_timeseries(run)
+        assert data is not None and data["engine"] == "locust"
+        assert data["partial"] is True
+        done = {**run, "status": "succeeded"}                # 终态缺产物 = 404 不变
+        assert load_run_timeseries(done) is None

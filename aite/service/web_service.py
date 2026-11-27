@@ -150,10 +150,14 @@ def load_run_timeseries(run: dict) -> dict | None:
     ts_path = Path(work_dir) / "timeseries.json" if work_dir else None
     if not ts_path or not ts_path.is_file():
         # 运行中降级：timeseries.json 只在 collect 收口写盘；evalscope-perf 布局
-        # 已流式落库逐请求 db → 现算部分时序（partial=True），前端 5s 轮询动态
-        # 刷新曲线。仅在跑动态启用——终态 run 缺产物保持 None（404 语义不变）。
+        # 已流式落库逐请求 db、locust 布局逐请求 metrics jsonl——按产物目录布局
+        # 路由到各引擎现算部分时序（partial=True），前端 5s 轮询动态刷新曲线。
+        # 仅在跑动态启用——终态 run 缺产物保持 None（404 语义不变）。
         if run.get("status") not in ("running", "stopping", "pending") or not work_dir:
             return None
+        if (Path(work_dir) / "locust_raw").is_dir():
+            from aite.tools.locust_adapter import partial_timeseries  # 懒导入，见 docstring
+            return partial_timeseries(Path(work_dir))
         from aite.tools.perf_adapter import DEFAULT_BUCKET_SECONDS, partial_timeseries  # 懒导入，见 docstring
         cfg = run.get("config") if isinstance(run.get("config"), dict) else {}
         bs = (cfg.get("perf") or {}).get("bucket_seconds")
