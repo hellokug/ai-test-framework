@@ -30,43 +30,6 @@ console = Console()
 err_console = Console(stderr=True)
 logger = get_logger("cli")
 
-QUICKSTART_YAML = """\
-run_name: quickstart-openai
-description: aite quickstart - builtin sample QA over an OpenAI-compatible API
-
-target:
-  type: openai_compatible
-  # Works with OpenAI / DeepSeek / Qwen(DashScope compatible-mode) / vLLM / Ollama (:11434/v1)
-  base_url: http://localhost:11434/v1
-  model: qwen2.5:7b
-  api_key_env: OPENAI_API_KEY      # optional for local servers
-  params: {temperature: 0.2, max_tokens: 512}
-  rate_limit: {rpm: 120, concurrency: 8}
-  stream: true                     # capture TTFT
-
-datasets:
-  - type: builtin
-    id: gsm8k                      # builtin sample set (offline)
-    sample: {n: 10, seed: 42}
-
-metrics:
-  - exact_match: {threshold: 0.5, extract: number}
-  - latency_p95_ms: {threshold: 30000}
-
-pass_strategy: all_of
-report: [rich, json, html]
-output_dir: ./reports
-storage: {url: sqlite+aiosqlite:///./aite.db}
-"""
-
-SAMPLE_JSONL = """\
-{"id": "qa-1", "question": "What is the capital of France?", "answer": "Paris"}
-{"id": "qa-2", "question": "Who wrote 'Pride and Prejudice'?", "answer": "Jane Austen"}
-{"id": "qa-3", "question": "What is 15% of 200?", "answer": "30"}
-{"id": "qa-4", "question": "Name the largest planet in the solar system.", "answer": "Jupiter"}
-{"id": "qa-5", "question": "What does HTTP status 404 mean?", "answer": "Not Found"}
-"""
-
 
 def _db_url(suite_config=None, db: str | None = None) -> str:
     if db:
@@ -76,33 +39,6 @@ def _db_url(suite_config=None, db: str | None = None) -> str:
     if suite_config is not None:
         return suite_config.storage.url
     return aite_config.DEFAULT_DB_URL
-
-
-@app.command()
-def init(
-    dir: Path = typer.Option(Path("."), help="directory to scaffold"),
-    force: bool = typer.Option(False, help="overwrite existing files"),
-) -> None:
-    """Scaffold example config + sample dataset in the current directory."""
-    base = Path(dir)
-    base.mkdir(parents=True, exist_ok=True)
-    targets = {
-        base / "quickstart.yaml": QUICKSTART_YAML,
-        base / "data" / "datasets" / "accuracy" / "sample_qa.jsonl": SAMPLE_JSONL,
-    }
-    for path, content in targets.items():
-        if path.exists() and not force:
-            console.print(f"[yellow]skip[/yellow] {path} (exists)")
-            continue
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content, encoding="utf-8")
-        console.print(f"[green]created[/green] {path}")
-    console.print(
-        "\nNext steps:\n"
-        "  aite run -c quickstart.yaml\n"
-        "  aite dataset list\n"
-        "  aite serve            # web platform on http://127.0.0.1:8300"
-    )
 
 
 @app.command()

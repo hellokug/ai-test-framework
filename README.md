@@ -37,10 +37,8 @@
 
 ```bash
 pip install -e .                # 或 pip install -e ".[judge,bench]"
-aite init                       # 生成 quickstart.yaml + 样例数据
-# 修改 quickstart.yaml 的 target.base_url/model 指向你的模型
-aite run -c quickstart.yaml     # 退出码 0=passed / 1=failed（CI 直接可用）
-aite serve                      # Web 平台 http://127.0.0.1:8300
+aite serve                      # Web 平台 http://127.0.0.1:8300，任务经前端创建
+# CLI 直跑：aite run -c <suite.yaml>（示例见 examples/，退出码 0=passed / 1=failed，CI 直接可用）
 ```
 
 评测四类对象（示例见 `examples/`；精度域无预置脚本，场景/脚本经

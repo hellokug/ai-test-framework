@@ -160,7 +160,6 @@ Judge 全部经 Gateway：temp=0 + seed、每模型 rpm 令牌桶、磁盘缓存
 ## CLI 常用命令
 
 ```
-aite init                                   # 生成 quickstart.yaml + 样例数据
 aite run -c suite.yaml [--limit 10] [--datasets id] [--concurrency 4]
            [--max-cost-usd 5] [--report html,json] [--quiet]
 aite report show <run_id> [--formats html]  # 从库重渲染
