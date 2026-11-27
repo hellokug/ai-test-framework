@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** 性能任务详情（对齐 v1 showPerfTask）：运行态 4 迷你卡（已运行/时长口径/SLA 判据/
- * 梯度）+ 标签页布局——结果统计（统计矩阵 + SLA 爬坡结论 + 阈值判定）、
+ * 梯度）+ 标签页布局——结果统计（统计矩阵 + 档级明细 + SLA 爬坡结论 + 阈值判定）、
  * 详情（指标图单列全宽逐行下排 timeseries.combined）、日志（work_dir 全产物 scope=all
  * + 关键行抽取，仅激活时拉取并按 run 缓存）、执行记录（任务定义快照 + 全部轮次明细，
  * 点行切轮——selRunId 覆盖默认取最新）。运行中 5s 自轮询只打当前 tab。统计矩阵合并
@@ -54,7 +54,7 @@ const drawer = ref<{ mode: "edit" | "copy" } | null>(null);
 const tabHint = computed(
   () =>
     ({
-      stats: "统计矩阵（一列一指标 · ⚙ 列显隐） + SLA 爬坡结论 + 阈值判定",
+      stats: "统计矩阵（一列一指标 · ⚙ 列显隐） + 档级明细（逐档阈值/达标） + SLA 爬坡结论 + 阈值判定",
       detail: "指标时序图单列全宽逐行下排（timeseries.combined）",
       logs: "work_dir 全产物：执行日志（关键行）· 运行状态（报告路径在日志首行）",
       record: "任务定义快照 + 全部轮次明细（点行切轮）",
@@ -290,7 +290,7 @@ const CHART_DEFS: MetricDef[] = [
     sub: () => "桶内并发阶梯 · 并发爬坡（ramp）呈台阶、固定并发呈平线",
     avgKey: "users", step: true, colorIdx: 1, avgName: "并发" },
   { id: "ttft", title: "TTFT（ms）",
-    sub: (b) => `${b}s 桶 · avg/p95 · 完整档级对比进「压测大屏」`,
+    sub: (b) => `${b}s 桶 · avg/p95 · 逐档对比见「结果统计」档级明细`,
     avgKey: "ttft_avg", p95Key: "ttft_p95", colorIdx: 1 },
   { id: "rps", title: "RPS（请求/秒）",
     sub: (b) => `${b}s 桶 · 桶内完成请求数 / 桶时长`,
@@ -522,6 +522,31 @@ function passedOf(k: string): boolean | null {
   if (k === "success_rate") return rateRow()?.passed ?? null;
   return byMetric(k)?.passed ?? null;
 }
+
+/* ---------------- 档级明细（原压测大屏档级表并入本页：逐档阈值/达标长表） ---------------- */
+
+/** 逐档级行（summaries 中 dataset 非空的行，原序）：ramp/probe 多档任务的逐档
+ * 阈值与判定；overall（dataset 空）行走上方统计矩阵。span = 该行档级格纵向合并数
+ * （同档级连续行合并；档级不连续时各自成格，退化不遮挡数据） */
+// RISK: rowspan 合并依赖同档级行在 summaries 里连续（两引擎均按档分组产出）；
+// 若未来产物打破连续性，档级列退化为逐行重复格——多一格文本，不遮挡数据
+const levelRows = computed(() => {
+  const rows = summaries.value.filter((s) => !!s.dataset);
+  const out: { s: RunSummary; span: number }[] = [];
+  for (let i = 0; i < rows.length; i++) {
+    const s = rows[i];
+    if (!s) continue;
+    const first = i === 0 || rows[i - 1]?.dataset !== s.dataset;
+    let span = 0;
+    if (first) {
+      span = 1;
+      while (rows[i + span]?.dataset === s.dataset) span += 1;
+    }
+    out.push({ s, span });
+  }
+  return out;
+});
+
 /* ---------------- 总览统计（详情 tab 曲线区顶部：请求计数 + 响应码分布 + 分位矩阵） ---------------- */
 
 /** 请求计数：总数优先 overall.count（档级求和权威口径），运行中无 overall 行时
@@ -601,7 +626,6 @@ const PCT_HEADS = ["avg", "p50", "p90", "p95", "p99", "max"];
           </div>
         </div>
         <div class="phead-r">
-          <button v-if="runId" class="btn" @click="router.push({ path: '/perf/board', query: { run: String(runId) } })">压测大屏 ↗</button>
           <template v-if="running">
             <button class="btn danger" @click="stopTask('graceful')">立即停止</button>
             <button class="btn danger" @click="stopTask('force')">强制停止</button>
@@ -632,7 +656,7 @@ const PCT_HEADS = ["avg", "p50", "p90", "p95", "p99", "max"];
         <section v-if="running" class="card">
           <div class="card-head">
             <h3>执行状态</h3>
-            <span class="sub">压测运行中——曲线随请求完成实时刷新（「详情」标签页 / 压测大屏）· 本卡 5s 轮询</span>
+            <span class="sub">压测运行中——曲线随请求完成实时刷新（「详情」标签页）· 本卡 5s 轮询</span>
             <span class="tag mono">{{ task.spec?.engine }} · {{ modeLabel }}</span>
           </div>
           <div class="mini-stats">
@@ -684,6 +708,31 @@ const PCT_HEADS = ["avg", "p50", "p90", "p95", "p99", "max"];
           </div>
         </section>
 
+        <section v-if="levelRows.length" class="card">
+          <div class="card-head">
+            <h3>档级明细</h3>
+            <span class="sub">逐档指标阈值与达标（原压测大屏档级表并入；overall 汇总看上方统计矩阵）</span>
+          </div>
+          <table>
+            <thead>
+              <tr><th>档级</th><th>指标</th><th style="text-align: right">值</th><th style="text-align: right">阈值</th><th style="text-align: right">N</th><th>结果</th></tr>
+            </thead>
+            <tbody>
+              <tr v-for="(r, i) in levelRows" :key="i">
+                <td v-if="r.span" class="mono" :rowspan="r.span">{{ r.s.dataset }}</td>
+                <td class="mono dim">{{ r.s.metric }}</td>
+                <td class="num mono">{{ fmtNum(r.s.value) ?? "—" }}</td>
+                <td class="num dim">{{ r.s.threshold ?? "—" }}</td>
+                <td class="num">{{ r.s.count ?? "—" }}</td>
+                <td>
+                  <span v-if="r.s.passed == null" class="faint">—</span>
+                  <span v-else class="lamp" :class="r.s.passed ? 'ok' : 'bad'"><i></i>{{ r.s.passed ? "达标" : "未达标" }}</span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </section>
+
         <section v-if="slaInfoTyped" class="card">
           <div class="card-head">
             <h3>SLA 爬坡结论</h3>
@@ -718,7 +767,7 @@ const PCT_HEADS = ["avg", "p50", "p90", "p95", "p99", "max"];
           <section class="card" style="margin-bottom: 14px">
             <div class="card-head">
               <h3>总览统计</h3>
-              <span class="sub">全场汇总：请求计数 / 响应码分布 / 时延族分位（逐桶走势看下方曲线，多档对比进「压测大屏」）</span>
+              <span class="sub">全场汇总：请求计数 / 响应码分布 / 时延族分位（逐桶走势看下方曲线，逐档阈值/达标见「结果统计」档级明细）</span>
             </div>
             <div class="mini-stats">
               <div class="mstat"><b>{{ reqTotals.rate == null ? "—" : fmtRatePct(reqTotals.rate) }}</b><span>成功率</span></div>

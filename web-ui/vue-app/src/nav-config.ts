@@ -69,7 +69,6 @@ export const DOMAINS: NavDomain[] = [
     pages: [
       { id: "runs", label: "任务列表", to: "/perf/runs", countKey: "perf:runs" },
       { id: "scripts", label: "脚本库", to: "/perf/scripts", countKey: "perf:scripts" },
-      { id: "board", label: "压测大屏", to: "/perf/board" },
       { id: "datasets", label: "性能数据集", to: "/perf/datasets" },
     ],
   },

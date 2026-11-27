@@ -24,7 +24,6 @@ import BgTasksPage from "./pages/BgTasksPage.vue";
 import PerfTasksPage from "./pages/PerfTasksPage.vue";
 import PerfTaskDetailPage from "./pages/PerfTaskDetailPage.vue";
 import PerfScriptsPage from "./pages/PerfScriptsPage.vue";
-import PerfBoardPage from "./pages/PerfBoardPage.vue";
 import PerfDatasetsPage from "./pages/PerfDatasetsPage.vue";
 import RelObsPage from "./pages/RelObsPage.vue";
 import RelRunsPage from "./pages/RelRunsPage.vue";
@@ -60,7 +59,6 @@ const IMPLEMENTED = new Set([
   "/common/tasks",
   "/perf/runs",
   "/perf/scripts",
-  "/perf/board",
   "/perf/datasets",
   "/reliability/obs",
   "/reliability/runs",
@@ -209,11 +207,6 @@ export default createRouter({
       path: "/perf/scripts",
       component: PerfScriptsPage,
       meta: { domain: "perf", label: "脚本库" },
-    },
-    {
-      path: "/perf/board",
-      component: PerfBoardPage,
-      meta: { domain: "perf", label: "压测大屏" },
     },
     {
       path: "/perf/datasets",
