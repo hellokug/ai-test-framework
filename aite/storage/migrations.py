@@ -41,10 +41,16 @@ async def apply(engine: AsyncEngine) -> None:
     async with engine.connect() as conn:
         for table, column in _PENDING_COLUMNS:
 
-            def _existing_columns(sync_conn, _t=table) -> set[str]:
-                return {c["name"] for c in sa.inspect(sync_conn).get_columns(_t)}
+            def _existing_columns(sync_conn, _t=table) -> set[str] | None:
+                insp = sa.inspect(sync_conn)
+                if not insp.has_table(_t):
+                    return None   # 旧库缺整表：create_all 已负责建表，无可补列
+                return {c["name"] for c in insp.get_columns(_t)}
 
             existing = await conn.run_sync(_existing_columns)
+            if existing is None:
+                logger.info("migrating: skip %s（表不存在，create_all 负责建表）", table)
+                continue
             if column.name not in existing:
                 logger.info("migrating: adding %s.%s", table, column.name)
                 await conn.execute(
