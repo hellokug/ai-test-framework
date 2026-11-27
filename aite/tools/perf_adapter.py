@@ -1181,14 +1181,22 @@ class PerfAdapter(ToolAdapter):
     @staticmethod
     def _launch_command(binary: str, stop_file: Path) -> tuple[list[str], bool]:
         """evalscope 启动命令；能定位同 venv 解释器时走协停 wrapper（立即停止
-        依赖它），否则直接跑 evalscope（仅强制停止可用，告警显式降级）。"""
+        依赖它），否则直接跑 evalscope（仅强制停止可用，告警显式降级）。
+
+        解释器探测两处：与入口同目录（venv/pip 布局）→ env 根目录（conda
+        布局——Windows 下入口在 <env>/Scripts、解释器在 <env>，miniconda
+        evalscope env 实踩；POSIX conda 入口与解释器同在 bin/，第一处已命中）。"""
         wrapper = Path(__file__).with_name("perf_wrapper.py")
-        py = Path(binary).with_name("python.exe" if sys.platform == "win32"
-                                    else "python")
-        if py.is_file():
-            return [str(py), str(wrapper), str(stop_file)], True
-        logger.warning("未找到 evalscope 同目录解释器（%s），协停 wrapper 不可用——"
-                       "仅强制停止可用，立即停止将退化为排空预算后杀树", py)
+        exe = "python.exe" if sys.platform == "win32" else "python"
+        sibling = Path(binary).with_name(exe)
+        env_root = Path(binary).parent.parent / exe
+        if sibling.is_file():
+            return [str(sibling), str(wrapper), str(stop_file)], True
+        if env_root.is_file():
+            return [str(env_root), str(wrapper), str(stop_file)], True
+        logger.warning("未找到 evalscope 同目录解释器（%s 与 %s），协停 wrapper "
+                       "不可用——仅强制停止可用，立即停止将退化为排空预算后杀树",
+                       sibling, env_root)
         return [binary], False
 
     def _exec(self, cfg: dict, control: ToolRunControl | None = None) -> dict:

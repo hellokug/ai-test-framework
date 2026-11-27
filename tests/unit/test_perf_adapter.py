@@ -1936,3 +1936,37 @@ class TestRequestTrace:
         assert load_run_requests({"status": "succeeded", "details": {}}) is None
         assert load_run_requests({"status": "succeeded", "details": {
             "work_dir": str(tmp_path / "empty")}}) is None
+
+
+class TestLaunchCommand:
+    """协停 wrapper 解释器探测：venv 同目录 → conda env 根 → 双缺降级。"""
+
+    def test_sibling_layout(self, tmp_path):
+        exe = "python.exe" if sys.platform == "win32" else "python"
+        bin_dir = tmp_path / "Scripts"
+        bin_dir.mkdir()
+        (bin_dir / exe).write_text("", encoding="utf-8")
+        cmd, wrapped = PerfAdapter._launch_command(
+            str(bin_dir / "evalscope.EXE"), tmp_path / "s.json")
+        assert wrapped is True
+        assert cmd[0] == str(bin_dir / exe)
+        assert cmd[1].endswith("perf_wrapper.py")
+
+    def test_conda_layout_env_root(self, tmp_path):
+        """conda 布局：入口在 <env>/Scripts、解释器在 env 根（实踩）。"""
+        exe = "python.exe" if sys.platform == "win32" else "python"
+        bin_dir = tmp_path / "Scripts"
+        bin_dir.mkdir()
+        (tmp_path / exe).write_text("", encoding="utf-8")
+        cmd, wrapped = PerfAdapter._launch_command(
+            str(bin_dir / "evalscope.EXE"), tmp_path / "s.json")
+        assert wrapped is True
+        assert cmd[0] == str(tmp_path / exe)
+
+    def test_no_interpreter_degrades(self, tmp_path):
+        bin_dir = tmp_path / "Scripts"
+        bin_dir.mkdir()
+        cmd, wrapped = PerfAdapter._launch_command(
+            str(bin_dir / "evalscope.EXE"), tmp_path / "s.json")
+        assert wrapped is False
+        assert cmd == [str(bin_dir / "evalscope.EXE")]
