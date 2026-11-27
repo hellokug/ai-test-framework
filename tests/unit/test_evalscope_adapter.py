@@ -7,8 +7,12 @@ requirements.txt 发现与 pip 调用决策，不碰网络。
 """
 
 import json
+import os
 import sys
 
+import pytest
+
+from aite.tools import evalscope_adapter as ea
 from aite.tools.base import ToolRunRequest
 from aite.tools.evalscope_adapter import EvalscopeAdapter
 
@@ -164,3 +168,68 @@ class TestBenchmarkDepPreflight:
         assert order == ["ensure:py310.exe:['bfcl_v3']", "popen"]
         assert (tmp_path / "proc_stdout.log").read_bytes().startswith(
             "[报告产物目录] ".encode())   # 首行报告产物路径（结果卡已下线）
+
+
+class TestSwebenchDockerPreflight:
+    """swe_bench Docker 前置检查与失败提示（2026-11-27 swebench run 实踩）。"""
+
+    def test_shim_adds_known_desktop_bin_when_helper_missing(
+            self, tmp_path, monkeypatch):
+        fake_bin = tmp_path / "ddb"
+        fake_bin.mkdir()
+        (fake_bin / "docker-credential-desktop.exe").write_bytes(b"")
+        monkeypatch.setattr(ea, "DOCKER_DESKTOP_BIN_CANDS", (fake_bin,))
+        env = {"PATH": str(tmp_path / "nowhere")}
+        assert ea.shim_docker_desktop_path(env) == fake_bin
+        assert env["PATH"].startswith(str(fake_bin) + os.pathsep)
+
+    def test_shim_noop_when_helper_already_resolvable(self, tmp_path, monkeypatch):
+        fake_bin = tmp_path / "ddb2"
+        fake_bin.mkdir()
+        (fake_bin / "docker-credential-desktop.exe").write_bytes(b"")
+        monkeypatch.setattr(ea, "DOCKER_DESKTOP_BIN_CANDS", (fake_bin,))
+        env = {"PATH": str(fake_bin)}
+        assert ea.shim_docker_desktop_path(env) is None
+        assert env["PATH"] == str(fake_bin)
+
+    def test_shim_noop_when_no_known_dir(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(ea, "DOCKER_DESKTOP_BIN_CANDS", (tmp_path / "gone",))
+        env = {"PATH": str(tmp_path / "nowhere")}
+        assert ea.shim_docker_desktop_path(env) is None
+        assert env["PATH"] == str(tmp_path / "nowhere")
+
+    def test_preflight_raises_when_daemon_unreachable(self, monkeypatch):
+        monkeypatch.setattr(ea.shutil, "which",
+                            lambda name, path=None: "C:/fake/docker.exe")
+
+        def boom(*a, **k):
+            raise OSError("pipe gone")
+
+        monkeypatch.setattr(ea.subprocess, "run", boom)
+        with pytest.raises(RuntimeError, match="Docker daemon 不可达"):
+            ea._preflight_swebench_docker({"PATH": "D:/nowhere"})
+
+    def test_preflight_passes_when_docker_info_ok(self, monkeypatch):
+        monkeypatch.setattr(ea.shutil, "which",
+                            lambda name, path=None: "C:/fake/docker.exe")
+
+        class R:
+            returncode = 0
+            stderr = b""
+
+        monkeypatch.setattr(ea.subprocess, "run", lambda *a, **k: R())
+        ea._preflight_swebench_docker({"PATH": "D:/nowhere"})  # 不抛即过
+
+    def test_preflight_raises_when_docker_cli_missing(self, monkeypatch):
+        monkeypatch.setattr(ea.shutil, "which", lambda name, path=None: None)
+        with pytest.raises(RuntimeError, match="docker CLI 不可达"):
+            ea._preflight_swebench_docker({"PATH": "D:/nowhere"})
+
+    def test_failure_hint_docker_credential(self):
+        out = ea.apply_failure_hint("BuildImageError: docker-credential-desktop"
+                                    " not installed")
+        assert out.startswith("[") and "credsStore" in out
+        assert "docker-credential-desktop not installed" in out
+
+    def test_failure_hint_passthrough(self):
+        assert ea.apply_failure_hint("plain boom") == "plain boom"

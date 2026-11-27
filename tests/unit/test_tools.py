@@ -559,8 +559,17 @@ class TestEvalscopeSubprocess:
         from aite import config as _acc_config
         monkeypatch.setattr("aite.datasets.settings.resolve_cache_dir",
                             lambda: pathlib.Path(_acc_config.DEFAULT_DATASET_CACHE_DIR))
+
+        async def fake_ensure(*a, **k):
+            return []
+
+        adapter = em.EvalscopeAdapter()
+        # dep-preflight 子进程会撞共享模块上的 Popen 桩（存量红，2026-11-27 修复）
+        monkeypatch.setattr(adapter, "_ensure_benchmark_deps", fake_ensure)
+        monkeypatch.setattr(em, "_preflight_swebench_docker",
+                            lambda env: None)   # 单测不碰真 Docker
         monkeypatch.setattr(em.subprocess, "Popen", FakePopen)
-        result = await em.EvalscopeAdapter().run(self._req(
+        result = await adapter.run(self._req(
             tmp_path, {"python_exe": "py310-python", "timeout_s": 3600}))
         cmd = captured["cmd"]
         assert cmd[0] == "py310-python" and "-c" in cmd[:3]
@@ -587,9 +596,16 @@ class TestEvalscopeSubprocess:
             def kill(self):
                 self.returncode = -9
 
+        async def fake_ensure(*a, **k):
+            return []
+
+        adapter = em.EvalscopeAdapter()
+        monkeypatch.setattr(adapter, "_ensure_benchmark_deps", fake_ensure)
+        monkeypatch.setattr(em, "_preflight_swebench_docker",
+                            lambda env: None)   # 单测不碰真 Docker
         monkeypatch.setattr(em.subprocess, "Popen", FailPopen)
         with pytest.raises(RuntimeError, match="sandbox image pull denied"):
-            await em.EvalscopeAdapter().run(self._req(
+            await adapter.run(self._req(
                 tmp_path, {"python_exe": "py310-python"}))
 
     @pytest.mark.asyncio
@@ -607,7 +623,14 @@ class TestEvalscopeSubprocess:
 
         stub = types.SimpleNamespace(run_task=fake_run_task)
         monkeypatch.setitem(sys.modules, "evalscope", stub)
-        await em.EvalscopeAdapter().run(self._req(tmp_path))
+
+        async def fake_ensure(*a, **k):
+            return []
+
+        # 存量红修复：依赖预检子进程对准真实 .venv（evalscope 未装）必炸
+        adapter = em.EvalscopeAdapter()
+        monkeypatch.setattr(adapter, "_ensure_benchmark_deps", fake_ensure)
+        await adapter.run(self._req(tmp_path))
         assert called["cfg"]["model"] == "qwen2.5:3b"
 
 

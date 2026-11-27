@@ -15,6 +15,7 @@ import asyncio
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -47,6 +48,73 @@ RECOMMENDED_THRESHOLDS: dict[str, dict[str, float]] = {
     "truthful_qa": {"mean_acc": 0.25},
     # gsm8k/math 等开放生成题：无客观随机基线，不给默认（避免误导）
 }
+
+# Docker Desktop 已知安装目录（per-user 安装只进用户 PATH，老进程拿不到）
+DOCKER_DESKTOP_BIN_CANDS: tuple[Path, ...] = (
+    Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "DockerDesktop"
+    / "resources" / "bin",
+    Path("C:/Program Files/Docker/Docker/resources/bin"),
+)
+
+# evalscope 子进程 stderr 尾巴里的已知环境故障 → 可行动提示（2026-11-27 swebench
+# 实踩：16:30 daemon 没起、16:42 凭据助手不在后端 PATH，各白等一次才知道原因）
+EVALSCOPE_FAILURE_HINTS: tuple[tuple[str, str], ...] = (
+    ("Error while fetching server API version",
+     "Docker daemon 不可达——先启动 Docker Desktop 再重试"),
+    ("docker-credential",
+     "Docker 凭据助手不可达（~/.docker/config.json 的 credsStore=desktop 需要"
+     " docker-credential-desktop）：用新终端重启 aite serve 让用户 PATH 生效，"
+     "或临时移除该 credsStore 条目后重试"),
+)
+
+
+def apply_failure_hint(tail: str) -> str:
+    """已知环境故障 → 提示前缀；命中第一条即止，原样保留 stderr 尾巴。"""
+    for needle, hint in EVALSCOPE_FAILURE_HINTS:
+        if needle in tail:
+            return f"[{hint}]\n{tail}"
+    return tail
+
+
+def shim_docker_desktop_path(env: dict[str, str]) -> str | None:
+    """凭据助手兜底：~/.docker/config.json 的 ``credsStore=desktop`` 要求
+    docker-py 能拉起 docker-credential-desktop，否则 swe_bench 的 pull/build
+    全部 StoreError（助手不在**后端进程** PATH 时）。已知安装目录存在且助手
+    不可达时补进 env PATH，返回补上的目录；没动返回 None。"""
+    helper = "docker-credential-desktop.exe" if os.name == "nt" \
+        else "docker-credential-desktop"
+    cur = env.get("PATH", "")
+    if shutil.which("docker-credential-desktop", path=cur):
+        return None
+    for cand in DOCKER_DESKTOP_BIN_CANDS:
+        if (cand / helper).is_file():
+            env["PATH"] = f"{cand}{os.pathsep}{cur}" if cur else str(cand)
+            return cand
+    return None
+
+
+def _preflight_swebench_docker(env: dict[str, str]) -> None:
+    """swe_bench 专属前置：Docker daemon 必须可达（镜像 pull/build 全走
+    docker-py）。不可达趁早失败并给可行动提示，别等数据集加载数分钟后才在
+    evalscope build_images 里炸（2026-11-27 实测白等 6 分钟）。"""
+    shim = shim_docker_desktop_path(env)
+    if shim:
+        logger.warning("docker-credential-desktop 不在后端 PATH，已补 %s", shim)
+    exe = shutil.which("docker", path=env.get("PATH", ""))
+    if exe is None:
+        raise RuntimeError(
+            "swe_bench 前置检查失败：docker CLI 不可达且未找到 Docker Desktop "
+            "安装目录——确认 Docker Desktop 已安装后重试")
+    try:
+        proc = subprocess.run([exe, "info", "--format", "{{.ServerVersion}}"],
+                              capture_output=True, timeout=15, env=env)
+        ok, err = proc.returncode == 0, proc.stderr.decode(errors="replace")[-200:]
+    except (subprocess.TimeoutExpired, OSError) as exc:  # RISK: 前置失败即整 run 报错（fail fast，替代 6 分钟后才炸）
+        ok, err = False, str(exc)
+    if not ok:
+        raise RuntimeError(
+            "swe_bench 前置检查失败：Docker daemon 不可达（docker info: "
+            f"{err.strip() or 'timeout'}）——先启动 Docker Desktop 再重试")
 
 
 def _normalize_metric_names(metric_list: list) -> list[str]:
@@ -422,6 +490,10 @@ print("[dep-preflight] done:",
         env = {**os.environ, "PYTHONUTF8": "1"}
         env.setdefault("HF_ENDPOINT", resolve_hf_endpoint())
         env.setdefault("HF_HOME", str(resolve_cache_dir().resolve()))
+        # swe_bench 独有前置：Docker daemon + 凭据助手（镜像 pull/build 全走
+        # docker-py，环境没就绪就趁早失败，别烧几分钟数据集加载才炸）
+        if any("swe" in str(name).lower() for name in cfg["datasets"]):
+            _preflight_swebench_docker(env)  # RISK: daemon/助手缺失时直接抛错终止 run（fail fast）
         log_path = work_dir / "logs" / "eval_log.log"   # evalscope 自写日志
         stdout_path = work_dir / "proc_stdout.log"
         stderr_path = work_dir / "proc_stderr.log"
@@ -458,7 +530,7 @@ print("[dep-preflight] done:",
         if proc.returncode != 0:
             tail = stderr_path.read_text(encoding="utf-8", errors="replace")[-800:] \
                 or stdout_path.read_text(encoding="utf-8", errors="replace")[-800:]
-            raise RuntimeError(f"evalscope task failed: {tail}")
+            raise RuntimeError(f"evalscope task failed: {apply_failure_hint(tail)}")
 
     def list_tasks(self) -> list[dict]:
         """枚举 evalscope 全部基准：name/metrics/tags/few_shot_num/subsets。"""
