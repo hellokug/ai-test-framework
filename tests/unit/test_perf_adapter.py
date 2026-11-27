@@ -1685,6 +1685,45 @@ class TestPartialTimeseries:
         assert data10 is not None and data10["bucket_seconds"] == 10.0
 
 
+class TestLiveDbSnapshot:
+    """运行中读库不阻塞上游写者（2026-11-27 长稳 test1 实踩回归）。
+
+    上游 evalscope 写者 rollback journal + 默认 5s busy 超时：详情页轮询的
+    运行中读库若 mode=ro 直开，语句活跃期持 SHARED 锁即可卡死其 commit
+    （35 分钟 run 整场报废）。live 读路径必须快照拷贝打开（纯文件 IO 不取
+    sqlite 锁）——源库被写者独占时轮询照常出数、耗时不受 sqlite 锁等待拖累。"""
+
+    def test_partial_reads_never_block_writer(self, tmp_path):
+        """源库被写者独占事务持锁时，partial 读照常出数且不等 sqlite 锁。"""
+        import sqlite3
+        import time
+
+        from aite.tools.perf_adapter import partial_timeseries
+
+        TestPartialTimeseries._mk_running_level(tmp_path)
+        db = tmp_path / "perf_raw" / "m" / "parallel_16_number_16" \
+            / "benchmark_data.db"
+        # 仿 evalscope 写者：独占事务在途（rollback journal 热文件形态），
+        # 在途未提交行不得计入快照读数
+        writer = sqlite3.connect(db, timeout=5)
+        writer.execute("BEGIN EXCLUSIVE")
+        writer.execute(
+            "INSERT INTO result VALUES (?,?,?,?,?,?,?,?,?)",
+            (10.0, 12.0, 1.0, 0.1, 1, 40, 20, 0.02, json.dumps([0.02])))
+        try:
+            t0 = time.perf_counter()
+            data = partial_timeseries(tmp_path, 5.0)
+            elapsed = time.perf_counter() - t0
+            assert data is not None and data["partial"] is True
+            # 旧实现 ro 探针等满 5s busy 超时再拷贝回退，三次读库 ≥15s；
+            # 快照路径不等锁（接线断了同样落红——live 未传到读函数就走 ro）
+            assert elapsed < 5.0
+            assert data["errors"] == [{"key": "failed", "count": 1}]
+        finally:
+            writer.rollback()
+            writer.close()
+
+
 class TestDbSalvage:
     """强停兜底链路回归（2026-11-27 长稳 test1 实踩）：逐请求库热日志恢复 +
     db-commit-interval 压间隔 + 产出为空口径。

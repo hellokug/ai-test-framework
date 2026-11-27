@@ -225,53 +225,69 @@ def _quantile(sorted_vals: list[float], q: float) -> float | None:
     return sorted_vals[lo] * (1 - frac) + sorted_vals[hi] * frac
 
 
-def _open_db_readable(db_path: Path) -> tuple[sqlite3.Connection, Path | None] | None:
+def _open_db_readable(db_path: Path,
+                      live: bool = False) -> tuple[sqlite3.Connection, Path | None] | None:
     """打开档位逐请求库（benchmark_data.db），强停遗留热日志也可读。
 
-    首选 mode=ro 直开；首查询打不开（典型：强停杀树遗留热日志，只读连接无法
-    回滚，报 attempt to write a readonly database——2026-11-27 长稳 test1
-    实踩，72MB 产出整库读不出；注意 connect 对热日志惰性成功，错误在首条
-    查询才爆，须以探针查询判定）→ 拷 db 与 -journal/-wal/-shm 到临时目录
-    可写打开，SQLite 回滚恢复后照常查询。返回 (连接, 临时目录)，临时目录
-    非 None 时调用方在 close 后负责删除；彻底打不开 → None（宁缺毋错）。
+    收口后库（live=False）：首选 mode=ro 直开；首查询打不开（典型：强停杀树
+    遗留热日志，只读连接无法回滚，报 attempt to write a readonly database——
+    2026-11-27 长稳 test1 实踩，72MB 产出整库读不出；注意 connect 对热日志
+    惰性成功，错误在首条查询才爆，须以探针查询判定）→ 拷 db 与
+    -journal/-wal/-shm 到临时目录可写打开，SQLite 回滚恢复后照常查询。
+
+    运行中库（live=True）：绝不 mode=ro 直开——只读连接语句活跃期持 SHARED
+    锁，上游 evalscope 写者走 rollback journal + 默认 5s busy 超时，读者持锁
+    超 5s 其 commit 即报 database is locked、整场 run 报废（2026-11-27 长稳
+    test1 实踩：35 分钟 run 死于详情页轮询读库）。live 直入快照拷贝路径：
+    拷贝是纯文件 IO 不取 sqlite 锁，写者完全无感；-journal 随拷，副本可写
+    打开恢复出已提交状态（在途批次不计，宁缺毋错）；撞上 commit 撕窗口的
+    损坏副本重拷一次，再失败整体 None（下一轮轮询自愈）。返回 (连接,
+    临时目录)，临时目录非 None 时调用方在 close 后负责删除；彻底打不开 →
+    None（宁缺毋错）。
     """
-    uri = f"file:{db_path.as_posix()}?mode=ro"
-    conn: sqlite3.Connection | None = None
-    try:
-        conn = sqlite3.connect(uri, uri=True)
-        conn.execute("SELECT 1 FROM sqlite_master LIMIT 1")   # 热日志检测探针
-        return conn, None
-    except sqlite3.Error:
-        if conn is not None:
-            conn.close()
+    if not live:
+        uri = f"file:{db_path.as_posix()}?mode=ro"
+        conn: sqlite3.Connection | None = None
+        try:
+            conn = sqlite3.connect(uri, uri=True)
+            conn.execute("SELECT 1 FROM sqlite_master LIMIT 1")   # 热日志检测探针
+            return conn, None
+        except sqlite3.Error:
+            if conn is not None:
+                conn.close()
+    # 运行中库（live=True）/ ro 探针失败 → 快照拷贝路径（可写打开触发副本回滚）
     tmp_dir = Path(tempfile.mkdtemp(prefix="aite_perf_db_"))
-    conn = None
-    try:
+    for _attempt in (1, 2):
         copy_path = tmp_dir / db_path.name
-        shutil.copy(db_path, copy_path)
-        for suffix in ("-journal", "-wal", "-shm"):
-            sidecar = Path(f"{db_path}{suffix}")
-            if sidecar.exists():
-                shutil.copy(sidecar, Path(f"{copy_path}{suffix}"))
-        # RISK: 可写打开临时副本触发热日志回滚（物理丢弃未提交行）——只写副本，
-        # 原库永不改动；拷贝失败/磁盘满走 except 清理返回 None
-        conn = sqlite3.connect(copy_path)
-        conn.execute("SELECT 1 FROM sqlite_master LIMIT 1")   # 触发副本回滚
-        return conn, tmp_dir
-    except (OSError, sqlite3.Error):
-        if conn is not None:
-            conn.close()
-        shutil.rmtree(tmp_dir, ignore_errors=True)
-        return None
+        conn = None
+        try:
+            shutil.copy(db_path, copy_path)
+            for suffix in ("-journal", "-wal", "-shm"):
+                sidecar = Path(f"{db_path}{suffix}")
+                if sidecar.exists():
+                    shutil.copy(sidecar, Path(f"{copy_path}{suffix}"))
+            # RISK: 可写打开临时副本触发热日志回滚（物理丢弃未提交行）——只写
+            # 副本，原库永不改动；拷贝失败/磁盘满走 except 清理返回 None
+            conn = sqlite3.connect(copy_path)
+            conn.execute("SELECT 1 FROM sqlite_master LIMIT 1")   # 触发副本回滚
+            return conn, tmp_dir
+        except (OSError, sqlite3.Error):
+            if conn is not None:
+                conn.close()
+            for suffix in ("", "-journal", "-wal", "-shm"):
+                Path(f"{copy_path}{suffix}").unlink(missing_ok=True)
+    shutil.rmtree(tmp_dir, ignore_errors=True)
+    return None
 
 
-def _db_level_max(db_path: Path) -> dict[str, float] | None:
+def _db_level_max(db_path: Path, live: bool = False) -> dict[str, float] | None:
     """单档 benchmark_data.db 逐请求记录 → 各时延指标最大值（毫秒）。
 
     分位文件无 max 档，最大值只能从逐请求记录取（成功请求；秒→毫秒）。
-    db 缺失/列缺失（上游版本差异）→ None（宁缺毋错）。
+    db 缺失/列缺失（上游版本差异）→ None（宁缺毋错）。live 语义见
+    _open_db_readable（运行中库快照打开）。
     """
-    opened = _open_db_readable(db_path)
+    opened = _open_db_readable(db_path, live=live)
     if opened is None:
         return None
     conn, tmp_dir = opened
@@ -304,12 +320,13 @@ def _db_level_max(db_path: Path) -> dict[str, float] | None:
     return maxes
 
 
-def _error_status_map(db_path: Path) -> dict[float, str]:
+def _error_status_map(db_path: Path, live: bool = False) -> dict[float, str]:
     """失败请求 completed_time → 响应码文本（新版 evalscope 失败行
     response_messages pickle 里带 status_code；旧版/解析失败 → "error"）。
 
-    db 打不开 / 无该列（上游版本差异）→ {}（宁缺毋错）。"""
-    opened = _open_db_readable(db_path)
+    db 打不开 / 无该列（上游版本差异）→ {}（宁缺毋错）。live 语义见
+    _open_db_readable（运行中库快照打开）。"""
+    opened = _open_db_readable(db_path, live=live)
     if opened is None:
         return {}
     conn, tmp_dir = opened
@@ -532,12 +549,13 @@ def _timeline_cache_buckets(db_path: Path, bucket: float) -> dict[int, float | N
 
 
 def _bucket_stat_points(buckets: dict[int, dict], bucket: float,
-                        db_path: Path, t0: float) -> list[dict]:
+                        db_path: Path, t0: float,
+                        live: bool = False) -> list[dict]:
     """桶 → 时序点：TTFT/延迟/TPOT/ITL 分位均值 + rps/tok_s/错误数，并补
     响应码计数（resp_ok/resp_codes，失败码从 response_messages 提取，旧版
     引擎归 "error"）与缓存命中率（cache_hit，timeline 累计差分，无数据为 None）。"""
     err_bucket: dict[int, dict[str, int]] = {}
-    for completed, code in _error_status_map(db_path).items():
+    for completed, code in _error_status_map(db_path, live=live).items():
         idx_e = int(max(completed - t0, 0.0) // bucket)
         cell = err_bucket.setdefault(idx_e, {})
         cell[code] = cell.get(code, 0) + 1
@@ -569,16 +587,18 @@ def _bucket_stat_points(buckets: dict[int, dict], bucket: float,
     return series
 
 
-def _aggregate_level_db(db_path: Path, bucket: float) -> tuple[list[dict], float] | None:
+def _aggregate_level_db(db_path: Path, bucket: float,
+                        live: bool = False) -> tuple[list[dict], float] | None:
     """单档 benchmark_data.db → 桶级时序点（大屏曲线数据源）。
 
     逐请求记录（evalscope perf 子进程流式写入）事后聚合：按 completed_time 落桶，
     t = 桶起点相对该档首个请求开始的秒数。成功请求计 TTFT/延迟分位，失败计错误数；
     rps/tok_s = 桶内完成请求数 / completion_tokens 和 ÷ 桶时长。响应码计数与缓存
-    命中率同桶落点（见 _bucket_stat_points）。返回 (点列表, raw_t0)——raw_t0 为
-    同源原始时钟（perf 进程相对秒），供 combined 跨档拼接与 epoch 换算。
+    命中率同桶落点（见 _bucket_stat_points）。live 语义见 _open_db_readable
+    （运行中库快照打开）。返回 (点列表, raw_t0)——raw_t0 为同源原始时钟
+    （perf 进程相对秒），供 combined 跨档拼接与 epoch 换算。
     """
-    opened = _open_db_readable(db_path)
+    opened = _open_db_readable(db_path, live=live)
     if opened is None:
         return None
     conn, tmp_dir = opened
@@ -620,7 +640,7 @@ def _aggregate_level_db(db_path: Path, bucket: float) -> tuple[list[dict], float
         else:
             b["errors"] += 1
 
-    return _bucket_stat_points(buckets, bucket, db_path, t0), t0
+    return _bucket_stat_points(buckets, bucket, db_path, t0, live=live), t0
 
 
 def _resolve_rate(cfg: dict) -> list[float] | None:
@@ -798,14 +818,15 @@ def _collect_level_group(output_dir: Path, *,
         return {}, [], {"empty": True}
 
 
-def _group_summaries(output_dir: Path) -> tuple[
+def _group_summaries(output_dir: Path, live: bool = False) -> tuple[
         dict[str, list[tuple[dict, dict, Path, int]]], list[str]]:
     """glob 全部档位产出并按并发分组（兼容普通/摸高两种目录布局）。
 
     看门狗截断可能杀在写盘中途：损坏/截断的产出跳过（告警），收集其余轮次。
     强制停止杀树后 summary json 只在完整跑完的档位存在——有 ``benchmark_data.db``
     无 summary 的档位按库兜底合成（逐请求记录流式落库，已完成请求都在），
-    返回值第二项为兜底合成的档位标签（截断标记用）。
+    返回值第二项为兜底合成的档位标签（截断标记用）。live 语义见
+    _open_db_readable（运行中库快照打开）。
     """
     summaries = sorted(output_dir.glob("**/benchmark_summary.json"))
     if not summaries and not list(output_dir.glob("**/benchmark_data.db")):
@@ -848,7 +869,7 @@ def _group_summaries(output_dir: Path) -> tuple[
     for db_path in sorted(output_dir.glob("**/benchmark_data.db")):
         if db_path.parent in seen_dirs:
             continue
-        stats = _db_level_stats(db_path)
+        stats = _db_level_stats(db_path, live=live)
         if stats is None:
             continue
         db_summary, db_pct_rows = stats
@@ -900,7 +921,7 @@ def _pct_rows_from_vals(vals_by_col: dict[str, list[float]]) -> dict:
     return rows
 
 
-def _db_level_stats(db_path: Path) -> tuple[dict, dict] | None:
+def _db_level_stats(db_path: Path, live: bool = False) -> tuple[dict, dict] | None:
     """逐请求库 → (evalscope benchmark_summary 同键位合成, 分位行)（强停截断
     /运行中兜底）。
 
@@ -909,9 +930,9 @@ def _db_level_stats(db_path: Path) -> tuple[dict, dict] | None:
     （上游版本差异）→ None 宁缺毋错；0 行（该档无任何请求完成）→ None。
     分位行同 benchmark_percentile.json 形状（Latency 秒、TTFT/TPOT/ITL 毫秒）：
     该类档位没有分位文件，从同一批已提交行现算；TPOT/ITL 失真门槛由
-    _level_metrics 统一施加。
+    _level_metrics 统一施加。live 语义见 _open_db_readable（运行中库快照打开）。
     """
-    opened = _open_db_readable(db_path)
+    opened = _open_db_readable(db_path, live=live)
     if opened is None:
         return None
     conn, tmp_dir = opened
@@ -990,11 +1011,13 @@ def _resolve_bucket(cfg: dict) -> float:
     return DEFAULT_BUCKET_SECONDS
 
 
-def _level_metrics(items: list[tuple[dict, dict, Path, int]]) -> tuple[dict, int]:
+def _level_metrics(items: list[tuple[dict, dict, Path, int]],
+                   live: bool = False) -> tuple[dict, int]:
     """同并发多 run 聚合 → (指标名→值, 总请求数)。
 
     均值/分位档跨 run 取均值；max 档从逐请求 db 取并跨 run 取最大（均值会
     低估尾部）。db 无缓存明细列 → cache_hit_rate 不产出（locust/自研引擎可测）。
+    live 语义见 _open_db_readable（运行中库快照打开）。
     """
     def mean(display_key: str, source: str = "summary") -> float | None:
         vals = []
@@ -1015,7 +1038,8 @@ def _level_metrics(items: list[tuple[dict, dict, Path, int]]) -> tuple[dict, int
         metrics[name] = v * scale if v is not None else None
     # 最大值：分位文件无 max 档，逐请求 db 取（多 run 取最大；无 db 跳过）
     for _data, _pct, summary_path, _users in items:
-        db_max = _db_level_max(summary_path.parent / "benchmark_data.db")
+        db_max = _db_level_max(summary_path.parent / "benchmark_data.db",
+                               live=live)
         if not db_max:
             continue
         for base, value in db_max.items():
@@ -1058,18 +1082,20 @@ def _load_profile(grouped: dict, cfg: dict) -> dict | None:
             "levels": levels, "max_concurrency": max_users}
 
 
-def _level_timeseries_points(grouped: dict, bucket: float) -> tuple[
+def _level_timeseries_points(grouped: dict, bucket: float,
+                             live: bool = False) -> tuple[
         list[tuple[str, int, list[dict], float]], float | None, float]:
     """各档 db → 桶级时序点（档序遍历）+ epoch 换算用的 raw 时钟跨度。
 
     返回 (level_points, min_raw, max_raw)：各档 db 共用 perf 进程时钟（同源
-    相对秒），collect 换算 epoch 基准后点即可映射墙钟。"""
+    相对秒），collect 换算 epoch 基准后点即可映射墙钟。live 语义见
+    _open_db_readable（运行中库快照打开）。"""
     level_points: list[tuple[str, int, list[dict], float]] = []
     min_raw, max_raw = None, 0.0
     for label, items in sorted(grouped.items(), key=_level_sort_key):
         for _d, _p, summary_path, users in items:
             agg = _aggregate_level_db(
-                summary_path.parent / "benchmark_data.db", bucket)
+                summary_path.parent / "benchmark_data.db", bucket, live=live)
             if agg:
                 points, raw_t0 = agg
                 level_points.append((label, users, points, raw_t0))
@@ -1713,15 +1739,15 @@ def rebuild_timeseries(work_dir: Path, bucket: float) -> dict | None:
         return None
 
 
-def _partial_summaries(grouped: dict) -> list[dict]:
+def _partial_summaries(grouped: dict, live: bool = False) -> list[dict]:
     """运行中部分统计行（partial summaries）：overall（count 加权）+ 逐档行。
 
     overall 供前端统计矩阵运行中实时出值，加权函数与终态
     attach_threshold_verdict 同源（overall_metrics_map）；阈值/达标语义要等
     收口产物（append_metric_rows/attach_threshold_verdict 在 collect 内、
     依赖 spec 规则），运行中给不出就置 None 宁缺毋错；统计口径与终态一致
-    （未返回的请求不计入）。"""
-    levels = [(label, _level_metrics(items))
+    （未返回的请求不计入）。live 语义见 _open_db_readable（运行中库快照打开）。"""
+    levels = [(label, _level_metrics(items, live=live))
               for label, items in sorted(grouped.items(), key=_level_sort_key)]
     total_all = sum(total for _lb, (_m, total) in levels)
     rows: list[dict] = []
@@ -1751,13 +1777,15 @@ def partial_timeseries(work_dir: Path, bucket: float) -> dict | None:
     响应带 partial=True 标记；summaries 为 overall（count 加权）+ 逐档行
     （threshold/passed=None——收口后终态产物接替）。非 evalscope-perf 布局 /
     无已完成请求 / 读库撞写锁 → None（调用方保持 404 语义，下一轮轮询自然重试）。
+    运行中库一律 live=True（_open_db_readable 快照打开，绝不持锁读 live db）。
     """
     out_dir = work_dir / "perf_raw"
     if not out_dir.is_dir():
         return None
     try:
-        grouped, _truncated = _group_summaries(out_dir)
-        level_points, min_raw, max_raw = _level_timeseries_points(grouped, bucket)
+        grouped, _truncated = _group_summaries(out_dir, live=True)
+        level_points, min_raw, max_raw = _level_timeseries_points(
+            grouped, bucket, live=True)
         if not level_points:
             return None
         epoch_base = (time.time() - max_raw - 1.0) if max_raw else 0.0
@@ -1767,7 +1795,7 @@ def partial_timeseries(work_dir: Path, bucket: float) -> dict | None:
             "series": [{"users": u, "run": 0, "label": lb, "points": pts}
                        for lb, u, pts, _t0 in level_points],
             "combined": [], "errors": [], "sla": None, "stop": None,
-            "load": None, "summaries": _partial_summaries(grouped),
+            "load": None, "summaries": _partial_summaries(grouped, live=True),
         }
         for _label, users, points, raw_t0 in level_points:
             for pt in points:
