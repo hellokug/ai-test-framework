@@ -15,7 +15,7 @@ from aite.tools.base import ToolRunControl, ToolRunRequest
 from aite.tools.locust_adapter import LocustAdapter
 from aite.tools.perf_adapter import (
     PerfAdapter,
-    _db_level_summary,
+    _db_level_stats,
     _group_summaries,
     _open_db_readable,
     _sla_params_json,
@@ -1630,11 +1630,23 @@ class TestPartialTimeseries:
         # 桶点统计口径：0-5s 桶 3 条（含 1 失败），rps = 桶内完成数 / 桶时长
         assert pt["errors"] == 1 and pt["resp_ok"] == 2
         assert pt["rps"] == pytest.approx(3 / 5.0)
-        # summaries 逐档行：无 overall（dataset=None）行、threshold/passed=None
-        assert all(r["dataset"] == "perf:c16" for r in data["summaries"])
-        by_metric = {r["metric"]: r for r in data["summaries"]}
+        # summaries：overall（count 加权）在前 + 逐档行，threshold/passed 全 None
+        # （阈值语义收口才判）；单档任务 overall 值与档值一致
+        by_metric = {r["metric"]: r for r in data["summaries"]
+                     if r["dataset"] == "perf:c16"}
+        overall = {r["metric"]: r for r in data["summaries"]
+                   if r["dataset"] is None}
+        assert overall and all(r["threshold"] is None and r["passed"] is None
+                               for r in data["summaries"])
+        # db 兜底档现算分位（fixture 两 ok 值 100/400ms：p50=250 线性插值中点、
+        # p99=397、max=400 取逐请求 db；overall 同值）
+        assert overall["ttft_ms"]["value"] == pytest.approx((100 + 400) / 2)
+        assert overall["ttft_p50_ms"]["value"] == pytest.approx(250.0)
+        assert overall["ttft_p99_ms"]["value"] == pytest.approx(397.0)
+        assert overall["ttft_max_ms"]["value"] == pytest.approx(400.0)
+        assert overall["ttft_p50_ms"]["count"] == 3
+        assert by_metric["ttft_p50_ms"]["value"] == pytest.approx(250.0)
         assert by_metric["qps"]["count"] == 3
-        assert by_metric["ttft_ms"]["value"] == pytest.approx((100 + 400) / 2)
         assert by_metric["qps"]["threshold"] is None
         assert by_metric["qps"]["passed"] is None
         # 失败请求计 errors（与终态同键 failed）
@@ -1731,10 +1743,13 @@ class TestDbSalvage:
             if tmp_dir is not None:
                 shutil.rmtree(tmp_dir, ignore_errors=True)
         assert Path(f"{db}-journal").exists()   # 恢复只动副本，原库不回写
-        summary = _db_level_summary(db)
+        summary, pct_rows = _db_level_stats(db)
         assert summary is not None
         assert summary["Total Requests"] == 2
         assert summary["Failed Requests"] == 0
+        # 分位同批现算（_ROW：latency 0.5s / ttft 0.05s，两行全等）
+        assert pct_rows["50%"]["Latency (s)"] == pytest.approx(0.5)
+        assert pct_rows["50%"]["TTFT (ms)"] == pytest.approx(50.0)
 
     def test_uncommitted_only_reports_clear_error(self, tmp_path):
         """强停过早（0 已提交行）：库在但无统计料 → 明确口径而非泛化报错。"""

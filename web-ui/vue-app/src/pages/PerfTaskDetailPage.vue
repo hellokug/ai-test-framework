@@ -83,7 +83,10 @@ const runId = computed(() => {
   );
 });
 const rounds = computed(() => task.value?.history || []);
-const summaries = computed<RunSummary[]>(() => run.value?.summaries || ts.value?.summaries || []);
+// 运行中 /runs/{id} 的 summaries 恒为 []（终态才入库），空数组是 truthy 会
+// 短路掉 timeseries 的 partial 行（含 count 加权 overall——运行中实时分位数据源）
+const summaries = computed<RunSummary[]>(() =>
+  (run.value?.summaries?.length ? run.value.summaries : ts.value?.summaries) || []);
 const overall = computed(() => summaries.value.find((s) => !s.dataset) || null);
 const byMetric = (k: string) => summaries.value.find((s) => !s.dataset && s.metric === k);
 const stopInfo = computed(() => run.value?.details?.perf ? (run.value.details.perf as Record<string, unknown>)._stop : ts.value?.stop);
@@ -693,7 +696,7 @@ const PCT_HEADS = ["avg", "p50", "p90", "p95", "p99", "max"];
                 </tr>
               </thead>
               <tbody>
-                <tr v-if="!overall"><td :colspan="visibleCols.length + 1" class="empty">暂无 overall 指标摘要（运行结束 collect 后产出）</td></tr>
+                <tr v-if="!overall"><td :colspan="visibleCols.length + 1" class="empty">暂无 overall 指标摘要（运行中需至少一个已完成请求）</td></tr>
                 <template v-else>
                   <tr>
                     <td class="rowlab">值</td>

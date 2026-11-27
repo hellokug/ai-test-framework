@@ -253,6 +253,14 @@ tests/integration/test_accuracy_assets_api.py -q`；功能资产层 →
   （自包含取数不进 5s 轮询）+ PerfTaskDetailPage trace tab → 测试
   test_perf_common（打码/折叠）、test_perf_adapter / test_locust_adapter
   TestRequestTrace、RequestTracePanel.mount.test。
+- **压测运行中实时分位（2026-11-27）**：`/runs/{id}/timeseries` 运行中 partial
+  通道现算 summaries——perf 侧 `_db_level_stats`（`aite/tools/perf_adapter.py`，
+  单次读 benchmark_data.db 同出 summary+分位 `_pct_rows_from_vals`，强停截断档
+  终态同受益）+ overall 行 `overall_metrics_map` count 加权（perf
+  `_partial_summaries` / locust `partial_timeseries` 两处，threshold/passed 恒
+  None）→ 前端 `PerfTaskDetailPage.vue` summaries computed（`run.summaries?.length
+  ? run : ts.summaries`——运行中 /runs/{id} summaries 恒 []，空数组 truthy 别短路）
+  → 测试 test_perf_adapter / test_locust_adapter 的 TestPartialTimeseries。
 
 ## 改动收尾必答：要不要重启（2026-11-11 owner 要求，长期有效）
 

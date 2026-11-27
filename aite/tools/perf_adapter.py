@@ -126,6 +126,7 @@ from aite.tools.perf_common import (
     export_prompts,
     generate_synthetic_prompts,
     mask_payload,
+    overall_metrics_map,
     positive_ints,
     resolve_durations,
     resolve_load,
@@ -847,13 +848,15 @@ def _group_summaries(output_dir: Path) -> tuple[
     for db_path in sorted(output_dir.glob("**/benchmark_data.db")):
         if db_path.parent in seen_dirs:
             continue
-        synthesized = _db_level_summary(db_path)
-        if synthesized is None:
+        stats = _db_level_stats(db_path)
+        if stats is None:
             continue
+        db_summary, db_pct_rows = stats
         label, concurrency = _dir_level_label(db_path.parent)
         logger.warning("档位 %s 无 benchmark_summary.json（强制停止截断），"
                        "按 benchmark_data.db 兜底合成（在途未返回请求不计入）", label)
-        grouped.setdefault(label, []).append((synthesized, {}, db_path, concurrency))
+        grouped.setdefault(label, []).append(
+            (db_summary, db_pct_rows, db_path, concurrency))
         if label not in partial_labels:
             partial_labels.append(label)
     if not grouped:
@@ -884,12 +887,29 @@ def _dir_level_label(level_dir: Path) -> tuple[str, int]:
     return "perf:c0", 0
 
 
-def _db_level_summary(db_path: Path) -> dict | None:
-    """逐请求库 → evalscope benchmark_summary 同键位合成（强制停止兜底）。
+def _pct_rows_from_vals(vals_by_col: dict[str, list[float]]) -> dict:
+    """各列样本值 → benchmark_percentile.json 同形状分位行（行键 50%/90%/
+    95%/99%，_quantile 线性插值与终态同口径）；空列该格缺席（宁缺毋错）。"""
+    rows: dict[str, dict] = {}
+    for row, q in (("50%", 0.50), ("90%", 0.90), ("95%", 0.95), ("99%", 0.99)):
+        cells = {col: _quantile(sorted(vals), q)
+                 for col, vals in vals_by_col.items()}
+        cells = {col: v for col, v in cells.items() if v is not None}
+        if cells:
+            rows[row] = cells
+    return rows
+
+
+def _db_level_stats(db_path: Path) -> tuple[dict, dict] | None:
+    """逐请求库 → (evalscope benchmark_summary 同键位合成, 分位行)（强停截断
+    /运行中兜底）。
 
     未提交的请求不落库（上游按 db_commit_interval 批量提交，_assemble_args
     已压到 10），强停丢失的只有尾部未提交批次。列缺失
     （上游版本差异）→ None 宁缺毋错；0 行（该档无任何请求完成）→ None。
+    分位行同 benchmark_percentile.json 形状（Latency 秒、TTFT/TPOT/ITL 毫秒）：
+    该类档位没有分位文件，从同一批已提交行现算；TPOT/ITL 失真门槛由
+    _level_metrics 统一施加。
     """
     opened = _open_db_readable(db_path)
     if opened is None:
@@ -948,7 +968,15 @@ def _db_level_summary(db_path: Path) -> dict | None:
     else:
         m = re.search(r"rate_([\d.]+)", db_path.parent.name)
         summary["Request Rate (req/s)"] = float(m.group(1)) if m else 0.0
-    return summary
+    # RISK: 分位从运行中/强停截断的已提交行现算（在途未返回不计入），与终态
+    # percentile json 同口径；上游换列名/单位时这里要同步
+    pct_rows = _pct_rows_from_vals({
+        "TTFT (ms)": [v * 1000.0 for v in ttft_vals],
+        "Latency (s)": lat_vals,
+        "TPOT (ms)": [v * 1000.0 for v in tpot_vals],
+        "ITL (ms)": [v * 1000.0 for v in itl_vals],
+    })
+    return summary, pct_rows
 
 
 def _resolve_bucket(cfg: dict) -> float:
@@ -1686,14 +1714,23 @@ def rebuild_timeseries(work_dir: Path, bucket: float) -> dict | None:
 
 
 def _partial_summaries(grouped: dict) -> list[dict]:
-    """运行中部分统计行（partial summaries）：逐档合成、无 overall 行。
+    """运行中部分统计行（partial summaries）：overall（count 加权）+ 逐档行。
 
-    阈值/达标语义要等收口产物（append_metric_rows/attach_threshold_verdict
-    在 collect 内、依赖 spec 规则），运行中给不出就置 None 宁缺毋错；统计
-    口径与终态一致（未返回的请求不计入）。"""
+    overall 供前端统计矩阵运行中实时出值，加权函数与终态
+    attach_threshold_verdict 同源（overall_metrics_map）；阈值/达标语义要等
+    收口产物（append_metric_rows/attach_threshold_verdict 在 collect 内、
+    依赖 spec 规则），运行中给不出就置 None 宁缺毋错；统计口径与终态一致
+    （未返回的请求不计入）。"""
+    levels = [(label, _level_metrics(items))
+              for label, items in sorted(grouped.items(), key=_level_sort_key)]
+    total_all = sum(total for _lb, (_m, total) in levels)
     rows: list[dict] = []
-    for label, items in sorted(grouped.items(), key=_level_sort_key):
-        metrics, total = _level_metrics(items)
+    # overall 行在前（与 serialize_summaries 序一致）
+    for name, v in overall_metrics_map([mt for _lb, mt in levels]).items():
+        rows.append({"metric": name, "dataset": None, "value": float(v),
+                     "count": int(total_all), "threshold": None, "passed": None,
+                     "higher_is_better": name not in LOWER_IS_BETTER})
+    for label, (metrics, total) in levels:
         for name, v in metrics.items():
             if v is None:
                 continue
@@ -1711,9 +1748,9 @@ def partial_timeseries(work_dir: Path, bucket: float) -> dict | None:
     与 collect 同款管线：_group_summaries（有 db 无 summary 的档自动按库兜底
     合成）→ _level_timeseries_points → combined 拼接；epoch 基准同款公式
     （time.time() - max_raw - 1.0），轮询逐次整条重算（幂等，天然随进度增长）。
-    响应带 partial=True 标记；summaries 为逐档行（无 overall 行，threshold/
-    passed=None——收口后终态产物接替）。非 evalscope-perf 布局 / 无已完成请求
-    / 读库撞写锁 → None（调用方保持 404 语义，下一轮轮询自然重试）。
+    响应带 partial=True 标记；summaries 为 overall（count 加权）+ 逐档行
+    （threshold/passed=None——收口后终态产物接替）。非 evalscope-perf 布局 /
+    无已完成请求 / 读库撞写锁 → None（调用方保持 404 语义，下一轮轮询自然重试）。
     """
     out_dir = work_dir / "perf_raw"
     if not out_dir.is_dir():

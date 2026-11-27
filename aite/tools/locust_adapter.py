@@ -54,6 +54,7 @@ from aite.tools.perf_common import (
     attach_threshold_verdict,
     export_prompts,
     generate_synthetic_prompts,
+    overall_metrics_map,
     resolve_durations,
     resolve_load,
     resolve_mode_parallel,
@@ -954,8 +955,8 @@ def partial_timeseries(work_dir: Path) -> dict | None:
     同款：TTFT≈延迟 ≥90% 剔除假流式 TPOT/ITL）→ _series_from_recs →
     _errors_summary；点 ts 即采集端完成时刻 epoch（jsonl t 键，与终态产物
     同源），轮询逐次整条重算（幂等，天然随进度增长）。响应带 partial=True
-    标记；summaries 为逐档行（无 overall 行，threshold/passed=None——收口后
-    终态产物接替）。无 jsonl / 无有效点 → None（调用方保持 404 语义，
+    标记；summaries 为 overall（count 加权）+ 逐档行（threshold/passed=None
+    ——收口后终态产物接替）。无 jsonl / 无有效点 → None（调用方保持 404 语义，
     下一轮轮询自然重试）。
     """
     adapter = LocustAdapter()
@@ -981,15 +982,25 @@ def partial_timeseries(work_dir: Path) -> dict | None:
     series, combined = adapter._series_from_recs(recs)
     if not series:
         return None
-    summaries: list[dict] = []
+    level_stats: list[tuple[str, tuple[dict, int]]] = []
     for label, level_recs in levels:
         ok_recs = [r for r in level_recs if r.get("ok")]
         metrics = adapter._aggregate_request_metrics(ok_recs, level_recs)
+        level_stats.append((label, (metrics, len(level_recs))))
+    total_all = sum(total for _lb, (_m, total) in level_stats)
+    summaries: list[dict] = []
+    # overall 行在前（dataset=None，count 加权，与终态 persist 口径同源）
+    for name, v in overall_metrics_map([mt for _lb, mt in level_stats]).items():
+        summaries.append({"metric": name, "dataset": None, "value": float(v),
+                          "count": int(total_all), "threshold": None,
+                          "passed": None,
+                          "higher_is_better": name not in LOWER_IS_BETTER})
+    for label, (metrics, total) in level_stats:
         for name, v in metrics.items():
             if v is None:
                 continue
             summaries.append({"metric": name, "dataset": label,
-                              "value": float(v), "count": len(level_recs),
+                              "value": float(v), "count": int(total),
                               "threshold": None, "passed": None,
                               "higher_is_better": name not in LOWER_IS_BETTER})
     return {"engine": "locust", "run_name": work_dir.name,

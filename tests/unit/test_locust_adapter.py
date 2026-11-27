@@ -578,12 +578,18 @@ class TestPartialTimeseries:
                     "resp_codes", "cache_hit", "ts"):
             assert key in pt
         assert pt["ts"] == 100.0            # epoch 直取采集端 t（与终态同源）
+        # overall（count 加权）在前 + 逐档行；threshold/passed=None（收口才判）
         s0 = data["summaries"][0]
-        assert s0["dataset"] == "locust:u4"
+        assert s0["dataset"] is None
         assert s0["threshold"] is None and s0["passed"] is None
-        by_metric = {s["metric"]: s for s in data["summaries"]}
+        by_metric = {s["metric"]: s for s in data["summaries"]
+                     if s["dataset"] == "locust:u4"}
         assert by_metric["qps"]["higher_is_better"] is True
         assert by_metric["latency_avg_ms"]["higher_is_better"] is False
+        ov = {s["metric"]: s for s in data["summaries"] if s["dataset"] is None}
+        assert ov["latency_avg_ms"]["count"] == 3
+        assert ov["latency_avg_ms"]["value"] == pytest.approx(
+            by_metric["latency_avg_ms"]["value"])
 
     def test_empty_and_missing(self, tmp_path):
         assert partial_timeseries(tmp_path) is None          # 无 jsonl → 404 语义
