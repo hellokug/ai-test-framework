@@ -36,6 +36,7 @@ from aite.storage.models import (
     MetricResultRow,
     ModelConfigRow,
     ModelVersionRow,
+    PerfArchiveRow,
     PerfScriptRow,
     RunMetricSummaryRow,
     TestCaseDocRow,
@@ -965,6 +966,84 @@ class SqlAlchemyRepository(Repository):
     def _perf_script_dict(row: Any) -> dict:
         return {
             "id": str(row.id), "name": row.name, "spec": row.spec,
+            "created_at": aware(row.created_at).isoformat(),
+            "updated_at": aware(row.updated_at).isoformat(),
+        }
+
+    # ---------------------------------- perf archives（版本归档+对比）
+    async def create_perf_archive(self, entry: dict[str, Any]) -> dict:
+        """同 run 只允许一档（重复 FileExistsError → 路由 409）；结果快照 +
+        人工参数一次成型。同版本多档是合法态（batch_size 等参数不同正可比）。"""
+        async with self.db.sessions() as session:
+            dup = (await session.execute(
+                select(PerfArchiveRow).where(PerfArchiveRow.run_id == entry["run_id"])
+            )).scalar_one_or_none()
+            if dup is not None:
+                raise FileExistsError(
+                    f"run {entry['run_id']} 已归档（同 run 只保留一档；修订参数走 PATCH）")
+            row = PerfArchiveRow(
+                id=new_id(), run_id=str(entry["run_id"]),
+                task_id=entry.get("task_id"), task_name=entry.get("task_name") or "",
+                engine=entry.get("engine") or "", version=entry["version"],
+                model=entry.get("model") or "",
+                params=_json_safe(entry.get("params") or {}),
+                details=_json_safe(entry.get("details") or {}),
+                notes=entry.get("notes") or "",
+            )
+            session.add(row)
+            await session.commit()
+            await session.refresh(row)
+            return self._perf_archive_dict(row)
+
+    async def list_perf_archives(self, *, version: str | None = None,
+                                 limit: int = 200) -> list[dict]:
+        async with self.db.sessions() as session:
+            stmt = select(PerfArchiveRow).order_by(PerfArchiveRow.created_at.desc())
+            if version:
+                stmt = stmt.where(PerfArchiveRow.version == version)
+            rows = (await session.execute(stmt.limit(limit))).scalars().all()
+            return [self._perf_archive_dict(r) for r in rows]
+
+    async def get_perf_archive(self, archive_id: str) -> dict | None:
+        async with self.db.sessions() as session:
+            row = await session.get(PerfArchiveRow, archive_id)
+            return self._perf_archive_dict(row) if row else None
+
+    async def update_perf_archive(self, archive_id: str, *, params: dict | None = None,
+                                  notes: str | None = None,
+                                  version: str | None = None) -> dict:
+        """人工参数/备注/版本修订（字段白名单天然挡住结果快照不可改）；
+        notes 传空串即清空（None = 不动）。查无此档 → KeyError（404）。"""
+        updates = {"params": params, "notes": notes, "version": version}
+        async with self.db.sessions() as session:
+            row = await session.get(PerfArchiveRow, archive_id)
+            if row is None:
+                raise KeyError(f"归档 {archive_id} 不存在")
+            for key, value in updates.items():
+                if value is None:
+                    continue
+                setattr(row, key, _json_safe(value) if key == "params" else value)
+            await session.commit()
+            await session.refresh(row)
+            return self._perf_archive_dict(row)
+
+    async def delete_perf_archive(self, archive_id: str) -> None:
+        async with self.db.sessions() as session:
+            row = await session.get(PerfArchiveRow, archive_id)
+            if row is None:
+                raise KeyError(f"归档 {archive_id} 不存在")
+            # RISK: 不可恢复删除（归档快照与人工参数随行移除）
+            await session.delete(row)
+            await session.commit()
+
+    @staticmethod
+    def _perf_archive_dict(row: Any) -> dict:
+        return {
+            "id": str(row.id), "run_id": row.run_id, "task_id": row.task_id,
+            "task_name": row.task_name, "engine": row.engine,
+            "version": row.version, "model": row.model,
+            "params": row.params or {}, "details": row.details or {},
+            "notes": row.notes,
             "created_at": aware(row.created_at).isoformat(),
             "updated_at": aware(row.updated_at).isoformat(),
         }

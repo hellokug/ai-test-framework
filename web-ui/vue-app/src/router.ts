@@ -25,6 +25,7 @@ import PerfTasksPage from "./pages/PerfTasksPage.vue";
 import PerfTaskDetailPage from "./pages/PerfTaskDetailPage.vue";
 import PerfScriptsPage from "./pages/PerfScriptsPage.vue";
 import PerfDatasetsPage from "./pages/PerfDatasetsPage.vue";
+import PerfArchivesPage from "./pages/PerfArchivesPage.vue";
 import RelObsPage from "./pages/RelObsPage.vue";
 import RelRunsPage from "./pages/RelRunsPage.vue";
 import RelTaskDetailPage from "./pages/RelTaskDetailPage.vue";
@@ -60,6 +61,7 @@ const IMPLEMENTED = new Set([
   "/perf/runs",
   "/perf/scripts",
   "/perf/datasets",
+  "/perf/archives",
   "/reliability/obs",
   "/reliability/runs",
   "/reliability/scenarios",
@@ -212,6 +214,11 @@ export default createRouter({
       path: "/perf/datasets",
       component: PerfDatasetsPage,
       meta: { domain: "perf", label: "性能数据集" },
+    },
+    {
+      path: "/perf/archives",
+      component: PerfArchivesPage,
+      meta: { domain: "perf", label: "版本归档" },
     },
     {
       path: "/reliability/obs",

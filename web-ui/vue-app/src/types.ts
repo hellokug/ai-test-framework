@@ -595,6 +595,66 @@ export interface PerfScriptBody {
   spec: TaskSpec;
 }
 
+/** 版本归档（手动归档：run 结果快照 + 人工 KV 参数；同 run 一档，同版本多档） */
+export interface PerfArchive {
+  id: string;
+  run_id: number | string;
+  task_id?: string | null;
+  task_name?: string;
+  engine?: string;
+  version: string;
+  model?: string;
+  params: Record<string, string>;
+  notes?: string;
+  details: {
+    overall: Record<string, number | null>;
+    levels: Record<string, Record<string, number | null>>;
+    threshold_verdict?: {
+      verdict: "pass" | "fail" | "unset";
+      rules?: {
+        metric: string;
+        op: string;
+        value: number;
+        observed: number | null;
+        cond: boolean | null;
+        not?: boolean;
+      }[];
+    };
+    sla?: Record<string, unknown> | null;
+    load?: PerfLoadInfo;
+  };
+  created_at: string;
+  updated_at?: string;
+}
+
+/** 归档创建入参（POST /perf/archives） */
+export interface PerfArchiveIn {
+  run_id: string | number;
+  version: string;
+  params?: Record<string, string>;
+  notes?: string;
+  task_id?: string;
+  task_name?: string;
+}
+
+/** 对比矩阵单行（scope = "overall" 或档级标签；判定相对基线归档） */
+export interface PerfCompareRow {
+  key: string;
+  scope: string;
+  lower_is_better: boolean;
+  values: Record<string, number | null>;
+  delta: Record<string, number | null>;
+  verdict: Record<string, string>;
+}
+
+/** 对比载荷（GET /perf/archives/compare?ids=…&baseline=…） */
+export interface PerfCompareResult {
+  baseline: string;
+  archives: PerfArchive[];
+  rows: PerfCompareRow[];
+  kpi: Record<string, Record<string, number>>;
+}
+
 /** 任务列表统计卡（对齐 v1 fapiRenderRunsStats 口径：累计运行/运行中/评估场景/版本结果） */
 export interface DomainStats {
   total: number;

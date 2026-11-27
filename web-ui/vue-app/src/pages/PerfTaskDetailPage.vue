@@ -21,6 +21,7 @@ import { fmtNum, roundDur, shortTime } from "../utils/format";
 import StatusLamp from "../components/StatusLamp.vue";
 import EChart from "../components/EChart.vue";
 import PerfFormDrawer from "../components/PerfFormDrawer.vue";
+import PerfArchiveDrawer from "../components/PerfArchiveDrawer.vue";
 import DetailTabs from "../components/DetailTabs.vue";
 import RunLogsPanel from "../components/RunLogsPanel.vue";
 import ColSettings from "../components/ColSettings.vue";
@@ -49,6 +50,8 @@ const logsCache = new Map<number | string, RunLogs | null>();
 const loading = ref(true);
 const loadError = ref("");
 const drawer = ref<{ mode: "edit" | "copy" } | null>(null);
+/** 版本归档抽屉：当前轮次 runId + spec.version 预填（来源锁死） */
+const archiveOpen = ref(false);
 
 /** 各 tab 说明文案（DetailTabs 尾部 hint） */
 const tabHint = computed(
@@ -630,6 +633,7 @@ const PCT_HEADS = ["avg", "p50", "p90", "p95", "p99", "max"];
             <button class="btn danger" @click="stopTask('graceful')">立即停止</button>
             <button class="btn danger" @click="stopTask('force')">强制停止</button>
           </template>
+          <button v-if="runId && !running" class="btn" @click="archiveOpen = true">归档</button>
           <button v-if="!running" class="btn" @click="drawer = { mode: 'edit' }">编辑</button>
           <button class="btn" @click="drawer = { mode: 'copy' }">复制</button>
           <button class="btn" @click="fetchDetail">刷新</button>
@@ -888,6 +892,7 @@ const PCT_HEADS = ["avg", "p50", "p90", "p95", "p99", "max"];
     </template>
   </div>
   <PerfFormDrawer v-if="drawer && task" :mode="drawer.mode" :task="task" @close="drawer = null" @saved="fetchDetail" />
+  <PerfArchiveDrawer v-if="archiveOpen && task" :prefill="{ run_id: runId, task_id: task.id, task_name: task.name, version: task.spec?.version || null }" @close="archiveOpen = false" @saved="fetchDetail" />
 </template>
 
 <style scoped>

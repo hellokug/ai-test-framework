@@ -2,7 +2,7 @@
  * mode 双档）；时序 GET /runs/{id}/timeseries；负载生成 /perf/datasets。 */
 import { api } from "./client";
 import { domainTasks } from "./domain";
-import type { Paged, PerfDataset, PerfGenBody, PerfScript, PerfScriptBody, PerfTimeseries, RunLogs, RunRecord, TaskSpec } from "../types";
+import type { Paged, PerfArchive, PerfArchiveIn, PerfCompareResult, PerfDataset, PerfGenBody, PerfScript, PerfScriptBody, PerfTimeseries, RunLogs, RunRecord, TaskSpec } from "../types";
 
 export const {
   listTasks,
@@ -45,3 +45,24 @@ export const patchPerfScript = (id: string, body: Partial<PerfScriptBody>) =>
   api.patch<PerfScript>(`/perf/scripts/${encodeURIComponent(id)}`, body);
 export const deletePerfScript = (id: string) =>
   api.del<{ deleted: boolean; id: string }>(`/perf/scripts/${encodeURIComponent(id)}`);
+
+/* ---------------- 版本归档 + 对比（手动归档，人工参数） ---------------- */
+
+export const listPerfArchives = (version?: string) =>
+  api.get<Paged<PerfArchive>>(`/perf/archives${version ? `?version=${encodeURIComponent(version)}` : ""}`);
+/** 手动归档一档：run 结果快照 + 人工参数；同 run 重复归档 409 */
+export const createPerfArchive = (body: PerfArchiveIn) =>
+  api.post<PerfArchive>("/perf/archives", body);
+/** 只补录/修订人工参数/备注/版本（结果快照不可改） */
+export const updatePerfArchive = (
+  id: string,
+  body: { params?: Record<string, string>; notes?: string; version?: string },
+) => api.patch<PerfArchive>(`/perf/archives/${encodeURIComponent(id)}`, body);
+export const deletePerfArchive = (id: string) =>
+  api.del<unknown>(`/perf/archives/${encodeURIComponent(id)}`);
+/** ids 逗号分隔 ≥2 个（顺序即列序）；baseline 缺省取第一个 */
+export const comparePerfArchives = (ids: (string | number)[], baseline?: string) => {
+  const q = new URLSearchParams({ ids: ids.map(String).join(",") });
+  if (baseline) q.set("baseline", baseline);
+  return api.get<PerfCompareResult>(`/perf/archives/compare?${q.toString()}`);
+};

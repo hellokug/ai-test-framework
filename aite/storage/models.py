@@ -314,6 +314,33 @@ class PerfScriptRow(Base):
                                                  onupdate=utcnow)
 
 
+class PerfArchiveRow(Base):
+    """压测版本结果归档（手动归档 + 人工参数）：run 结果快照 + 部署/输入参数。
+
+    与 functional version_result（同键覆盖）不同——同一版本会因 batch_size /
+    部署形态不同产生多条归档（对比的意义就在此），故不设唯一约束；「同 run
+    一档」由仓储创建时查重保证。details = overall/档级指标 + threshold_verdict
+    /sla/load 快照（分析只读本表，不扫原始 run）；params 为人工填写的 KV 行，
+    可经 PATCH 补录/修订（结果快照不可改）。
+    """
+
+    __tablename__ = "perf_archive"
+
+    id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_id)
+    run_id: Mapped[str] = mapped_column(sa.String(64), index=True)
+    task_id: Mapped[str | None] = mapped_column(sa.String(64), nullable=True)
+    task_name: Mapped[str] = mapped_column(sa.String(256), default="")
+    engine: Mapped[str] = mapped_column(sa.String(64), default="")
+    version: Mapped[str] = mapped_column(sa.String(64), index=True)
+    model: Mapped[str] = mapped_column(sa.String(128), default="")
+    params: Mapped[dict] = mapped_column(sa.JSON(), default=dict)
+    details: Mapped[dict] = mapped_column(sa.JSON(), default=dict)
+    notes: Mapped[str] = mapped_column(sa.Text(), default="")
+    created_at: Mapped[datetime] = mapped_column(sa.DateTime(), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(sa.DateTime(), default=utcnow,
+                                                 onupdate=utcnow)
+
+
 class DimTagRow(Base):
     """功能域维度标签库（V1-PLAN §10.5）：跨场景共享的业务归类标签。
 

@@ -156,6 +156,7 @@ def create_app(storage_url: str = config.DEFAULT_DB_URL,
         functional,
         manual_eval,
         models,
+        perf_archives,
         perfdata,
         reports,
         runs,
@@ -167,8 +168,9 @@ def create_app(storage_url: str = config.DEFAULT_DB_URL,
     )
 
     for router in (runs, suites, cases, models, trends, reports, manual_eval,
-                   tasks, tools, agents, perfdata, chaos, testcases,
-                   datasets, domain_tasks, functional, common, accuracy):
+                   tasks, tools, agents, perfdata, perf_archives, chaos,
+                   testcases, datasets, domain_tasks, functional, common,
+                   accuracy):
         app.include_router(router.router, prefix="/api/v1")
 
     if STATIC_DIR.exists():

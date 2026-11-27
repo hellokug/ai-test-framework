@@ -10,6 +10,3 @@ docs/efficiency-log.md / HANDOVER，本文件只留活跃租约。同一域同�
 格式：`- YYYY-MM-DD HH:MM｜会话/任务一句话｜认领范围（目录或文件）｜预计释放`
 
 ## 在认领
-
-- 2026-11-21 14:30｜功能任务执行日志可见性（runs/logs 端点+pytest 适配器进度帧/文案）+ vue-app 任务详情错误横幅/日志面板/空壳场景拦截｜aite/tools、aite/reporting、aite/web/routers、tests/、web-ui/vue-app/src/{api,types,pages/FnTaskDetailPage,components/TaskFormDrawer,components/ScenarioPicker}｜预计 2026-11-21 内
-
