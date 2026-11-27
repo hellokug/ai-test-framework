@@ -621,6 +621,25 @@ def _assemble_args(cfg: dict, *, url: str, model: str, api_key: str,
     return args + probe_args
 
 
+def _collect_level_group(output_dir: Path, *,
+                         lenient: bool) -> tuple[dict, list[str], dict]:
+    """产出分组收集；主动终止（停止/预算终止）空产出吞错改停止语义收口。
+
+    owner 2026-11-27：白跑不能挂「失败」——lenient 时空产出 RuntimeError
+    （压测产出为空/未找到压测产出）吞掉，落空分组 + {"empty": True} 附加
+    标记；自然退出（含进程崩溃）空产出照常抛错判失败。
+    """
+    try:
+        grouped, partial_labels = _group_summaries(output_dir)
+        return grouped, partial_labels, {}
+    except RuntimeError as exc:
+        if not (lenient and ("压测产出为空" in str(exc)
+                             or "未找到压测产出" in str(exc))):
+            raise
+        logger.warning("主动终止收口无统计产出（%s）——以停止语义收尾", exc)
+        return {}, [], {"empty": True}
+
+
 def _group_summaries(output_dir: Path) -> tuple[
         dict[str, list[tuple[dict, dict, Path, int]]], list[str]]:
     """glob 全部档位产出并按并发分组（兼容普通/摸高两种目录布局）。
@@ -979,7 +998,11 @@ class PerfAdapter(ToolAdapter):
         stop_info = self._stop_info(outcome, cfg)
         # SLA 爬坡结论（gated 路径 outcome.sla；单进程 sweep 无该键 → None）
         sla_info = outcome.get("sla") if cfg.get("sla") else None
-        return self.collect(req, stop_info=stop_info, sla_info=sla_info)
+        # 主动终止（停止/预算到时/排空升级强杀）空产出不判失败——以 _stop 标记
+        # 空手收口（owner 2026-11-27：白跑不能挂「失败」）
+        return self.collect(req, stop_info=stop_info, sla_info=sla_info,
+                            terminated=outcome.get("how")
+                            in (_HOW_FORCE, _HOW_TIMEOUT))
 
     @staticmethod
     def _stop_info(outcome: dict, cfg: dict) -> dict | None:
@@ -1312,7 +1335,8 @@ class PerfAdapter(ToolAdapter):
 
     def collect(self, req: ToolRunRequest,
                 stop_info: dict | None = None,
-                sla_info: dict | None = None) -> ToolRunResult:
+                sla_info: dict | None = None,
+                terminated: bool = False) -> ToolRunResult:
         """解析各档 benchmark_summary/percentile → 指标行（dataset=perf:c<并发>）。
 
         统一 glob ``**/benchmark_summary.json``：sweep/摸高/SLA 爬坡逐档进程三种
@@ -1322,7 +1346,8 @@ class PerfAdapter(ToolAdapter):
         档位标签与最大并发）同双落（详情页统计表「实际档位/最大并发」数据源）。"""
         cfg = self.build_config(req)   # 纯函数，重复调用拿 output_dir
         out = ToolRunResult()
-        grouped, partial_labels = _group_summaries(Path(cfg["output_dir"]))
+        grouped, partial_labels, stop_extra = _collect_level_group(
+            Path(cfg["output_dir"]), lenient=bool(stop_info) or terminated)
         bucket = _resolve_bucket(cfg)
         timeseries: dict = {"engine": self.name, "run_name": req.run_name,
                             "bucket_seconds": bucket, "version": 3,
@@ -1368,8 +1393,8 @@ class PerfAdapter(ToolAdapter):
             # 前端详情页结论卡数据源）
             timeseries["sla"] = sla_info
             out.perf["sla"] = sla_info
-        if stop_info or partial_labels:
-            timeseries["stop"] = {**(stop_info or {}),
+        if (stop_mark := dict(stop_info or {}) | stop_extra) or partial_labels:
+            timeseries["stop"] = {**stop_mark,
                                   "truncated_levels": partial_labels}
             # 细节随 run details 持久化（persist_tool_result 落 result.perf），
             # 前端详情页据 _stop 展示截断口径（在途未返回请求不计入统计）

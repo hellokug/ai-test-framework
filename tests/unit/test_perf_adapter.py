@@ -1760,3 +1760,31 @@ class TestDbSalvage:
         data = grouped["perf:c10"][0][0]
         assert data["Total Requests"] == 3
         assert data["_partial"] is True
+
+
+class TestStopNoOutput:
+    """主动终止空产出收口（owner 2026-11-27：白跑不能挂「失败」）：
+    停止/预算终止 + 空产出时 collect 吞掉 _group_summaries 的空产出
+    RuntimeError，落 _stop.empty 标记空手收口；自然退出空产出仍判失败。"""
+
+    def test_stopped_empty_collects_as_stop(self, tmp_path):
+        req = make_request(work_dir=tmp_path)
+        res = PerfAdapter().collect(req, stop_info={
+            "how": "force", "stop_requested": True, "graceful": False,
+            "reason": "排空在途超 600s 未返回（服务端挂死），升级强制停止"})
+        assert res.rows == []
+        assert res.perf["_stop"]["empty"] is True
+        assert res.perf["_stop"]["truncated_levels"] == []
+        assert res.perf["_stop"]["how"] == "force"
+
+    def test_natural_exit_empty_still_fails(self, tmp_path):
+        req = make_request(work_dir=tmp_path)
+        with pytest.raises(RuntimeError):
+            PerfAdapter().collect(req)
+
+    def test_terminated_timeout_empty_marked(self, tmp_path):
+        req = make_request(work_dir=tmp_path)
+        res = PerfAdapter().collect(req, terminated=True)
+        assert res.rows == []
+        assert res.perf["_stop"]["empty"] is True
+        assert res.perf["_stop"]["truncated_levels"] == []
