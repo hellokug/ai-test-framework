@@ -96,9 +96,11 @@ import json
 import os
 import pickle
 import re
+import shutil
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -220,17 +222,56 @@ def _quantile(sorted_vals: list[float], q: float) -> float | None:
     return sorted_vals[lo] * (1 - frac) + sorted_vals[hi] * frac
 
 
+def _open_db_readable(db_path: Path) -> tuple[sqlite3.Connection, Path | None] | None:
+    """打开档位逐请求库（benchmark_data.db），强停遗留热日志也可读。
+
+    首选 mode=ro 直开；首查询打不开（典型：强停杀树遗留热日志，只读连接无法
+    回滚，报 attempt to write a readonly database——2026-11-27 长稳 test1
+    实踩，72MB 产出整库读不出；注意 connect 对热日志惰性成功，错误在首条
+    查询才爆，须以探针查询判定）→ 拷 db 与 -journal/-wal/-shm 到临时目录
+    可写打开，SQLite 回滚恢复后照常查询。返回 (连接, 临时目录)，临时目录
+    非 None 时调用方在 close 后负责删除；彻底打不开 → None（宁缺毋错）。
+    """
+    uri = f"file:{db_path.as_posix()}?mode=ro"
+    conn: sqlite3.Connection | None = None
+    try:
+        conn = sqlite3.connect(uri, uri=True)
+        conn.execute("SELECT 1 FROM sqlite_master LIMIT 1")   # 热日志检测探针
+        return conn, None
+    except sqlite3.Error:
+        if conn is not None:
+            conn.close()
+    tmp_dir = Path(tempfile.mkdtemp(prefix="aite_perf_db_"))
+    conn = None
+    try:
+        copy_path = tmp_dir / db_path.name
+        shutil.copy(db_path, copy_path)
+        for suffix in ("-journal", "-wal", "-shm"):
+            sidecar = Path(f"{db_path}{suffix}")
+            if sidecar.exists():
+                shutil.copy(sidecar, Path(f"{copy_path}{suffix}"))
+        # RISK: 可写打开临时副本触发热日志回滚（物理丢弃未提交行）——只写副本，
+        # 原库永不改动；拷贝失败/磁盘满走 except 清理返回 None
+        conn = sqlite3.connect(copy_path)
+        conn.execute("SELECT 1 FROM sqlite_master LIMIT 1")   # 触发副本回滚
+        return conn, tmp_dir
+    except (OSError, sqlite3.Error):
+        if conn is not None:
+            conn.close()
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        return None
+
+
 def _db_level_max(db_path: Path) -> dict[str, float] | None:
     """单档 benchmark_data.db 逐请求记录 → 各时延指标最大值（毫秒）。
 
     分位文件无 max 档，最大值只能从逐请求记录取（成功请求；秒→毫秒）。
     db 缺失/列缺失（上游版本差异）→ None（宁缺毋错）。
     """
-    uri = f"file:{db_path.as_posix()}?mode=ro"
-    try:
-        conn = sqlite3.connect(uri, uri=True)
-    except sqlite3.Error:
+    opened = _open_db_readable(db_path)
+    if opened is None:
         return None
+    conn, tmp_dir = opened
     try:
         rows = conn.execute(
             "SELECT latency, first_chunk_latency, time_per_output_token,"
@@ -239,6 +280,8 @@ def _db_level_max(db_path: Path) -> dict[str, float] | None:
         return None
     finally:
         conn.close()
+        if tmp_dir is not None:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
     if not rows:
         return None
     maxes = {"latency": 0.0, "ttft": 0.0, "tpot": 0.0, "itl": 0.0}
@@ -263,11 +306,10 @@ def _error_status_map(db_path: Path) -> dict[float, str]:
     response_messages pickle 里带 status_code；旧版/解析失败 → "error"）。
 
     db 打不开 / 无该列（上游版本差异）→ {}（宁缺毋错）。"""
-    uri = f"file:{db_path.as_posix()}?mode=ro"
-    try:
-        conn = sqlite3.connect(uri, uri=True)
-    except sqlite3.Error:
+    opened = _open_db_readable(db_path)
+    if opened is None:
         return {}
+    conn, tmp_dir = opened
     try:
         rows = conn.execute(
             "SELECT completed_time, response_messages FROM result"
@@ -276,6 +318,8 @@ def _error_status_map(db_path: Path) -> dict[float, str]:
         rows = []
     finally:
         conn.close()
+        if tmp_dir is not None:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
     out: dict[float, str] = {}
     for completed, blob in rows:
         code = None
@@ -376,11 +420,10 @@ def _aggregate_level_db(db_path: Path, bucket: float) -> tuple[list[dict], float
     命中率同桶落点（见 _bucket_stat_points）。返回 (点列表, raw_t0)——raw_t0 为
     同源原始时钟（perf 进程相对秒），供 combined 跨档拼接与 epoch 换算。
     """
-    uri = f"file:{db_path.as_posix()}?mode=ro"
-    try:
-        conn = sqlite3.connect(uri, uri=True)
-    except sqlite3.Error:
+    opened = _open_db_readable(db_path)
+    if opened is None:
         return None
+    conn, tmp_dir = opened
     try:
         rows = conn.execute(
             "SELECT completed_time, latency, first_chunk_latency, success,"
@@ -390,6 +433,8 @@ def _aggregate_level_db(db_path: Path, bucket: float) -> tuple[list[dict], float
         return None
     finally:
         conn.close()
+        if tmp_dir is not None:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
     if not rows:
         return None
     t0 = rows[0][0]
@@ -505,6 +550,11 @@ def _assemble_args(cfg: dict, *, url: str, model: str, api_key: str,
     args += ["--number", *[str(n) for n in number],
              "--no-timestamp",
              "--outputs-dir", str(output_dir),
+             # 逐请求库提交间隔压到 10（上游缺省 1000）：强停杀树最多丢 9 条，
+             # 兜底合成才有料（2026-11-27 长稳 test1：935 条 < 1000 整库未提交，
+             # 产出为空）；custom_json db_commit_interval 可覆盖
+             # RISK: 高频 commit 轻微磁盘开销；正常收尾上游有最终 commit 不受影响
+             "--db-commit-interval", "10",
              "--stream" if cfg.get("stream", True) else "--no-stream"]
     if plan.per_level is not None:
         # 整数秒发整数（CLI 可读性：30 而非 30.0）
@@ -631,6 +681,13 @@ def _group_summaries(output_dir: Path) -> tuple[
         if label not in partial_labels:
             partial_labels.append(label)
     if not grouped:
+        if not summaries:
+            # 只捞到逐请求库、没有任何可统计行：上游按 db_commit_interval 批量
+            # 提交，强停过早会整库未提交（热日志回滚后同样为空）——给可行动口径
+            raise RuntimeError(
+                "压测产出为空（档位逐请求库存在但无已提交请求行——上游按"
+                f" db_commit_interval 批量提交，强停过早整库未提交；{output_dir}），"
+                "查看 logs/perf.log")
         raise RuntimeError(f"压测产出为空（无已完成请求的档位，{output_dir}），"
                            "查看 logs/perf.log")
     return grouped, partial_labels
@@ -654,14 +711,14 @@ def _dir_level_label(level_dir: Path) -> tuple[str, int]:
 def _db_level_summary(db_path: Path) -> dict | None:
     """逐请求库 → evalscope benchmark_summary 同键位合成（强制停止兜底）。
 
-    未返回的请求不会写入库（完成一条写一条），天然不计入统计。列缺失
+    未提交的请求不落库（上游按 db_commit_interval 批量提交，_assemble_args
+    已压到 10），强停丢失的只有尾部未提交批次。列缺失
     （上游版本差异）→ None 宁缺毋错；0 行（该档无任何请求完成）→ None。
     """
-    uri = f"file:{db_path.as_posix()}?mode=ro"
-    try:
-        conn = sqlite3.connect(uri, uri=True)
-    except sqlite3.Error:
+    opened = _open_db_readable(db_path)
+    if opened is None:
         return None
+    conn, tmp_dir = opened
     try:
         rows = conn.execute(
             "SELECT latency, first_chunk_latency, time_per_output_token,"
@@ -671,6 +728,8 @@ def _db_level_summary(db_path: Path) -> dict | None:
         return None
     finally:
         conn.close()
+        if tmp_dir is not None:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
     if not rows:
         return None
     total = len(rows)

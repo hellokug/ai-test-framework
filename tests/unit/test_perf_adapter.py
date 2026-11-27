@@ -1,6 +1,10 @@
 """evalscope-perf 适配器单测（build_config / collect fixture 解析 / 离线端到端）。"""
 
 import json
+import shutil
+import sqlite3
+import subprocess
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -11,6 +15,9 @@ from aite.tools.base import ToolRunControl, ToolRunRequest
 from aite.tools.locust_adapter import LocustAdapter
 from aite.tools.perf_adapter import (
     PerfAdapter,
+    _db_level_summary,
+    _group_summaries,
+    _open_db_readable,
     _sla_params_json,
     rebuild_timeseries,
 )
@@ -79,6 +86,20 @@ class TestBuildConfig:
         assert args[args.index("--warmup-num") + 1] == "3"
         assert "--no-stream" in args and "--stream" not in args
         assert "--no-test-connection" in args
+
+    def test_db_commit_interval_default_and_override(self):
+        """逐请求库提交间隔压到 10（上游缺省 1000）——强停杀树时最多丢 9 条，
+        benchmark_data.db 兜底合成才有料；custom_json 同键可覆盖（后值生效）。"""
+        cfg = PerfAdapter().build_config(make_request())
+        args = cfg["args"]
+        assert args[args.index("--db-commit-interval") + 1] == "10"
+        cfg2 = PerfAdapter().build_config(make_request(perf={
+            "prompt": "p", "parallel": [2], "number": 4,
+            "custom_json": {"db_commit_interval": 1}}))
+        args2 = cfg2["args"]
+        i = args2.index("--db-commit-interval")
+        j = args2.index("--db-commit-interval", i + 1)
+        assert args2[j + 1] == "1"
 
     def test_warmup_ratio_passthrough(self):
         """warmup_num 小数比例（0<x<1 = number 占比）按 float 透传——int() 截断
@@ -1650,3 +1671,92 @@ class TestPartialTimeseries:
         run_cfg = {**run, "config": {"perf": {"bucket_seconds": 10}}}
         data10 = load_run_timeseries(run_cfg)
         assert data10 is not None and data10["bucket_seconds"] == 10.0
+
+
+class TestDbSalvage:
+    """强停兜底链路回归（2026-11-27 长稳 test1 实踩）：逐请求库热日志恢复 +
+    db-commit-interval 压间隔 + 产出为空口径。
+
+    上游 metrics_consumer 按 db_commit_interval（缺省 1000）批量 commit，
+    强停杀树时若已提交行数为 0，兜底合成无料可捞；遗留热日志还会让 mode=ro
+    直接打不开（attempt to write a readonly database）。子进程 os._exit
+    模拟杀树现场：连接不 close、尾批事务不提交，热日志原样遗留。
+    """
+
+    _SCHEMA = ("CREATE TABLE result(latency REAL, first_chunk_latency REAL,"
+               " time_per_output_token REAL, inter_token_latencies TEXT,"
+               " prompt_tokens INTEGER, completion_tokens INTEGER,"
+               " success INTEGER, start_time REAL, completed_time REAL)")
+    _ROW = ("INSERT INTO result VALUES (0.5, 0.05, 0.02, '[0.02,0.03]',"
+            " 10, 20, 1, 1000.0, 1001.0)")
+
+    @staticmethod
+    def _run_hot_journal_child(db: Path, committed: int, tail: int) -> None:
+        """子进程建表 → 提交 committed 行 → 再插 tail 行不提交 → os._exit(0)，
+        连接不 close。cache_size 压到 2 页 + 多行尾批：小事务不触发缓存溢出
+        不会落盘 journal 头部（文件存在但非「热」，ro 照常读）——多行才能
+        稳定复现真实强停现场的有效热日志。"""
+        stmts = [
+            "import os, sqlite3, sys",
+            "con = sqlite3.connect(sys.argv[1])",
+            "con.execute('PRAGMA cache_size = 2')",
+            f"con.execute({TestDbSalvage._SCHEMA!r})",
+            f"for _ in range({committed}):",
+            f"    con.execute({TestDbSalvage._ROW!r}); con.commit()",
+            f"for _ in range({tail}):",
+            f"    con.execute({TestDbSalvage._ROW!r})",
+            "os._exit(0)",
+        ]
+        subprocess.run([sys.executable, "-c", "\n".join(stmts), str(db)],
+                       check=True)
+
+    def test_hot_journal_recovers_committed_rows(self, tmp_path):
+        """热日志让 mode=ro 打不开 → 拷贝副本可写回滚恢复，已提交行可读，
+        原库与热日志文件原样不动。"""
+        db = tmp_path / "benchmark_data.db"
+        self._run_hot_journal_child(db, committed=2, tail=200)
+        assert Path(f"{db}-journal").exists()   # 前置：热日志确实遗留
+        con = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)
+        with pytest.raises(sqlite3.OperationalError):
+            con.execute("SELECT COUNT(*) FROM result").fetchone()
+        con.close()
+        opened = _open_db_readable(db)
+        assert opened is not None
+        conn, tmp_dir = opened
+        try:
+            n = conn.execute("SELECT COUNT(*) FROM result").fetchone()[0]
+            assert n == 2
+        finally:
+            conn.close()
+            if tmp_dir is not None:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+        assert Path(f"{db}-journal").exists()   # 恢复只动副本，原库不回写
+        summary = _db_level_summary(db)
+        assert summary is not None
+        assert summary["Total Requests"] == 2
+        assert summary["Failed Requests"] == 0
+
+    def test_uncommitted_only_reports_clear_error(self, tmp_path):
+        """强停过早（0 已提交行）：库在但无统计料 → 明确口径而非泛化报错。"""
+        db = tmp_path / "benchmark_data.db"
+        self._run_hot_journal_child(db, committed=0, tail=10)
+        with pytest.raises(RuntimeError) as ei:
+            _group_summaries(tmp_path)
+        assert "无已提交请求行" in str(ei.value)
+
+    def test_synthesis_from_committed_db(self, tmp_path):
+        """无 summary json、库有已提交行 → 兜底合成档位（perf:c10 + _partial）。"""
+        level = tmp_path / "parallel_10_number_1000000"
+        level.mkdir()
+        db = level / "benchmark_data.db"
+        con = sqlite3.connect(db)
+        con.execute(self._SCHEMA)
+        for _ in range(3):
+            con.execute(self._ROW)
+        con.commit()
+        con.close()
+        grouped, partial = _group_summaries(tmp_path)
+        assert partial == ["perf:c10"]
+        data = grouped["perf:c10"][0][0]
+        assert data["Total Requests"] == 3
+        assert data["_partial"] is True
