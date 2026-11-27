@@ -580,6 +580,21 @@ export interface PerfGenBody {
   output_tokens?: number;
 }
 
+/** 性能脚本库条目（编排 spec 快照；1 脚本 = 1 份可复用 perf 任务 spec） */
+export interface PerfScript {
+  id: string;
+  name: string;
+  spec: TaskSpec;
+  created_at: string;
+  updated_at: string;
+}
+
+/** 脚本保存入参（create 整包必填 / patch Partial） */
+export interface PerfScriptBody {
+  name: string;
+  spec: TaskSpec;
+}
+
 /** 任务列表统计卡（对齐 v1 fapiRenderRunsStats 口径：累计运行/运行中/评估场景/版本结果） */
 export interface DomainStats {
   total: number;

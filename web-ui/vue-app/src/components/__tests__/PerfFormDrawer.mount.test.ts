@@ -17,6 +17,11 @@ const { liveStub, mockPerf, mockF } = vi.hoisted(() => ({
     runTask: vi.fn(async () => ({ id: "task-new-001", status: "running" })),
     patchTask: vi.fn(async () => ({ id: "t-12345678", status: "pending" })),
     duplicateTask: vi.fn(async () => ({ id: "task-copy-001", status: "pending" })),
+    createPerfScript: vi.fn(async (body: { name: string }) => ({
+      id: "ps-new-001", name: body.name, spec: {}, created_at: "", updated_at: "",
+    })),
+    patchPerfScript: vi.fn(async () => ({ id: "ps-12345678", name: "x", spec: {}, created_at: "", updated_at: "" })),
+    deletePerfScript: vi.fn(async () => ({ deleted: true, id: "ps-12345678" })),
   },
   mockF: {
     loadModelSources: vi.fn(async () => [
@@ -252,5 +257,61 @@ describe("PerfFormDrawer 挂载（v2 五分区）", () => {
     await flushPromises();
     expect(mockPerf.runTask).toHaveBeenCalledTimes(1);
     expect(mockPerf.runTask).toHaveBeenCalledWith("task-copy-001");
+  });
+});
+
+describe("PerfFormDrawer 脚本库（target=script）", () => {
+  /** 脚本库条目（{id,name,spec} 形如 Task，fillSpec 只读这两个键） */
+  const mkScript = () =>
+    ({ id: "ps-12345678-abcd", name: "网关冒烟", created_at: "", updated_at: "", spec: mkTask().spec }) as unknown as Task;
+
+  it("标题/名称标签换脚本口径；无运行按钮，只有「保存脚本」", async () => {
+    const w = await newDrawer({ target: "script" });
+    expect(w.find("h2").text()).toBe("新建脚本");
+    expect(w.findAll(".p-label").some((l) => l.text() === "脚本名称")).toBe(true);
+    const texts = w.findAll(".d-foot button").map((b) => b.text());
+    expect(texts).toEqual(["取消", "保存脚本"]);
+  });
+
+  it("edit 态提交落 patchPerfScript（不走 patchTask）", async () => {
+    const w = await newDrawer({ mode: "edit", target: "script", task: mkScript() });
+    expect(w.find("h2").text()).toContain("编辑脚本");
+    await w.findAll("button").find((b) => b.text() === "保存脚本")!.trigger("click");
+    await flushPromises();
+    expect(mockPerf.patchPerfScript).toHaveBeenCalledTimes(1);
+    const [sid] = mockPerf.patchPerfScript.mock.calls[0] as unknown as [string];
+    expect(sid).toBe("ps-12345678-abcd");
+    expect(mockPerf.patchTask).not.toHaveBeenCalled();
+  });
+
+  it("copy 态：名字「· 副本」预填 + 提交落 createPerfScript（不走 duplicateTask）", async () => {
+    const w = await newDrawer({ mode: "copy", target: "script", task: mkScript() });
+    const nameInput = w.findAll("input").find((i) => (i.element as HTMLInputElement).value.includes("· 副本"));
+    expect(nameInput).toBeTruthy();
+    await w.findAll("button").find((b) => b.text() === "保存副本")!.trigger("click");
+    await flushPromises();
+    expect(mockPerf.createPerfScript).toHaveBeenCalledTimes(1);
+    expect((mockPerf.createPerfScript.mock.calls[0][0] as { name: string }).name).toBe("网关冒烟 · 副本");
+    expect(mockPerf.duplicateTask).not.toHaveBeenCalled();
+    expect(mockPerf.runTask).not.toHaveBeenCalled();
+  });
+
+  it("脚本名留空 → 必填前置拦截，不发请求", async () => {
+    const w = await newDrawer({ target: "script" });
+    await w.findAll("button").find((b) => b.text() === "保存脚本")!.trigger("click");
+    await flushPromises();
+    expect(mockPerf.createPerfScript).not.toHaveBeenCalled();
+  });
+
+  it("发起压测预填（prefill）：new 态按脚本 spec 打底，任务名以脚本名打底", async () => {
+    const w = await newDrawer({ mode: "new", task: null, prefill: mkScript() });
+    const nameInput = w.findAll("input").find((i) => (i.element as HTMLInputElement).value === "网关冒烟");
+    expect(nameInput).toBeTruthy(); // fillSpec 从 t.name 回填
+    await w.findAll("button").find((b) => b.text() === "启动压测")!.trigger("click");
+    await flushPromises();
+    expect(mockPerf.createTask).toHaveBeenCalledTimes(1);
+    const [body] = mockPerf.createTask.mock.calls[0] as unknown as [{ name?: string; spec: Record<string, any> }];
+    expect(body.name).toBe("网关冒烟");
+    expect(body.spec.perf.baseline).toEqual({ parallel: 8 }); // spec 整包来自脚本快照
   });
 });

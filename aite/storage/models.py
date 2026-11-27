@@ -296,6 +296,24 @@ class DatasetCatalogRow(Base):
                                                  onupdate=utcnow)
 
 
+class PerfScriptRow(Base):
+    """性能压测脚本库（编排 spec 快照）：1 脚本 = 1 份可复用的 perf 任务 spec。
+
+    「复制/编辑」都在快照层进行，发起压测时整包 spec 交给 perf 任务创建链路
+    （深度校验由任务创建兜底）；name 唯一供列表寻址与同名查重。
+    """
+
+    __tablename__ = "perf_script"
+    __table_args__ = (sa.UniqueConstraint("name"),)
+
+    id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_id)
+    name: Mapped[str] = mapped_column(sa.String(256), index=True)
+    spec: Mapped[dict] = mapped_column(sa.JSON(), default=dict)
+    created_at: Mapped[datetime] = mapped_column(sa.DateTime(), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(sa.DateTime(), default=utcnow,
+                                                 onupdate=utcnow)
+
+
 class DimTagRow(Base):
     """功能域维度标签库（V1-PLAN §10.5）：跨场景共享的业务归类标签。
 

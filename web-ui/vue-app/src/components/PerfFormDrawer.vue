@@ -24,7 +24,15 @@ import {
 } from "../utils/perfMetrics";
 import type { ModelSource, PerfDataset, PerfThresholdRule, Task, TaskSpec, TargetSpec } from "../types";
 
-const props = defineProps<{ mode: "new" | "edit" | "copy"; task?: Task | null }>();
+/** 抽屉数据源最小面：Task（任务列表）与 PerfScript（脚本库快照）都满足——
+ * fillSpec/提交链路只读 id/name/spec，不读 status 等任务态字段 */
+type PerfFormSource = Pick<Task, "id" | "name" | "spec">;
+
+const props = defineProps<{ mode: "new" | "edit" | "copy"; task?: PerfFormSource | null;
+  /** 保存目标：task = 压测任务（缺省，任务列表口径）；script = 脚本库 spec 快照 */
+  target?: "task" | "script";
+  /** new 态预填（脚本库「发起压测」：按脚本 spec 打底；edit/copy 态忽略） */
+  prefill?: PerfFormSource | null }>();
 const emit = defineEmits<{ close: []; saved: [] }>();
 
 const ENGINES = [
@@ -107,6 +115,7 @@ const custom = reactive({ baseUrl: "", modelName: "", keyEnv: "" });
 const isEditState = computed(() => props.mode !== "new"); // edit/copy mount 时按源任务 spec 打底回填
 const isEdit = computed(() => props.mode === "edit");
 const isCopy = computed(() => props.mode === "copy");
+const isScript = computed(() => props.target === "script"); // 脚本库入口：保存落 /perf/scripts 快照，无运行按钮
 
 const num = (raw: string, what: string, o: { int?: boolean; min?: number; exclusive?: boolean } = {}): number | undefined => {
   const s = raw.trim();
@@ -301,7 +310,7 @@ function collectSpec(): { spec: TaskSpec; name: string } {
   return { spec, name: form.name.trim() };
 }
 
-function fillSpec(t: Task): void {
+function fillSpec(t: PerfFormSource): void {
   const spec = t.spec || {};
   const p = (spec.perf || {}) as Record<string, unknown>;
   form.name = t.name || "";
@@ -452,6 +461,9 @@ onMounted(async () => {
     fillSpec(props.task);
     // copy 态源任务名打底 +「· 副本」后缀（与后端 duplicate 默认名同款，PATCH 时覆盖副本名）
     if (isCopy.value) form.name = `${props.task.name || "任务"} · 副本`;
+  } else if (props.prefill) {
+    // 脚本库「发起压测」预填：按脚本 spec 打底回填，任务名以脚本名打底（可改）
+    fillSpec(props.prefill);
   } else {
     form.modelKey = modelSources.value[0]?.key ?? "__custom__";
     if (perfDatasets.value[0]) form.dataset = perfDatasets.value[0].name || perfDatasets.value[0].file;
@@ -465,8 +477,23 @@ async function submit(runAfter = true): Promise<void> {
   }
   try {
     const { spec, name } = collectSpec();
+    if (isScript.value && !name.trim()) {
+      toast("脚本名称必填（脚本库内唯一）", true);
+      return;
+    }
     busy.value = true;
-    if (isCopy.value && props.task) {
+    if (isScript.value) {
+      // 脚本库目标：只保存 spec 快照，不发起运行；409 同名由后端校验、toast 报错
+      if (isEdit.value && props.task) {
+        // RISK: 网络 PATCH——编辑脚本整包覆盖 name+spec
+        await P.patchPerfScript(props.task.id, { name, spec });
+        toast(`脚本已保存：${name}`);
+      } else {
+        // copy/new 同走 create（copy = 预填源脚本 + 「· 副本」名落新快照）
+        const s = await P.createPerfScript({ name, spec });
+        toast(`脚本已保存：${s.name}（${s.id.slice(0, 8)}）`);
+      }
+    } else if (isCopy.value && props.task) {
       // RISK: 网络 duplicate + PATCH——副本真建后才写表单改动；409 名字冲突时副本
       // 已按「· 副本」名留在列表（不静默回滚），修正后到编辑里重存即补写
       const nt = await P.duplicateTask(props.task.id);
@@ -490,7 +517,7 @@ async function submit(runAfter = true): Promise<void> {
     emit("saved");
     emit("close");
   } catch (err) {
-    toast(`发起失败：${(err as Error).message}`, true);
+    toast(`${isScript.value ? "保存失败" : "发起失败"}：${(err as Error).message}`, true);
   } finally {
     busy.value = false;
   }
@@ -503,7 +530,9 @@ async function submit(runAfter = true): Promise<void> {
     <aside class="drawer drawer-xl">
       <div class="d-head">
         <div class="row">
-          <h2>{{ isCopy ? `复制压测任务 · ${(task?.id || "").slice(0, 8)}` : isEdit ? `编辑压测配置 · ${(task?.id || "").slice(0, 8)}` : "新建压测任务" }}</h2>
+          <h2>{{ isScript
+            ? (isCopy ? `复制脚本 · ${(task?.id || "").slice(0, 8)}` : isEdit ? `编辑脚本 · ${(task?.id || "").slice(0, 8)}` : "新建脚本")
+            : (isCopy ? `复制压测任务 · ${(task?.id || "").slice(0, 8)}` : isEdit ? `编辑压测配置 · ${(task?.id || "").slice(0, 8)}` : "新建压测任务") }}</h2>
           <div class="op" @click="$emit('close')">✕</div>
         </div>
         <div class="crumb">压测客户端不自研（evalscope-perf / locust）· aite 编排与统一入库 · TTFT/TPOT/ITL/吞吐分档</div>
@@ -525,8 +554,8 @@ async function submit(runAfter = true): Promise<void> {
         <div class="form-sec">
           <div class="sec-head"><span class="sec-num">2</span><b>基础</b><small>任务标识与被测对象</small></div>
           <div class="p-row">
-            <span class="p-label">任务名称</span>
-            <input v-model="form.name" class="in" placeholder="同域唯一（可留空自动）" style="max-width: 380px" />
+            <span class="p-label">{{ isScript ? "脚本名称" : "任务名称" }}</span>
+            <input v-model="form.name" class="in" :placeholder="isScript ? '脚本库内唯一，必填（重复保存 409）' : '同域唯一（可留空自动）'" style="max-width: 380px" />
           </div>
           <div class="p-row">
             <span class="p-label">目标模型<i class="req">*</i></span>
@@ -790,8 +819,14 @@ async function submit(runAfter = true): Promise<void> {
       </div>
       <div class="d-foot">
         <button class="btn" :disabled="busy" @click="$emit('close')">取消</button>
-        <button v-if="isEditState" class="btn" :disabled="busy" @click="submit(false)">{{ isCopy ? "创建副本" : "保存配置" }}</button>
-        <button class="btn primary" :disabled="busy" @click="submit(true)">{{ isCopy ? "创建并运行" : isEdit ? "保存并运行" : "启动压测" }}</button>
+        <template v-if="isScript">
+          <!-- 脚本库目标：只保存快照，无运行按钮 -->
+          <button class="btn primary" :disabled="busy" @click="submit(false)">{{ isCopy ? "保存副本" : "保存脚本" }}</button>
+        </template>
+        <template v-else>
+          <button v-if="isEditState" class="btn" :disabled="busy" @click="submit(false)">{{ isCopy ? "创建副本" : "保存配置" }}</button>
+          <button class="btn primary" :disabled="busy" @click="submit(true)">{{ isCopy ? "创建并运行" : isEdit ? "保存并运行" : "启动压测" }}</button>
+        </template>
       </div>
     </aside>
   </div>

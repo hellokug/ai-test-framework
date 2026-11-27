@@ -9,17 +9,32 @@ web_service.list_perf_datasets。
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
 
 from aite.datasets import userstore
 from aite.datasets.catalog import register_entry
-from aite.service import web_service
+from aite.service import perf_scripts, web_service
 from aite.tools.perf_dataset import generate_perf_dataset, validate_scenario
 from aite.web.deps import get_state
 
 router = APIRouter(tags=["perfdata"])
+
+
+@contextmanager
+def _script_errors():
+    """脚本库业务异常 → HTTP 语义（404/409/422），与 functional.py 同款约定。"""
+    try:
+        yield
+    except FileExistsError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @router.post("/perf/datasets")
@@ -58,3 +73,52 @@ async def validate_perf_dataset(body: dict):
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     return {"valid": True, "spec": spec}
+
+
+# ------------------------------------------------------- perf scripts（脚本库）
+
+class PerfScriptIn(BaseModel):
+    name: str = Field(description="脚本名称（同域唯一，重复 409）")
+    spec: dict[str, Any] = Field(description="压测编排 spec 快照"
+                                 "（{module:\"perf\", engine, perf, target, ...}）")
+
+
+class PerfScriptPatch(BaseModel):
+    name: str | None = None
+    spec: dict[str, Any] | None = None
+
+
+@router.get("/perf/scripts")
+async def list_perf_scripts(state: Any = Depends(get_state)):
+    """脚本库清单（updated_at 倒序，{items, count}）。"""
+    items = await perf_scripts.list_scripts(state.repo)
+    return {"items": items, "count": len(items)}
+
+
+@router.post("/perf/scripts", status_code=201)
+async def create_perf_script(body: PerfScriptIn, state: Any = Depends(get_state)):
+    """登记脚本（spec 快照整包落库；保存时过 validate_script_spec 同口径校验）。"""
+    with _script_errors():
+        return await perf_scripts.create_script(state.repo, **body.model_dump())
+
+
+@router.get("/perf/scripts/{script_id}")
+async def get_perf_script(script_id: str, state: Any = Depends(get_state)):
+    with _script_errors():
+        return await perf_scripts.get_script(state.repo, script_id)
+
+
+@router.patch("/perf/scripts/{script_id}")
+async def update_perf_script(script_id: str, body: PerfScriptPatch,
+                             state: Any = Depends(get_state)):
+    """部分更新（name/spec 至少给一个；spec 提供则整包替换并重校验）。"""
+    with _script_errors():
+        return await perf_scripts.update_script(state.repo, script_id,
+                                                **body.model_dump())
+
+
+@router.delete("/perf/scripts/{script_id}")
+async def delete_perf_script(script_id: str, state: Any = Depends(get_state)):
+    """删除脚本（硬删，{"deleted": true, id}；404 = 不存在）。"""
+    with _script_errors():
+        return await perf_scripts.delete_script(state.repo, script_id)

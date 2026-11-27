@@ -36,6 +36,7 @@ from aite.storage.models import (
     MetricResultRow,
     ModelConfigRow,
     ModelVersionRow,
+    PerfScriptRow,
     RunMetricSummaryRow,
     TestCaseDocRow,
     TestCaseResultRow,
@@ -905,6 +906,67 @@ class SqlAlchemyRepository(Repository):
             "created_at": aware(row.created_at).isoformat(),
             "started_at": aware(row.started_at).isoformat() if row.started_at else None,
             "finished_at": aware(row.finished_at).isoformat() if row.finished_at else None,
+        }
+
+    # ------------------------------------------------- perf scripts（脚本库）
+    # 编排 spec 快照库：1 行 = 1 份可复用 perf spec，复制/编辑在快照层进行。
+    async def list_perf_scripts(self) -> list[dict]:
+        async with self.db.sessions() as session:
+            rows = (await session.execute(
+                select(PerfScriptRow).order_by(PerfScriptRow.updated_at.desc())
+            )).scalars().all()
+            return [self._perf_script_dict(r) for r in rows]
+
+    async def get_perf_script(self, script_id: str) -> dict | None:
+        async with self.db.sessions() as session:
+            row = await session.get(PerfScriptRow, script_id)
+            return self._perf_script_dict(row) if row else None
+
+    async def find_perf_script_by_name(self, name: str, *,
+                                       exclude_id: str | None = None) -> dict | None:
+        """同名查重（create 拒重 / update 排除自身）；name 有 DB 唯一约束兜底。"""
+        async with self.db.sessions() as session:
+            stmt = select(PerfScriptRow).where(PerfScriptRow.name == name)
+            if exclude_id:
+                stmt = stmt.where(PerfScriptRow.id != exclude_id)
+            row = (await session.execute(stmt.limit(1))).scalars().first()
+            return self._perf_script_dict(row) if row else None
+
+    async def create_perf_script(self, *, name: str, spec: dict[str, Any]) -> dict:
+        async with self.db.sessions() as session:
+            row = PerfScriptRow(name=name, spec=_json_safe(spec))
+            session.add(row)
+            await session.commit()
+        return await self.get_perf_script(row.id)
+
+    async def update_perf_script(self, script_id: str, **fields: Any) -> dict | None:
+        async with self.db.sessions() as session:
+            row = await session.get(PerfScriptRow, script_id)
+            if row is None:
+                return None
+            for key, value in fields.items():
+                if key not in ("name", "spec"):
+                    raise ValueError(f"perf script 字段不可更新: {key}")
+                if key == "spec":
+                    value = _json_safe(value)
+                setattr(row, key, value)
+            await session.commit()
+        return await self.get_perf_script(script_id)
+
+    async def delete_perf_script(self, script_id: str) -> bool:
+        async with self.db.sessions() as session:
+            stmt = sa_delete(PerfScriptRow).where(PerfScriptRow.id == script_id)
+            # RISK: 不可恢复删除（编排 spec 快照随行移除）；rowcount=0 即不存在
+            result = await session.execute(stmt)
+            await session.commit()
+            return bool(result.rowcount)
+
+    @staticmethod
+    def _perf_script_dict(row: Any) -> dict:
+        return {
+            "id": str(row.id), "name": row.name, "spec": row.spec,
+            "created_at": aware(row.created_at).isoformat(),
+            "updated_at": aware(row.updated_at).isoformat(),
         }
 
     # --------------------------------------------- version results（§10.5）

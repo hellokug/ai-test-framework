@@ -2,7 +2,7 @@
  * mode 双档）；时序 GET /runs/{id}/timeseries；负载生成 /perf/datasets。 */
 import { api } from "./client";
 import { domainTasks } from "./domain";
-import type { Paged, PerfDataset, PerfGenBody, PerfTimeseries, RunLogs, RunRecord, TaskSpec } from "../types";
+import type { Paged, PerfDataset, PerfGenBody, PerfScript, PerfScriptBody, PerfTimeseries, RunLogs, RunRecord, TaskSpec } from "../types";
 
 export const {
   listTasks,
@@ -33,3 +33,15 @@ export const validatePerfDataset = (body: PerfGenBody) =>
   api.post<{ spec: TaskSpec }>("/perf/datasets/validate", body);
 export const savePerfDataset = (body: PerfGenBody) =>
   api.post<PerfDataset>("/perf/datasets", body);
+
+/* ---------------- 脚本库（编排 spec 快照） ---------------- */
+
+export const listPerfScripts = () => api.get<Paged<PerfScript>>("/perf/scripts");
+export const getPerfScript = (id: string) =>
+  api.get<PerfScript>(`/perf/scripts/${encodeURIComponent(id)}`);
+export const createPerfScript = (body: PerfScriptBody) =>
+  api.post<PerfScript>("/perf/scripts", body);
+export const patchPerfScript = (id: string, body: Partial<PerfScriptBody>) =>
+  api.patch<PerfScript>(`/perf/scripts/${encodeURIComponent(id)}`, body);
+export const deletePerfScript = (id: string) =>
+  api.del<{ deleted: boolean; id: string }>(`/perf/scripts/${encodeURIComponent(id)}`);
