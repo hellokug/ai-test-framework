@@ -191,6 +191,41 @@ def load_run_timeseries(run: dict) -> dict | None:
     return data
 
 
+def load_run_requests(run: dict, *, level: str | None = None,
+                      failed: bool = False, q: str = "",
+                      offset: int = 0, limit: int = 50) -> dict | None:
+    """压测每请求留痕查询（perf/locust 统一形状；详情页「请求留痕」tab 数据源）。
+
+    locust：各档 locust_raw/locust_u*_trace.jsonl 由采集端实时落盘（运行中
+    即可查）；perf：request_trace.jsonl 在 collect 收口导出，运行中不可查
+    （available=False 提示），旧版产物终态无该文件时读路径现场自愈导出
+    （RISK: 回写产物，同 rebuild_timeseries 口径）。无 work_dir / 无压测产物
+    → None（404 语义由路由定）。"""
+    work_dir = (run.get("details") or {}).get("work_dir")
+    if not work_dir:
+        return None
+    root = Path(work_dir)
+    if (root / "locust_raw").is_dir():
+        from aite.tools.locust_adapter import read_request_trace  # 懒导入，见 load_run_timeseries
+        return read_request_trace(root, level=level, failed=failed, q=q,
+                                  offset=offset, limit=limit)
+    if (root / "perf_raw").is_dir():
+        from aite.tools.perf_adapter import read_request_trace  # 懒导入
+        if not (root / "request_trace.jsonl").is_file():
+            if run.get("status") in ("running", "stopping", "pending"):
+                return {"available": False,
+                        "reason": "运行中：请求留痕在收尾收集时生成",
+                        "items": [], "total": 0, "levels": []}
+            from aite.tools.perf_adapter import rebuild_request_trace  # 懒导入
+            if not rebuild_request_trace(root):
+                return {"available": False,
+                        "reason": "逐请求库无已提交请求行，无留痕可导出",
+                        "items": [], "total": 0, "levels": []}
+        return read_request_trace(root, level=level, failed=failed, q=q,
+                                  offset=offset, limit=limit)
+    return None
+
+
 # 逐样本字段截断上限：详情页只需要可判定 + 可定位的量，全文走 work_dir 落盘产物
 _SAMPLE_CLIP = {"question": 300, "prediction": 2000, "explanation": 500}
 

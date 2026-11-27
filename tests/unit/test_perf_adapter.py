@@ -1788,3 +1788,151 @@ class TestStopNoOutput:
         assert res.rows == []
         assert res.perf["_stop"]["empty"] is True
         assert res.perf["_stop"]["truncated_levels"] == []
+
+
+class TestRequestTrace:
+    """每请求留痕（打码 + request_id）：db 导出、坏数据容忍、过滤分页、
+    web_service 布局路由（运行中不可查 / 旧产物读路径自愈）。"""
+
+    @staticmethod
+    def _mk_level(tmp_path, rows):
+        d = tmp_path / "perf_raw" / "m" / "parallel_4_number_4"
+        d.mkdir(parents=True)
+        conn = sqlite3.connect(d / "benchmark_data.db")
+        conn.execute(
+            "CREATE TABLE result (request TEXT, start_time REAL,"
+            " inter_token_latencies TEXT, success INT, response_messages TEXT,"
+            " completed_time REAL, latency REAL, first_chunk_latency REAL,"
+            " prompt_tokens INT, completion_tokens INT, request_id TEXT,"
+            " time_per_output_token REAL)")
+        conn.executemany(
+            "INSERT INTO result VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+        conn.commit()
+        conn.close()
+
+    @staticmethod
+    def _rows():
+        """两行：成功流式（3 chunk + 打码结构）+ 失败（pickle 带 status_code）。"""
+        import base64
+        import pickle
+
+        ok_req = json.dumps({"model": "m", "messages": [
+            {"role": "user", "content": "机密提示词"}]}, ensure_ascii=False)
+        ok_resp = base64.b64encode(pickle.dumps([
+            {"id": "chatcmpl-1",
+             "choices": [{"delta": {"role": "assistant", "content": "答"}}]},
+            {"id": "chatcmpl-1", "choices": [{"delta": {"content": "b"}}]},
+            {"id": "chatcmpl-1",
+             "choices": [{"delta": {}, "finish_reason": "stop"}]},
+        ])).decode()
+        err_req = json.dumps({"model": "m", "prompt": "另一条机密"})
+        err_resp = base64.b64encode(pickle.dumps(
+            [{"status_code": 429, "message": "rate limited"}])).decode()
+        return [
+            (ok_req, 0.0, None, 1, ok_resp, 2.0, 1.5, 0.1, 20, 40, None, 0.02),
+            (err_req, 3.0, None, 0, err_resp, 3.5, None, None, 20, None, None,
+             None),
+        ]
+
+    @staticmethod
+    def _grouped(tmp_path):
+        path = (tmp_path / "perf_raw" / "m" / "parallel_4_number_4"
+                / "benchmark_summary.json")
+        return {"perf:c4": [(None, None, path, 4)]}
+
+    def test_export_masks_and_ids(self, tmp_path):
+        from aite.tools.perf_adapter import export_request_trace
+
+        self._mk_level(tmp_path, self._rows())
+        out = export_request_trace(tmp_path, self._grouped(tmp_path))
+        assert out is not None and out.name == "request_trace.jsonl"
+        lines = out.read_text(encoding="utf-8").splitlines()
+        assert len(lines) == 2
+        ok_row = json.loads(lines[0])
+        assert ok_row["request_id"] == "perf:c4-r1"   # db request_id NULL → rowid 兜底
+        assert ok_row["resp_id"] == "chatcmpl-1"      # 服务端响应 id（定位键）
+        assert ok_row["ok"] == 1 and ok_row["status"] is None
+        assert ok_row["request"]["messages"][0]["content"] == "***"
+        assert ok_row["request"]["messages"][0]["role"] == "user"
+        resp = ok_row["response"]
+        assert len(resp) == 3 and resp[1] == {"_collapsed": "1 chunks"}
+        assert resp[0]["choices"][0]["delta"]["content"] == "***"
+        assert resp[2]["choices"][0]["finish_reason"] == "stop"
+        assert ok_row["latency_ms"] == pytest.approx(1500.0)   # 秒 → 毫秒
+        assert ok_row["tokens"] == 40 and ok_row["prompt_tokens"] == 20
+        err_row = json.loads(lines[1])
+        assert err_row["ok"] == 0 and err_row["status"] == 429
+        assert err_row["error"] == "HTTP 429"
+        assert err_row["request"]["prompt"] == "***"
+
+    def test_corrupt_pickle_drops_response_only(self, tmp_path):
+        from aite.tools.perf_adapter import export_request_trace
+
+        self._mk_level(tmp_path, [
+            ('{"model": "m"}', 0.0, None, 1, "not-a-pickle",
+             1.0, 1.0, 0.1, 5, 5, None, None)])
+        out = export_request_trace(tmp_path, self._grouped(tmp_path))
+        r = json.loads(out.read_text(encoding="utf-8").splitlines()[0])
+        assert r["resp_id"] is None and r["response"] is None
+        assert r["request"] == {"model": "m"}   # 请求侧留痕仍在
+
+    def test_missing_content_columns_tolerated(self, tmp_path):
+        """列缺失（上游版本差异/旧库）→ 该档无留痕行，整体返回 None。"""
+        from aite.tools.perf_adapter import export_request_trace
+
+        d = tmp_path / "perf_raw" / "m" / "parallel_1_number_1"
+        d.mkdir(parents=True)
+        conn = sqlite3.connect(d / "benchmark_data.db")
+        conn.execute("CREATE TABLE result (start_time REAL)")
+        conn.commit()
+        conn.close()
+        out = export_request_trace(tmp_path, {
+            "perf:c1": [(None, None, d / "benchmark_summary.json", 1)]})
+        assert out is None
+
+    def test_read_filters_and_pagination(self, tmp_path):
+        from aite.tools.perf_adapter import read_request_trace
+
+        rows = [
+            {"request_id": "perf:c4-r1", "resp_id": "chatcmpl-1",
+             "level": "perf:c4", "ok": 1, "status": None, "error": None, "t": 2.0},
+            {"request_id": "perf:c4-r2", "resp_id": None,
+             "level": "perf:c4", "ok": 0, "status": 429,
+             "error": "HTTP 429", "t": 3.5},
+            {"request_id": "perf:c8-r1", "resp_id": None,
+             "level": "perf:c8", "ok": 0, "status": 500,
+             "error": "HTTP 500", "t": 4.0},
+        ]
+        (tmp_path / "request_trace.jsonl").write_text(
+            "\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n",
+            encoding="utf-8")
+        data = read_request_trace(tmp_path)
+        assert data["available"] is True and data["total"] == 3
+        assert data["levels"] == ["perf:c4", "perf:c8"]   # 全量清单不受过滤影响
+        failed = read_request_trace(tmp_path, failed=True)
+        assert failed["total"] == 2 and all(r["ok"] == 0 for r in failed["items"])
+        by_level = read_request_trace(tmp_path, level="perf:c8")
+        assert by_level["total"] == 1
+        assert by_level["items"][0]["request_id"] == "perf:c8-r1"
+        hit = read_request_trace(tmp_path, q="chatcmpl")
+        assert hit["total"] == 1
+        page = read_request_trace(tmp_path, offset=1, limit=1)
+        assert [r["request_id"] for r in page["items"]] == ["perf:c4-r2"]
+
+    def test_load_run_requests_self_heal_and_running(self, tmp_path):
+        from aite.service.web_service import load_run_requests
+
+        self._mk_level(tmp_path, self._rows())
+        # 运行中：留痕收尾才生成 → available=False（不算 404）
+        running = {"status": "running", "details": {"work_dir": str(tmp_path)}}
+        data = load_run_requests(running)
+        assert data["available"] is False and data["items"] == []
+        # 终态旧产物（无 trace 文件）→ 读路径自愈导出并回写
+        done = {"status": "succeeded", "details": {"work_dir": str(tmp_path)}}
+        data = load_run_requests(done)
+        assert data["available"] is True and data["total"] == 2
+        assert (tmp_path / "request_trace.jsonl").is_file()
+        # 404 语义：无 work_dir / 无压测产物
+        assert load_run_requests({"status": "succeeded", "details": {}}) is None
+        assert load_run_requests({"status": "succeeded", "details": {
+            "work_dir": str(tmp_path / "empty")}}) is None

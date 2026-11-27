@@ -6,8 +6,10 @@ from aite.tools.base import ToolRunResult
 from aite.tools.perf_common import (
     append_metric_rows,
     attach_threshold_verdict,
+    collapse_stream_chunks,
     eval_metric_rules,
     expand_extra_flags,
+    mask_payload,
     overall_metrics_map,
     resolve_sla,
     sla_verdict,
@@ -248,3 +250,62 @@ class TestSuccessRate:
         fail, _ = eval_metric_rules(
             rules, {"success_rate": 0.98, "ttft_p95_ms": 920.0})
         assert fail is False
+
+
+class TestMaskPayload:
+    """请求留痕打码（message 内容 ***，结构保留）：键名规则与递归行为。"""
+
+    def test_masks_content_keys_keeps_structure(self):
+        payload = {
+            "model": "qwen2.5:3b", "stream": True, "max_tokens": 512,
+            "messages": [
+                {"role": "system", "content": "你是助手"},
+                {"role": "user", "content": [{"type": "text", "text": "敏感"}]},
+            ],
+        }
+        masked = mask_payload(payload)
+        assert masked["model"] == "qwen2.5:3b" and masked["stream"] is True
+        assert masked["max_tokens"] == 512
+        assert masked["messages"][0]["role"] == "system"
+        assert masked["messages"][0]["content"] == "***"
+        # 分块列表按长度替换（保留块数），其余键递归
+        assert masked["messages"][1]["content"] == ["***"]
+
+    def test_masks_tool_arguments_and_reasoning(self):
+        payload = {"tools": [{"function": {"name": "f", "arguments": "{}"}}],
+                   "reasoning_content": "思考过程"}
+        masked = mask_payload(payload)
+        assert masked["tools"][0]["function"]["name"] == "f"
+        assert masked["tools"][0]["function"]["arguments"] == "***"
+        assert masked["reasoning_content"] == "***"
+
+    def test_prompt_tokens_not_masked(self):
+        # usage 数字键含 prompt 字样但不能误伤（精确键名匹配，非子串）
+        masked = mask_payload({"usage": {"prompt_tokens": 20,
+                                         "completion_tokens": 40}})
+        assert masked["usage"]["prompt_tokens"] == 20
+        assert masked["usage"]["completion_tokens"] == 40
+
+    def test_scalars_and_lists_pass_through(self):
+        assert mask_payload("plain") == "plain"
+        assert mask_payload([1, {"x": 2}]) == [1, {"x": 2}]
+
+
+class TestCollapseStreamChunks:
+    """流式逐 chunk 响应折叠：首块+省略计数+末块（防留痕被 chunk 数撑爆）。"""
+
+    def test_short_list_kept_whole(self):
+        chunks = [{"id": "c1"}, {"id": "c2"}]
+        assert collapse_stream_chunks(chunks) == chunks
+
+    def test_long_list_collapsed_with_count(self):
+        chunks = [{"id": "c1", "choices": [{"delta": {"content": "a"}}]}]
+        chunks += [{"id": "c1"}] * 5
+        collapsed = collapse_stream_chunks(chunks)
+        assert len(collapsed) == 3
+        assert collapsed[0]["choices"][0]["delta"]["content"] == "***"
+        assert collapsed[1] == {"_collapsed": "4 chunks"}
+        assert collapsed[2] == {"id": "c1"}
+
+    def test_empty_list(self):
+        assert collapse_stream_chunks([]) == []

@@ -83,6 +83,10 @@ STREAM = os.environ.get("AITE_LOCUST_STREAM", "1") == "1"
 MAX_TOKENS = os.environ.get("AITE_LOCUST_MAX_TOKENS")
 PROMPTS_FILE = os.environ["AITE_LOCUST_PROMPTS_FILE"]
 METRICS_FILE = os.environ["AITE_LOCUST_METRICS_FILE"]
+# 请求留痕（可选）：每请求一行打码后的 request/response 结构 + request_id
+# （详情页「请求留痕」tab 数据源；未设置 = 不落留痕）
+TRACE_FILE = os.environ.get("AITE_LOCUST_TRACE_FILE", "")
+LEVEL_LABEL = os.environ.get("AITE_LOCUST_LEVEL_LABEL", "u")
 # QPS 限速（可选）：闭环封顶语义——服务端拖慢时实际 QPS 随之下降；
 # user 数退化为最大并发上限。未设置 = 并发模式（无间隔连发）。
 QPS = os.environ.get("AITE_LOCUST_QPS")
@@ -104,6 +108,36 @@ def _record(rec: dict):
     """请求级指标落盘（jsonl）——aite 侧统计与时序的唯一数据源。"""
     with open(METRICS_FILE, "a", encoding="utf-8") as fh:
         fh.write(json.dumps(rec, ensure_ascii=False) + "\\n")
+
+
+def _mask_obj(obj):
+    """留痕打码：message 内容键值 → ***，结构（role/model/usage）保留。
+
+    键名集合与 aite/tools/perf_common._MASK_KEYS 同步（生成代码无法 import，
+    改任一侧搜另一侧）。"""
+    if isinstance(obj, dict):
+        out = {}
+        for k, v in obj.items():
+            out[k] = ("***" if k in ("content", "text", "prompt", "arguments",
+                                     "reasoning", "reasoning_content")
+                      else _mask_obj(v))
+        return out
+    if isinstance(obj, list):
+        return [_mask_obj(x) for x in obj]
+    return obj
+
+
+def _trace(rec: dict):
+    """请求留痕落盘（jsonl，与 metrics 分文件——不拖慢 partial_timeseries
+    1s 轮询热路径）：打码后的 request/response 结构 + request_id。
+    失败静默（留痕故障不影响压测）。"""
+    if not TRACE_FILE:
+        return
+    try:
+        with open(TRACE_FILE, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(rec, ensure_ascii=False) + "\\n")
+    except OSError:
+        pass
 
 
 def _rate_at(now: float) -> float:
@@ -179,6 +213,7 @@ class ChatUser(HttpUser):
             "Accept-Encoding": "identity",
         })
         self._i = -1
+        self._seq = 0   # 请求留痕客户端序号（request_id = LEVEL_LABEL#seq）
 
     def _next_prompt(self):
         self._i = (self._i + 1) % len(PROMPTS)
@@ -186,13 +221,22 @@ class ChatUser(HttpUser):
 
     @task
     def chat(self):
+        prompt = self._next_prompt()
         payload = {"model": MODEL, "stream": STREAM,
                    "stream_options": {"include_usage": True},
-                   "messages": [{"role": "user", "content": self._next_prompt()}]}
+                   "messages": [{"role": "user", "content": prompt}]}
         if MAX_TOKENS:
             payload["max_tokens"] = int(MAX_TOKENS)
         if EXTRA_BODY:
             payload.update(EXTRA_BODY)
+        rid = f"{LEVEL_LABEL}#{self._seq:06d}"
+        self._seq += 1
+        trace = {"request_id": rid, "resp_id": None, "level": LEVEL_LABEL,
+                 "ok": 1, "status": None, "error": None, "t": None,
+                 "latency_ms": None, "ttft_ms": None, "tokens": None,
+                 "prompt_tokens": None,
+                 "request": _mask_obj(payload),
+                 "response": None}
         t0 = time.perf_counter()
         # stream=True：真流式观测（TTFT/ITL/TPOT 的前提）——False 时响应
         # 完整缓冲后一次读取，所有到达间隔为 0（观测全废）
@@ -203,16 +247,25 @@ class ChatUser(HttpUser):
                 resp.failure(f"HTTP {resp.status_code}: {resp.text[:200]}")
                 _record({"t": time.time(), "ok": 0,
                          "error": f"HTTP {resp.status_code}"})
+                trace.update({"ok": 0, "status": resp.status_code,
+                              "error": f"HTTP {resp.status_code}",
+                              "t": time.time(),
+                              "response": {"_text": resp.text[:200]}})
+                _trace(trace)
                 return
-            rec = (self._stream_metrics(resp, t0) if STREAM
-                   else self._json_metrics(resp, t0))
+            rec = (self._stream_metrics(resp, t0, trace) if STREAM
+                   else self._json_metrics(resp, t0, trace))
             rec["t"] = time.time()
             rec["ok"] = 1
             _record(rec)
+            trace.update({"t": rec["t"], "latency_ms": rec["latency_ms"],
+                          "ttft_ms": rec["ttft_ms"], "tokens": rec["tokens"],
+                          "prompt_tokens": rec["prompt_tokens"]})
+            _trace(trace)
             resp.success()
 
 
-    def _stream_metrics(self, resp, t0: float) -> dict:
+    def _stream_metrics(self, resp, t0: float, trace: dict) -> dict:
         """流式逐块采集：TTFT 首包、ITL 逐块间隔、TPOT（生成段 / (tokens-1)）。
 
         token 数取 usage.completion_tokens（端点回传 usage 时精确），否则以
@@ -248,6 +301,14 @@ class ChatUser(HttpUser):
                 # urllib3 判定响应未消费完而弃用连接，每请求重付 TCP+TLS
                 # 握手（TTFT 平抬 ~100ms + 服务端连接 churn）
                 continue
+            if trace["resp_id"] is None:
+                # 服务端响应 id（OpenAI 兼容端点首个数据 chunk 即带）——留痕定位键
+                try:
+                    first = json.loads(data)
+                    trace["resp_id"] = (first.get("id")
+                                        if isinstance(first, dict) else None)
+                except ValueError:
+                    pass
             if b'"usage"' in data:
                 try:
                     usage = json.loads(data).get("usage") or {}
@@ -271,22 +332,34 @@ class ChatUser(HttpUser):
         tpot_ms = round(gen_ms / (tokens - 1), 1) if tokens > 1 and gen_ms > 0 else None
         itl_avg = round(sum(itls) / len(itls), 1) if itls else None
         itl_p95 = round(sorted(itls)[int(0.95 * (len(itls) - 1))], 1) if itls else None
+        trace["n_chunks"] = chunk_count
+        # 流式响应留痕：只记可定位结构（id/chunk 数/usage），不逐 chunk 落盘
+        # （与 evalscope 侧 collapse_stream_chunks 同口径——数百 chunk 会撑爆留痕）
+        trace["response"] = {"id": trace["resp_id"], "stream": True,
+                             "chunks": chunk_count,
+                             "usage": {"completion_tokens": completion_tokens,
+                                       "prompt_tokens": prompt_tokens,
+                                       "cached_tokens": cached_tokens}}
         return {"latency_ms": latency_ms,
                 "ttft_ms": round(ttft_ms, 1) if ttft_ms is not None else None,
                 "tpot_ms": tpot_ms, "itl_avg": itl_avg, "itl_p95": itl_p95,
                 "itl_n": len(itls), "tokens": tokens, "gen_ms": round(gen_ms, 1),
                 "prompt_tokens": prompt_tokens, "cached_tokens": cached_tokens}
 
-    def _json_metrics(self, resp, t0: float) -> dict:
+    def _json_metrics(self, resp, t0: float, trace: dict) -> dict:
         """非流式：整段均摊口径的 TPOT（无 TTFT/ITL，与 evalscope 一致）。"""
         latency_ms = round((time.perf_counter() - t0) * 1000.0, 1)
         try:
             data = resp.json()
         except ValueError:
+            trace["response"] = {"_text": resp.text[:200]}
             return {"latency_ms": latency_ms, "ttft_ms": None, "tpot_ms": None,
                     "itl_avg": None, "itl_p95": None, "itl_n": 0,
                     "tokens": 0, "gen_ms": 0.0, "prompt_tokens": None,
                     "cached_tokens": None}
+        trace["resp_id"] = data.get("id") if isinstance(data, dict) else None
+        # 非流式响应留痕：整 payload 打码（content→***，usage/finish_reason 保留）
+        trace["response"] = _mask_obj(data) if isinstance(data, dict) else None
         usage = data.get("usage") or {}
         tokens = int(usage.get("completion_tokens") or 0)
         # prompt_tokens_details.cached_tokens：显式 0 保留（未知 ≠ 0，聚合侧
@@ -367,7 +440,9 @@ class LocustAdapter(ToolAdapter):
             rate = int(spawn_rate) if spawn_rate else users   # 缺省瞬时拉满
             runs.append({"users": users, "spawn_rate": rate, "seconds": float(secs),
                          "csv": str(prefix), "html": f"{prefix}_report.html",
-                         "metrics_file": str(output_dir / f"{stem}_metrics.jsonl")})
+                         "metrics_file": str(output_dir / f"{stem}_metrics.jsonl"),
+                         "trace_file": str(output_dir / f"{stem}_trace.jsonl"),
+                         "label": "u" + stem[len("locust_u"):].replace("_", "#")})
 
         return {
             "url": url, "model": model, "api_key": api_key,
@@ -494,7 +569,9 @@ class LocustAdapter(ToolAdapter):
             base_env["AITE_LOCUST_EXTRA_BODY"] = json.dumps(cfg["extra_body"])
         host = cfg["url"].rsplit("/chat/completions", 1)[0]
         for run in cfg["runs"]:
-            env_extra = dict(base_env, AITE_LOCUST_METRICS_FILE=run["metrics_file"])
+            env_extra = dict(base_env, AITE_LOCUST_METRICS_FILE=run["metrics_file"],
+                             AITE_LOCUST_TRACE_FILE=run["trace_file"],
+                             AITE_LOCUST_LEVEL_LABEL=run["label"])
             args = [
                 binary, "-f", cfg["locustfile"], "--headless", "--only-summary",
                 "--csv", run["csv"],
@@ -554,6 +631,7 @@ class LocustAdapter(ToolAdapter):
         out.report_files.update(glob_report_files(Path(cfg["output_dir"]).parent, (
             "locust_raw/**/*.html",
             "locust_raw/**/*_metrics.jsonl",
+            "locust_raw/**/*_trace.jsonl",
             "logs/locust.log",
         )))
         return out
@@ -920,4 +998,55 @@ def partial_timeseries(work_dir: Path) -> dict | None:
             "errors": adapter._errors_summary(recs),
             "sla": None, "stop": None, "load": None,
             "summaries": summaries}
+
+
+def read_request_trace(work_dir: Path, *, level: str | None = None,
+                       failed: bool = False, q: str = "",
+                       offset: int = 0, limit: int = 50) -> dict:
+    """读各档 locust_u*_trace.jsonl → 留痕查询（与 perf read_request_trace 同形状）。
+
+    行已由采集端（locustfile _mask_obj）打码落盘，读取侧只过滤分页：
+    level 精确匹配档位标签（u8 / u8#2）；failed 只留 ok=0；q 对 request_id /
+    resp_id / error 子串匹配。无 trace 文件（旧版本采集端跑的 run）→
+    available=False（reason 提示），不算 404——运行中新文件出现后自然可查。
+    返回 {available, reason, items, total, levels}。"""
+
+    # 档位按数值序（u4 → u4#2，与执行顺序一致；字符串序会把 u4_2 排在 u4 前面）
+    def _file_order(path: Path) -> tuple[int, int]:
+        stem = path.name[len("locust_u"):-len("_trace.jsonl")]
+        head, _, tail = stem.partition("_")
+        try:
+            return (int(head), int(tail) if tail else 0)
+        except ValueError:
+            return (0, 0)
+
+    files = sorted(Path(work_dir).glob("locust_raw/locust_u*_trace.jsonl"),
+                   key=_file_order)
+    levels: list[str] = []
+    rows: list[dict] = []
+    for path in files:
+        label = "u" + path.name[len("locust_u"):-len("_trace.jsonl")].replace("_", "#")
+        levels.append(label)
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            row.setdefault("level", label)
+            if level and row.get("level") != level:
+                continue
+            if failed and row.get("ok"):
+                continue
+            if q and q.lower() not in " ".join(
+                    str(row.get(k) or "")
+                    for k in ("request_id", "resp_id", "error")).lower():
+                continue
+            rows.append(row)
+    return {"available": bool(files),
+            "reason": "" if files else "本次运行未采集请求留痕（旧版本采集端）",
+            "items": rows[offset:offset + limit], "total": len(rows),
+            "levels": levels}
 

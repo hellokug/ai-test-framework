@@ -600,3 +600,43 @@ def write_timeseries(out: Any, work_dir: Path, timeseries: dict) -> None:
         ts_path.write_text(json.dumps(timeseries, ensure_ascii=False),
                            encoding="utf-8")
         out.report_files["timeseries.json"] = str(ts_path)
+
+
+# ---------------- 请求留痕：打码与流式折叠（perf/locust 统一口径）----------------
+
+# message 内容打码替换符：命中键的值整体替换，结构（role/model/usage 等）原样
+# 保留。键名集合与 locustfile 模板内 _mask_obj 副本同步（生成代码无法 import
+# 本模块；两处漂移会让两引擎留痕打码口径不一致——改任一侧搜另一侧）。
+TRACE_MASK = "***"
+_MASK_KEYS = frozenset({"content", "text", "prompt", "arguments",
+                        "reasoning", "reasoning_content"})
+
+
+def mask_payload(obj: Any) -> Any:
+    """递归打码留痕 JSON：键名命中 _MASK_KEYS 的值 → "***"（list 值按长度整体
+    替换，保留分块数），其余键递归——role/model/finish_reason/usage 等结构
+    字段原样保留（用户口径：message 用 *** 代替，但结构要在）。"""
+    if isinstance(obj, dict):
+        out: dict = {}
+        for key, value in obj.items():
+            if str(key) in _MASK_KEYS:
+                out[key] = ([TRACE_MASK] * len(value)
+                            if isinstance(value, list) else TRACE_MASK)
+            else:
+                out[key] = mask_payload(value)
+        return out
+    if isinstance(obj, list):
+        return [mask_payload(item) for item in obj]
+    return obj
+
+
+def collapse_stream_chunks(chunks: list) -> list:
+    """流式逐 chunk 响应折叠：首块 + 省略计数 + 末块（各块打码）。
+
+    长回复数百 chunk/请求，不折叠会把 request_trace.jsonl 撑爆（512 token ≈
+    512 chunk）；首末块保留结构样本（首块含 id/role，末块含 finish_reason）。"""
+    if len(chunks) <= 2:
+        return [mask_payload(c) for c in chunks]
+    return [mask_payload(chunks[0]),
+            {"_collapsed": f"{len(chunks) - 2} chunks"},
+            mask_payload(chunks[-1])]

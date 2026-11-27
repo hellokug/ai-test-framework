@@ -241,7 +241,8 @@ class TestTemplate:
         self_calls = {n.attr for n in ast.walk(chat)
                       if isinstance(n, ast.Attribute)
                       and isinstance(n.value, ast.Name) and n.value.id == "self"}
-        undefined = self_calls - methods - {"client"}   # client 为基类属性
+        undefined = self_calls - methods - {"client", "_seq"}
+        # client 为基类属性；_seq 为留痕序号属性（非方法）
         assert not undefined, f"chat 调用了未定义方法: {undefined}"
 
     def test_stream_metrics_present(self, tmp_path):
@@ -621,3 +622,87 @@ class TestPartialTimeseries:
         assert data["partial"] is True
         done = {**run, "status": "succeeded"}                # 终态缺产物 = 404 不变
         assert load_run_timeseries(done) is None
+
+
+class TestRequestTrace:
+    """locust 留痕：模板含采集代码的语法完整性 + build_config 落点 + 读取侧
+    过滤分页（行由采集端打码落盘，读取只查）。"""
+
+    def test_template_compiles_with_trace_code(self):
+        import ast
+
+        from aite.tools.locust_adapter import _LOCUSTFILE_TEMPLATE
+        ast.parse(_LOCUSTFILE_TEMPLATE)   # chat/_mask_obj/_trace 语法完整性
+
+    def test_build_config_emits_trace_fields(self):
+        cfg = LocustAdapter().build_config(make_request())
+        run = cfg["runs"][0]
+        assert run["trace_file"].endswith("locust_u4_trace.jsonl")
+        assert run["label"] == "u4"
+
+    def test_duplicated_level_label(self):
+        cfg = LocustAdapter().build_config(make_request(
+            perf={"prompt": "p", "parallel": [4, 4], "duration": 60}))
+        assert [r["label"] for r in cfg["runs"]] == ["u4#1", "u4#2"]
+
+    @staticmethod
+    def _write_trace(path, rows):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            "\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n",
+            encoding="utf-8")
+
+    def test_read_filters_and_levels(self, tmp_path):
+        from aite.tools.locust_adapter import read_request_trace
+
+        self._write_trace(tmp_path / "locust_raw" / "locust_u4_trace.jsonl", [
+            {"request_id": "u4#000000", "resp_id": "chatcmpl-a", "ok": 1,
+             "level": "u4", "error": None, "t": 1.0},
+            {"request_id": "u4#000001", "resp_id": None, "ok": 0,
+             "level": "u4", "error": "HTTP 429", "t": 2.0},
+        ])
+        self._write_trace(tmp_path / "locust_raw" / "locust_u4_2_trace.jsonl", [
+            {"request_id": "u4#2-000000", "resp_id": None, "ok": 1,
+             "level": "u4#2", "error": None, "t": 3.0},
+        ])
+        data = read_request_trace(tmp_path)
+        assert data["available"] is True and data["total"] == 3
+        assert data["levels"] == ["u4", "u4#2"]   # 重复并发档按执行序消歧
+        failed = read_request_trace(tmp_path, failed=True)
+        assert failed["total"] == 1
+        assert failed["items"][0]["error"] == "HTTP 429"
+        lv = read_request_trace(tmp_path, level="u4#2")
+        assert lv["total"] == 1
+        assert lv["items"][0]["request_id"] == "u4#2-000000"
+        hit = read_request_trace(tmp_path, q="chatcmpl-a")
+        assert hit["total"] == 1
+        page = read_request_trace(tmp_path, offset=2, limit=10)
+        assert [r["t"] for r in page["items"]] == [3.0]
+
+    def test_no_trace_files(self, tmp_path):
+        from aite.tools.locust_adapter import read_request_trace
+
+        data = read_request_trace(tmp_path)
+        assert data["available"] is False
+        assert "旧版本采集端" in data["reason"]
+        assert data["items"] == [] and data["levels"] == []
+
+    def test_torn_line_skipped(self, tmp_path):
+        from aite.tools.locust_adapter import read_request_trace
+
+        p = tmp_path / "locust_raw" / "locust_u4_trace.jsonl"
+        self._write_trace(p, [{"request_id": "u4#000000", "ok": 1,
+                               "level": "u4", "t": 1.0}])
+        with open(p, "a", encoding="utf-8") as fh:   # 采集端写盘中途的截断行
+            fh.write('{"request_id": "u4#0000')
+        data = read_request_trace(tmp_path)
+        assert data["total"] == 1
+
+    def test_load_run_requests_locust_layout(self, tmp_path):
+        from aite.service.web_service import load_run_requests
+
+        self._write_trace(tmp_path / "locust_raw" / "locust_u4_trace.jsonl", [
+            {"request_id": "u4#000000", "ok": 1, "level": "u4", "t": 1.0}])
+        data = load_run_requests({"status": "running",
+                                  "details": {"work_dir": str(tmp_path)}})
+        assert data["available"] is True and data["total"] == 1   # 运行中实时可查

@@ -119,11 +119,13 @@ from aite.tools.perf_common import (
     LOWER_IS_BETTER,
     append_metric_rows,
     attach_threshold_verdict,
+    collapse_stream_chunks,
     dataset_output_tokens,
     expand_extra_flags,
     expand_gradient,
     export_prompts,
     generate_synthetic_prompts,
+    mask_payload,
     positive_ints,
     resolve_durations,
     resolve_load,
@@ -335,6 +337,161 @@ def _error_status_map(db_path: Path) -> dict[float, str]:
             code = None
         out[float(completed or 0.0)] = code or "error"
     return out
+
+
+def _trace_row(label: str, rowid: int, req_json, blob, rid, start, completed,
+               latency, ttft, success, p_tokens, c_tokens) -> str | None:
+    """result 表单行 → 留痕 json 行（坏数据整行跳过，宁缺毋错）。
+
+    request/response 打码（mask_payload）；response_messages 为 base64+pickle
+    的消息列表（流式=逐 chunk、非流式=完整 payload、失败行=错误 payload），
+    解析口径同 _error_status_map；resp_id 取首个非空 str id（服务端响应 id，
+    可去服务端日志对定位）；request_id 列 NULL → {label}-r{rowid} 兜底。"""
+    try:
+        request = mask_payload(json.loads(req_json)) if req_json else None
+    except ValueError:
+        request = None
+    messages: list[dict] = []
+    if blob:
+        try:
+            raw = base64.b64decode(blob) if isinstance(blob, str) else blob
+            messages = [m for m in (pickle.loads(raw) or [])
+                        if isinstance(m, dict)]
+        except Exception:   # RISK: pickle 损坏/上游结构变化——只丢响应侧留痕
+            messages = []
+    resp_id = next((m.get("id") for m in messages
+                    if isinstance(m.get("id"), str) and m.get("id")), None)
+    status = None
+    for m in messages:
+        sc = m.get("status_code") or m.get("code")
+        if isinstance(sc, int) and not isinstance(sc, bool):
+            status = sc
+            break
+    ok = bool(success)
+    row = {
+        "request_id": (rid if isinstance(rid, str) and rid
+                       else f"{label}-r{rowid}"),
+        "resp_id": resp_id,
+        "level": label,
+        "ok": 1 if ok else 0,
+        "status": status,
+        "error": None if ok else (f"HTTP {status}" if status else "error"),
+        "t": float(completed or start or 0.0),
+        "latency_ms": (round(float(latency) * 1000.0, 1)
+                       if latency is not None else None),
+        "ttft_ms": (round(float(ttft) * 1000.0, 1)
+                    if ttft is not None else None),
+        "tokens": int(c_tokens) if c_tokens is not None else None,
+        "prompt_tokens": int(p_tokens) if p_tokens is not None else None,
+        "request": request,
+        "response": collapse_stream_chunks(messages) if messages else None,
+    }
+    return json.dumps(row, ensure_ascii=False, default=str)
+
+
+def _level_trace_lines(label: str, db_path: Path) -> list[str]:
+    """单档逐请求库 → 留痕行列表（db 打不开/列缺失 → []，宁缺毋错）。"""
+    opened = _open_db_readable(db_path)
+    if opened is None:
+        return []
+    conn, tmp_dir = opened
+    try:
+        try:
+            rows = conn.execute(
+                "SELECT rowid, request, response_messages, request_id,"
+                " start_time, completed_time, latency, first_chunk_latency,"
+                " success, prompt_tokens, completion_tokens FROM result"
+                " ORDER BY start_time, rowid").fetchall()
+        except sqlite3.Error:
+            return []
+    finally:
+        conn.close()
+        if tmp_dir is not None:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+    lines: list[str] = []
+    for row in rows:
+        line = _trace_row(label, *row)
+        if line is not None:
+            lines.append(line)
+    return lines
+
+
+def export_request_trace(work_dir: Path, grouped: dict) -> Path | None:
+    """各档逐请求 db → <work_dir>/request_trace.jsonl（collect 收口调用）。
+
+    每请求一行（与 locust 采集端同形状）：request_id / resp_id / level / ok /
+    status / error / t / latency_ms / ttft_ms / tokens / prompt_tokens /
+    request / response——message 内容打码 ***（结构保留），流式 chunk 折叠
+    （collapse_stream_chunks）。无任何行 → None（不落空文件）。"""
+    lines: list[str] = []
+    for label, items in sorted(grouped.items(), key=_level_sort_key):
+        for _summary, _pct, path, _users in items:
+            db_path = path.parent / "benchmark_data.db"
+            if db_path.is_file():
+                lines.extend(_level_trace_lines(label, db_path))
+    if not lines:
+        return None
+    out_path = Path(work_dir) / "request_trace.jsonl"
+    out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return out_path
+
+
+def rebuild_request_trace(work_dir: Path) -> bool:
+    """旧产物读路径自愈：从逐请求库现导 request_trace.jsonl（RISK: 读路径回写
+    产物到 work_dir，同 rebuild_timeseries 口径）。无可导数据 → False。"""
+    try:
+        grouped, _labels, _extra = _collect_level_group(
+            Path(work_dir) / "perf_raw", lenient=True)
+        return export_request_trace(Path(work_dir), grouped) is not None
+    except (RuntimeError, OSError, sqlite3.Error):
+        return False
+
+
+def _export_trace_quiet(work_dir: Path, grouped: dict, out: ToolRunResult) -> None:
+    """请求留痕导出的 collect 挂接：失败只告警，不拖垮统计结论（宁缺毋错）。"""
+    try:
+        trace = export_request_trace(work_dir, grouped)
+        if trace is not None:
+            out.report_files["request_trace.jsonl"] = str(trace)
+    except (OSError, ValueError, sqlite3.Error) as exc:
+        logger.warning("请求留痕导出失败（不影响统计结论）: %s", exc)
+
+
+def read_request_trace(work_dir: Path, *, level: str | None = None,
+                       failed: bool = False, q: str = "",
+                       offset: int = 0, limit: int = 50) -> dict:
+    """读 request_trace.jsonl → 留痕查询（过滤 + 分页；坏行跳过，同 _read_recs 口径）。
+
+    level 精确匹配档位标签；failed 只留 ok=0；q 对 request_id/resp_id/error
+    子串匹配。返回 {available, reason, items, total, levels}——levels 为全量
+    档位清单（前端筛选下拉数据源，不受过滤影响）。"""
+    path = Path(work_dir) / "request_trace.jsonl"
+    levels: list[str] = []
+    rows: list[dict] = []
+    if path.is_file():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            lv = str(row.get("level") or "")
+            if lv and lv not in levels:
+                levels.append(lv)
+            if level and lv != level:
+                continue
+            if failed and row.get("ok"):
+                continue
+            if q and q.lower() not in " ".join(
+                    str(row.get(k) or "")
+                    for k in ("request_id", "resp_id", "error")).lower():
+                continue
+            rows.append(row)
+    return {"available": path.is_file(), "reason": "",
+            "items": rows[offset:offset + limit], "total": len(rows),
+            "levels": levels}
 
 
 def _timeline_cache_buckets(db_path: Path, bucket: float) -> dict[int, float | None] | None:
@@ -1339,11 +1496,10 @@ class PerfAdapter(ToolAdapter):
                 terminated: bool = False) -> ToolRunResult:
         """解析各档 benchmark_summary/percentile → 指标行（dataset=perf:c<并发>）。
 
-        统一 glob ``**/benchmark_summary.json``：sweep/摸高/SLA 爬坡逐档进程三种
-        布局都覆盖；同并发多 run 轮次聚合、count 求和；截断档位（有 db 无
-        summary）按库兜底合成。stop_info/sla_info 经 _stop/sla 标记随结果与
-        timeseries 双落（前端截断口径卡与 SLA 结论卡数据源）；load 档案（实际
-        档位标签与最大并发）同双落（详情页统计表「实际档位/最大并发」数据源）。"""
+        统一 glob ``**/benchmark_summary.json``：sweep/摸高/SLA 爬坡逐档进程三布局都覆盖；
+        同并发多 run 轮次聚合、count 求和；截断档位（有 db 无 summary）按库兜底合成；
+        stop_info/sla_info 经 _stop/sla 标记随结果与 timeseries 双落（前端截断口径卡
+        与 SLA 结论卡数据源）；load 档案同双落（详情页「实际档位/最大并发」数据源）。"""
         cfg = self.build_config(req)   # 纯函数，重复调用拿 output_dir
         out = ToolRunResult()
         grouped, partial_labels, stop_extra = _collect_level_group(
@@ -1402,8 +1558,10 @@ class PerfAdapter(ToolAdapter):
         from aite.tools import serialize_summaries  # 懒导入：包 __init__ 注册适配器，顶层导入成环
         timeseries["summaries"] = serialize_summaries(out.rows)
         write_timeseries(out, Path(cfg["output_dir"]).parent, timeseries)
+        _export_trace_quiet(Path(cfg["output_dir"]).parent, grouped, out)
         out.report_files.update(glob_report_files(
             Path(cfg["output_dir"]).parent, (
+                "request_trace.jsonl",
                 "perf_raw/**/performance_summary.txt",
                 "perf_raw/**/perf_report.html",
                 "perf_raw/**/sla_summary.json",

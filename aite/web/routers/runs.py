@@ -16,6 +16,7 @@ from aite.service import execute_suite, resolve_suite
 from aite.service.web_service import (
     filter_runs_by_domain,
     load_run_logs,
+    load_run_requests,
     load_run_samples,
     load_run_timeseries,
 )
@@ -218,6 +219,31 @@ async def run_logs(run_id: str, scope: str = "logs", state: Any = Depends(get_st
     data = load_run_logs(run, scope=scope)
     if data is None:
         raise HTTPException(404, "no work_dir for this run")
+    data["run_id"] = run_id
+    data["status"] = run["status"]
+    return data
+
+
+@router.get("/runs/{run_id}/requests")
+async def run_requests(run_id: str, level: str | None = None,
+                       failed: bool = False, q: str = "",
+                       offset: int = 0, limit: int = 50,
+                       state: Any = Depends(get_state)):
+    """压测每请求留痕（perf/locust 统一形状；详情页「请求留痕」tab 数据源）。
+
+    每行：request_id（客户端序号）/ resp_id（服务端响应 id，可去服务端日志
+    对定位）/ level / ok / status / error / t / 时延与 token 字段 / request /
+    response——message 内容已打码 ***（结构保留）。locust 运行中实时可查；
+    perf 收尾收集后可查（旧产物读路径自愈导出，limit 封顶 200）。无 work_dir
+    / 非压测 run → 404。"""
+    run = await state.repo.get_run(run_id)
+    if not run:
+        raise HTTPException(404, "run not found")
+    data = load_run_requests(run, level=level or None, failed=failed,
+                             q=q.strip(), offset=max(0, offset),
+                             limit=max(1, min(limit, 200)))
+    if data is None:
+        raise HTTPException(404, "no request trace for this run")
     data["run_id"] = run_id
     data["status"] = run["status"]
     return data
