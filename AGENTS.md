@@ -148,6 +148,11 @@ token、单工具请求占比、最慢的调用和撑大上下文的输出。
 pytest：`pyproject.toml` 的 addopts 已带 `-q -n 4`，命令行不要再加 `-q`（叠成 -qq 会吞掉
 「N passed」汇总行）；关并行用 `-n0`（`-p no:xdist` 会让 `-n 4` 变成无效参数）。
 
+vitest 内存挤压（多会话并行期 INTERNALERROR / fork 失败）降并发跑法：`npm test --
+--pool=forks --poolOptions.forks.minForks=1 --poolOptions.forks.maxForks=1`——min/max
+必须成对，单给 maxForks 报 RangeError「minThreads and maxThreads must not conflict」，
+62ms 假失败「no tests」看着像测试挂了（2026-11-27 归档会话为此空转两轮）。
+
 新写 Python 代码默认 `zip(..., strict=True)`、简单赋值分支直接写三元式——仓库 ruff
 活跃规则 B905/SIM108 会拦（2026-11-15 写判官校准脚本为此返工两轮）。
 
