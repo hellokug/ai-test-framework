@@ -134,7 +134,12 @@ def _claimed_prefixes() -> list[str]:
 
 def _is_claimed(path: str, prefixes: list[str]) -> bool:
     posix = path.replace("\\", "/")
-    return any(posix.startswith(prefix) for prefix in prefixes)
+    # 认领行相对路径写法（「components/__tests__/X.mount.test.ts」缺 web-ui/vue-app/src/
+    # 前缀）按尾段匹配：只做 startswith 时声明对不上实际文件、豁免失效
+    # （2026-11-27 00:05/00:12 两租约各一条此写法，残余误报 2 个在途文件）。
+    # RISK: endswith 放宽豁免——同名文件在任何目录都会命中认领行，宁可少催不可误催。
+    return any(posix.startswith(prefix) or posix.endswith("/" + prefix)
+               for prefix in prefixes)
 
 
 def _dirty_entries() -> list[tuple[str, str]]:

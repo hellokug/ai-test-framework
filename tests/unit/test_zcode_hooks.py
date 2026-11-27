@@ -404,6 +404,35 @@ def test_commit_gate_claim_suffix_annotation_stripped(tmp_path, monkeypatch):
     assert pool == []                                           # 两文件均豁免，不再催提交
 
 
+def test_commit_gate_claim_relative_path_suffix_match(tmp_path, monkeypatch):
+    """认领行相对路径写法按尾段匹配：2026-11-27 00:05/00:12 两租约里
+    「components/__tests__/PerfFormDrawer.mount.test.ts」缺 web-ui/vue-app/src/
+    前缀，startswith 对不上实际文件，残余误报 2 个在途文件。"""
+    gate = _load("commit_gate_relative", SCRIPTS / "hooks" / "stop_commit_gate.py")
+    repo = _git_repo(tmp_path)
+    past = time.time() - 3600
+    rel = "web-ui/vue-app/src/components/__tests__/PerfFormDrawer.mount.test.ts"
+    path = repo / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("wip", encoding="utf-8")
+    os.utime(path, (past, past))
+    claims = repo / "docs" / "session-claims.md"
+    claims.parent.mkdir(parents=True, exist_ok=True)
+    claims.write_text(
+        "## 在认领\n\n"
+        "- 2026-11-27 00:05｜perf 脚本库 CRUD｜components/__tests__/"
+        "PerfFormDrawer.mount.test.ts｜收尾释放\n",
+        encoding="utf-8")
+    monkeypatch.setattr(gate, "PROJECT_DIR", repo)
+    monkeypatch.setattr(gate, "CLAIMS", claims)
+    prefixes = gate._claimed_prefixes()
+    assert prefixes == ["components/__tests__/PerfFormDrawer.mount.test.ts"]
+    assert gate._is_claimed(rel, prefixes)                      # 尾段匹配命中
+    pool = [e for e in gate._dirty_entries()
+            if e[1] not in gate.NOISE and not gate._is_claimed(e[1], prefixes)]
+    assert pool == []                                           # 不再催提交
+
+
 # ---------------------------------------------------------------- stop_teach_gate
 
 def test_teach_gate_detects_code_edits_and_delivery_items():
