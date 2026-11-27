@@ -241,6 +241,18 @@ tests/integration/test_accuracy_assets_api.py -q`；功能资产层 →
   runLoad 不走 summaries；表 minWidth=角列+可见列宽和（table-layout:fixed +
   .tbl-wrap 横滚 + 行标签 sticky 左固定）；加指标 = STAT_COLS 加一行 + mock/后端
   summaries 对应 metric。
+- **压测每请求留痕（2026-11-27）**：perf 侧 `aite/tools/perf_adapter.py`
+  `export_request_trace`（collect 经 `_export_trace_quiet` 挂接，逐档 db →
+  `<work_dir>/request_trace.jsonl`；`request`/`response_messages` 列解 pickle +
+  打码）+ `read_request_trace`（过滤分页）；locust 侧采集端在 locustfile 模板内
+  `_trace`/`_mask_obj`（键名集合与 `perf_common._MASK_KEYS` 手工同步——改任一侧
+  搜另一侧）逐档 `locust_raw/locust_u*_trace.jsonl`；打码/折叠纯函数
+  `perf_common.mask_payload` / `collapse_stream_chunks`；路由
+  `web/routers/runs.py` `/runs/{id}/requests`（`web_service.load_run_requests`
+  按布局分派，perf 旧产物读路径自愈回写）→ 前端 `RequestTracePanel.vue`
+  （自包含取数不进 5s 轮询）+ PerfTaskDetailPage trace tab → 测试
+  test_perf_common（打码/折叠）、test_perf_adapter / test_locust_adapter
+  TestRequestTrace、RequestTracePanel.mount.test。
 
 ## 改动收尾必答：要不要重启（2026-11-11 owner 要求，长期有效）
 
@@ -298,6 +310,10 @@ tests/integration/test_accuracy_assets_api.py -q`；功能资产层 →
   错字，别靠门禁兜底。**逐行自校对 + 任何 old/new_string 禁止带省略占位（…）
   发出**——2026-11-26 一轮三踩（new_string 混进中文词、断言写错码值 410、
   old_string 发出占位串），每处多发一轮修正。
+  **2026-11-27 再补**：生成端「短语重复插入」乱码（同句片段拼进中间）自查也
+  拦不住，中文注释与代码混排的大块 new_string 连踩 3 次（连小 Write 也 1 次）——
+  改法：拆成 ≤10 行小块编辑（代码为主、注释短），落盘后立即 `py_compile` +
+  ruff 机械校验，别指望一次成型。
 
 ## 静态稿（web-ui/mockups/v1）
 
