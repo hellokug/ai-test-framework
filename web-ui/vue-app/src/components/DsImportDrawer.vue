@@ -8,6 +8,9 @@ import { live } from "../api/client";
 import { DS_CAP_LABELS } from "../data/mock";
 import { toast } from "../stores/toast";
 import type { HfSearchItem } from "../types";
+import FilterSearchBox from "./FilterSearchBox.vue";
+import DrawerShell from "./DrawerShell.vue";
+import FormSection from "./FormSection.vue";
 
 const props = defineProps<{
   /** 预填（基准行「导入」）：hf_id + name + capabilities */
@@ -174,16 +177,9 @@ async function submit(): Promise<void> {
 </script>
 
 <template>
-  <div>
-    <div class="scrim" @click="$emit('close')"></div>
-    <aside class="drawer drawer-lg">
-      <div class="d-head">
-        <div class="row"><h2>导入数据集</h2><div class="op" @click="$emit('close')">✕</div></div>
-        <div class="crumb">四来源：上传 / 开源基准（HF）/ 远程直链 / 功能 jsonl · 导入即登记 catalog</div>
-      </div>
+  <DrawerShell title="导入数据集" size="lg" crumb="四来源：上传 / 开源基准（HF）/ 远程直链 / 功能 jsonl · 导入即登记 catalog" @close="$emit('close')">
       <div class="d-body">
-        <div class="form-sec">
-          <div class="sec-head"><span class="sec-num">1</span><b>来源</b></div>
+        <FormSection num="1" title="来源">
           <div class="chips-edit">
             <span v-for="m in MODES" :key="m.key" class="chip" :class="{ on: mode === m.key }" style="cursor: pointer" @click="mode = m.key">{{ m.label }}</span>
           </div>
@@ -205,7 +201,8 @@ async function submit(): Promise<void> {
             <div class="p-row" style="margin-top: 12px">
               <span class="p-label">HF dataset id<i class="req">*</i></span>
               <div class="keyrow">
-                <input v-model="form.hfId" class="in mono" placeholder="如 openai/gsm8k（或关键词搜索）" style="max-width: 300px" @keydown.enter.prevent="searchHf" />
+                <!-- HF 远程搜索是单关键词查询：FilterSearchBox 纯壳形态（fields=[]，无条件菜单） -->
+                <FilterSearchBox v-model:kw="form.hfId" :fields="[]" kw-ph="如 openai/gsm8k（或关键词搜索）" @enter="searchHf" />
                 <button class="btn sm" type="button" :disabled="hfSearching" @click="searchHf">搜索</button>
               </div>
             </div>
@@ -247,10 +244,9 @@ async function submit(): Promise<void> {
               <textarea v-model="form.jsonl" class="in" rows="8" spellcheck="false" placeholder='{"id": "case_1", "desc": "…", "messages": […], "expect": {…}}（逐行过 harness.Case 校验）' />
             </div>
           </template>
-        </div>
+        </FormSection>
 
-        <div class="form-sec">
-          <div class="sec-head"><span class="sec-num">2</span><b>登记信息</b></div>
+        <FormSection num="2" title="登记信息">
           <div class="p-row">
             <span class="p-label">数据集名<i class="req">*</i></span>
             <input v-model="form.name" class="in mono" placeholder="类型下唯一" style="max-width: 380px" />
@@ -276,12 +272,11 @@ async function submit(): Promise<void> {
             <span class="p-label">覆盖同名</span>
             <label class="fitem"><input v-model="form.force" type="checkbox" />同名强制覆盖（默认 409 拒绝）</label>
           </div>
-        </div>
+        </FormSection>
       </div>
       <div class="d-foot">
         <button class="btn" :disabled="busy" @click="$emit('close')">取消</button>
         <button class="btn primary" :disabled="busy" @click="submit">校验并导入</button>
       </div>
-    </aside>
-  </div>
+  </DrawerShell>
 </template>

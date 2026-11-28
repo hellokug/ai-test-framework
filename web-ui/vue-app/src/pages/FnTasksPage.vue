@@ -21,6 +21,7 @@ import ColSettings from "../components/ColSettings.vue";
 import TaskTable from "../components/TaskTable.vue";
 import PaginationBar from "../components/PaginationBar.vue";
 import TaskFormDrawer from "../components/TaskFormDrawer.vue";
+import PageHead from "../components/PageHead.vue";
 
 const router = useRouter();
 
@@ -227,16 +228,11 @@ function openDetail(t: Task): void {
 
 <template>
   <div class="wrap">
-    <header class="phead">
-      <div>
-        <h1>任务列表</h1>
-        <div class="crumb">engine=<b>pytest</b> · 场景级 pass_rate · 阈值 auto=<b>1.0</b> 零容忍</div>
-      </div>
-      <div class="phead-r">
-        <button class="btn" :disabled="loading" @click="reload">↻ 刷新</button>
-        <button class="btn primary" @click="drawer = { mode: 'new', task: null }">＋ 新建任务</button>
-      </div>
-    </header>
+    <PageHead title="任务列表">
+      <template #crumb>engine=<b>pytest</b> · 场景级 pass_rate · 阈值 auto=<b>1.0</b> 零容忍</template>
+      <template #right><button class="btn" :disabled="loading" @click="reload">↻ 刷新</button>
+        <button class="btn primary" @click="drawer = { mode: 'new', task: null }">＋ 新建任务</button></template>
+    </PageHead>
     <StatStrip v-if="stats" :stats="stats" />
     <section class="card">
       <TasksFilterBar

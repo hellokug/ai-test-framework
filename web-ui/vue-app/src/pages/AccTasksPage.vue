@@ -21,6 +21,7 @@ import AccTaskTable from "../components/AccTaskTable.vue";
 import PaginationBar from "../components/PaginationBar.vue";
 import AccFormDrawer from "../components/AccFormDrawer.vue";
 import AccCalDrawer from "../components/AccCalDrawer.vue";
+import PageHead from "../components/PageHead.vue";
 
 const router = useRouter();
 
@@ -215,17 +216,12 @@ function openDetail(t: Task): void {
 
 <template>
   <div class="wrap">
-    <header class="phead">
-      <div>
-        <h1>任务列表</h1>
-        <div class="crumb">engine=<b>evalscope</b> · suite raw spec · 结果按被测版本进趋势对比</div>
-      </div>
-      <div class="phead-r">
-        <button class="btn" :disabled="loading" @click="reload">↻ 刷新</button>
+    <PageHead title="任务列表">
+      <template #crumb>engine=<b>evalscope</b> · suite raw spec · 结果按被测版本进趋势对比</template>
+      <template #right><button class="btn" :disabled="loading" @click="reload">↻ 刷新</button>
         <button class="btn" @click="live && (calDrawer = { task: null, mode: 'new' })">判官校准</button>
-        <button class="btn primary" @click="drawer = { mode: 'new', task: null }">＋ 新建评测</button>
-      </div>
-    </header>
+        <button class="btn primary" @click="drawer = { mode: 'new', task: null }">＋ 新建评测</button></template>
+    </PageHead>
     <section v-if="stats" class="stats">
       <div class="stat s-run">
         <div class="lab">累计评测</div>

@@ -13,6 +13,8 @@ import ScenarioFormDrawer from "../components/ScenarioFormDrawer.vue";
 import ScriptFormDrawer from "../components/ScriptFormDrawer.vue";
 import ScriptImportDrawer from "../components/ScriptImportDrawer.vue";
 import TaskFormDrawer from "../components/TaskFormDrawer.vue";
+import DrawerShell from "../components/DrawerShell.vue";
+import PageHead from "../components/PageHead.vue";
 
 const scenarios = ref<Scenario[]>([]);
 const dimTags = ref<string[]>([]);
@@ -140,17 +142,11 @@ function coverOf(s: Scenario): string {
 
 <template>
   <div class="wrap">
-    <header class="phead">
-      <div>
-        <h1>评估场景</h1>
-        <div class="crumb">场景 = 目录即注册表 · 每场景沉淀脚本（数据行）· 维度标签进质量大屏</div>
-      </div>
-      <div class="phead-r">
-        <button class="btn" :disabled="loading" @click="load">↻ 刷新</button>
+    <PageHead title="评估场景" crumb="场景 = 目录即注册表 · 每场景沉淀脚本（数据行）· 维度标签进质量大屏">
+      <template #right><button class="btn" :disabled="loading" @click="load">↻ 刷新</button>
         <button class="btn" @click="importDrawer = { presetScenario: '' }">从数据集导入</button>
-        <button class="btn primary" @click="showNew = true">＋ 新建评估场景</button>
-      </div>
-    </header>
+        <button class="btn primary" @click="showNew = true">＋ 新建评估场景</button></template>
+    </PageHead>
     <section class="card">
       <div class="scene-grid">
         <div v-if="!scenarios.length" class="empty" style="grid-column: 1 / -1">
@@ -202,13 +198,8 @@ function coverOf(s: Scenario): string {
   />
   <TaskFormDrawer v-if="taskDrawer" mode="new" :task="null" @close="taskDrawer = null" />
 
-  <div v-if="mgr">
-    <div class="scrim" @click="mgr = null"></div>
-    <aside class="drawer">
-      <div class="d-head">
-        <div class="row"><h2>脚本管理 · {{ mgr.scenario }}</h2><div class="op" @click="mgr = null">✕</div></div>
-        <div class="crumb">场景内全部脚本 · 编辑 / 删除 · 删除后重派生 cases.jsonl</div>
-      </div>
+  <DrawerShell v-if="mgr" crumb="场景内全部脚本 · 编辑 / 删除 · 删除后重派生 cases.jsonl" @close="mgr = null">
+    <template #title>脚本管理 · {{ mgr.scenario }}</template>
       <div class="d-body">
         <table class="mini">
           <thead>
@@ -234,8 +225,7 @@ function coverOf(s: Scenario): string {
         <button class="btn" @click="mgr = null">关闭</button>
         <button class="btn primary" @click="scriptDrawer = { presetScenario: mgr.scenario }; mgr = null">＋ 从 0 新建脚本</button>
       </div>
-    </aside>
-  </div>
+  </DrawerShell>
   <ScriptFormDrawer
     v-if="scriptEdit"
     :edit-script-id="scriptEdit"

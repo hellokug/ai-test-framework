@@ -1,12 +1,16 @@
 <script setup lang="ts">
 /** 场景→用例两级选择器（移植 v1 renderFtPick 语义）：
- * 勾场景 = 选中其全部用例；展开可散选单条；搜索（场景/用例 id+说明）+ 勾选/移除命中；
- * 预设 chips 按维度重算（全量/冒烟/API/工具调用）。空壳场景（jsonl 形态 0 用例，引擎不可跑）
+ * 勾场景 = 选中其全部用例；展开可散选单条；搜索为 FilterSearchBox 共享模板（点击选
+ * 场景/维度/说明/用例 条件）+ 勾选/移除命中；预设 chips 按维度重算（全量/冒烟/API/工具调用）。
+ * 空壳场景（jsonl 形态 0 用例，引擎不可跑）
  * 恒不选中且禁勾（title 提示）；手写 test_*.py 场景（script 形态、caseMap 空）仍恒为选中（v1 同款）。
  * 选中集以 "场景.用例" 全 id 表达；对外 v-model:selection = { scenes, cases }——
  * scenes = 状态≠none 的场景（all+part），cases = part 场景内的裸用例 id（tools.cases 口径）。 */
 import { computed, reactive, ref, watch } from "vue";
 import type { Scenario } from "../types";
+import FilterSearchBox from "./FilterSearchBox.vue";
+import { hit } from "../utils/search";
+import type { FilterField } from "../utils/search";
 import { isEmptyShell } from "../utils/scenarios";
 
 export interface PickerSelection {
@@ -88,22 +92,47 @@ const PRESET_DEFS: { key: PresetKey; label: string }[] = [
 ];
 
 const kwLower = computed(() => kw.value.trim().toLowerCase());
-function sceneHit(s: Scenario): boolean {
+/** 搜索框筛选项：场景（id+名称）/ 维度 / 说明（场景说明+用例说明）/ 用例（全 id） */
+const FIELDS: FilterField[] = [
+  { key: "scene", label: "场景", ph: "场景 id / 名称包含…" },
+  { key: "dim", label: "维度", ph: "维度包含，如 api" },
+  { key: "desc", label: "说明", ph: "说明包含…" },
+  { key: "case", label: "用例", ph: "用例 id 包含…" },
+];
+const vals = ref<Record<string, string>>({});
+
+/** 场景级条件（token 之间全 AND）；说明字段横跨两级：场景说明或任一用例说明命中即过 */
+function sceneCondHit(s: Scenario): boolean {
+  const descs = (props.caseMap[s.id] || []).map((x) => x[1] || "");
   return (
-    !kwLower.value ||
-    `${s.id} ${s.display_name} ${s.description || ""} ${s.dimension || ""}`
-      .toLowerCase()
-      .includes(kwLower.value)
+    hit(vals.value.scene, s.id, s.display_name) &&
+    hit(vals.value.dim, s.dimension) &&
+    hit(vals.value.desc, s.description, ...descs)
   );
 }
-function caseHit(sc: string, x: [string, string?]): boolean {
-  return !kwLower.value || `${sc}.${x[0]} ${x[1] || ""}`.toLowerCase().includes(kwLower.value);
+/** 用例级条件（与场景级条件取 AND：场景不达标时其用例也不可见） */
+function caseCondHit(s: Scenario, x: [string, string?]): boolean {
+  return hit(vals.value.case, `${s.id}.${x[0]}`) && hit(vals.value.desc, x[1], s.description);
+}
+/** 通用关键词：场景任一字段或任一用例行命中即整场景可见（原 kw 语义） */
+function kwSceneHit(s: Scenario): boolean {
+  return (
+    hit(kw.value, s.id, s.display_name, s.description, s.dimension) ||
+    (props.caseMap[s.id] || []).some((x) => hit(kw.value, `${s.id}.${x[0]}`, x[1]))
+  );
+}
+function sceneHit(s: Scenario): boolean {
+  return kwSceneHit(s) && sceneCondHit(s);
+}
+function caseHit(s: Scenario, x: [string, string?]): boolean {
+  return hit(kw.value, `${s.id}.${x[0]}`, x[1]) && caseCondHit(s, x);
 }
 
 const visibleScenes = computed(() =>
-  props.scenarios.filter((s) => sceneHit(s) || (props.caseMap[s.id] || []).some((x) => caseHit(s.id, x))),
+  props.scenarios.filter((s) => sceneHit(s) || (props.caseMap[s.id] || []).some((x) => caseHit(s, x))),
 );
-const searching = computed(() => !!kwLower.value);
+/** 有关键词或任一条件 token 激活即视为搜索中（展开命中场景 + 计数） */
+const searching = computed(() => !!kwLower.value || Object.values(vals.value).some(Boolean));
 function isOpen(sc: string): boolean {
   return searching.value || expanded.has(sc);
 }
@@ -126,12 +155,12 @@ function toggleExpand(sc: string): void {
 function selectFiltered(): void {
   for (const s of visibleScenes.value)
     for (const x of props.caseMap[s.id] || [])
-      if (caseHit(s.id, x)) sel.add(`${s.id}.${x[0]}`);
+      if (caseHit(s, x)) sel.add(`${s.id}.${x[0]}`);
 }
 function clearFiltered(): void {
   for (const s of visibleScenes.value)
     for (const x of props.caseMap[s.id] || [])
-      if (caseHit(s.id, x)) sel.delete(`${s.id}.${x[0]}`);
+      if (caseHit(s, x)) sel.delete(`${s.id}.${x[0]}`);
 }
 
 /** 对外选择摘要 + 计数（对齐 v1 统计行：全选场景 / 散选用例 / 合计） */
@@ -188,7 +217,7 @@ watch(
       </span>
     </div>
     <div class="picker-bar">
-      <input v-model="kw" class="in" placeholder="搜索场景 / 用例 id、说明…" />
+      <FilterSearchBox v-model:kw="kw" v-model:vals="vals" :fields="FIELDS" kw-ph="搜索场景 / 用例 id、说明…" />
       <button class="btn sm" type="button" @click="selectFiltered">勾选命中</button>
       <button class="btn sm" type="button" @click="clearFiltered">移除命中</button>
       <span v-if="searching" class="pginfo">命中 {{ visibleScenes.length }} 场景</span>
@@ -210,7 +239,7 @@ watch(
           </span>
         </div>
         <div
-          v-for="x in (caseMap[s.id] || []).filter((c) => caseHit(s.id, c))"
+          v-for="x in (caseMap[s.id] || []).filter((c) => caseHit(s, c))"
           :key="`${s.id}.${x[0]}`"
           v-show="isOpen(s.id)"
           class="ds-row sub"

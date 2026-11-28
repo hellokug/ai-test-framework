@@ -6,6 +6,8 @@ import { reactive, ref } from "vue";
 import * as P from "../api/perf";
 import { live } from "../api/client";
 import { toast } from "../stores/toast";
+import DrawerShell from "./DrawerShell.vue";
+import FormSection from "./FormSection.vue";
 
 const emit = defineEmits<{ close: []; saved: [] }>();
 
@@ -98,16 +100,9 @@ async function generate(): Promise<void> {
 </script>
 
 <template>
-  <div>
-    <div class="scrim" @click="$emit('close')"></div>
-    <aside class="drawer drawer-lg">
-      <div class="d-head">
-        <div class="row"><h2>生成场景数据集</h2><div class="op" @click="$emit('close')">✕</div></div>
-        <div class="crumb">语料池 + 长度分桶采样 + 前缀共享（模拟 RAG KV 命中）· 同 seed 逐字节可复现 · 产物两引擎共用</div>
-      </div>
+  <DrawerShell title="生成场景数据集" size="lg" crumb="语料池 + 长度分桶采样 + 前缀共享（模拟 RAG KV 命中）· 同 seed 逐字节可复现 · 产物两引擎共用" @close="$emit('close')">
       <div class="d-body">
-        <div class="form-sec">
-          <div class="sec-head"><span class="sec-num">1</span><b>生成参数</b></div>
+        <FormSection num="1" title="生成参数">
           <div class="p-row">
             <span class="p-label">场景名</span>
             <input v-model="form.name" class="in mono stretch" placeholder="如 chat_prompts_200（缺省按语料池命名）" />
@@ -144,19 +139,17 @@ async function generate(): Promise<void> {
           <div class="hint" style="font-size: 11.5px; color: var(--tx3); margin-top: 8px">
             前缀共享 0 = 零命中（synthetic 语义）· 1 = 同前缀全命中（RAG/Agent 场景）；输出定长走 vLLM min_tokens+ignore_eos，一般端点退化为区间
           </div>
-        </div>
-        <div v-if="validateOut" class="form-sec">
-          <div class="sec-head"><span class="sec-num">2</span><b>校验结果</b><small>{{ validateOut.ok ? "通过（将固化的 spec）" : "失败" }}</small></div>
+        </FormSection>
+        <FormSection v-if="validateOut" num="2" title="校验结果" :sub='validateOut.ok ? "通过（将固化的 spec）" : "失败"'>
           <pre class="dump" style="max-height: 240px; overflow: auto; color: var(--tx)">{{ validateOut.text }}</pre>
-        </div>
+        </FormSection>
       </div>
       <div class="d-foot">
         <button class="btn" :disabled="busy" @click="$emit('close')">取消</button>
         <button class="btn" :disabled="busy" @click="validate">校验（干跑）</button>
         <button class="btn primary" :disabled="busy" @click="generate">生成并落盘</button>
       </div>
-    </aside>
-  </div>
+  </DrawerShell>
 </template>
 
 <style scoped>

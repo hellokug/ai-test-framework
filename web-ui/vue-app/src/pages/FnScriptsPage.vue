@@ -13,6 +13,10 @@ import type { Scenario, ScriptMeta } from "../types";
 import ScriptFormDrawer from "../components/ScriptFormDrawer.vue";
 import ScriptImportDrawer from "../components/ScriptImportDrawer.vue";
 import TaskFormDrawer from "../components/TaskFormDrawer.vue";
+import FilterSearchBox from "../components/FilterSearchBox.vue";
+import { hit } from "../utils/search";
+import type { FilterField } from "../utils/search";
+import PageHead from "../components/PageHead.vue";
 
 const scripts = ref<ScriptMeta[]>([]);
 const scenarios = ref<Scenario[]>([]);
@@ -22,6 +26,13 @@ const fScen = ref("");
 const fType = ref("");
 const fSrc = ref("");
 const fKw = ref("");
+const fVals = ref<Record<string, string>>({});
+/** 搜索框筛选项：脚本名 / ID / 场景 */
+const FIELDS: FilterField[] = [
+  { key: "name", label: "脚本名", ph: "脚本名包含…" },
+  { key: "id", label: "ID", ph: "ID 包含…" },
+  { key: "scenario", label: "场景", ph: "场景包含…" },
+];
 
 const scriptEdit = ref<string | null>(null);
 const showNew = ref(false);
@@ -69,13 +80,15 @@ function srcOf(s: ScriptMeta): string {
 }
 
 const filtered = computed(() => {
-  const k = fKw.value.trim().toLowerCase();
   return scripts.value.filter(
     (s) =>
       (!fScen.value || s.scenario === fScen.value) &&
       (!fType.value || typeOf(s) === fType.value) &&
       (!fSrc.value || (s.source || "manual") === fSrc.value) &&
-      (!k || `${s.name || ""} ${s.id} ${s.scenario}`.toLowerCase().includes(k)),
+      hit(fVals.value.name, s.name) &&
+      hit(fVals.value.id, s.id) &&
+      hit(fVals.value.scenario, s.scenario) &&
+      hit(fKw.value, s.name, s.id, s.scenario),
   );
 });
 
@@ -109,17 +122,11 @@ function targetedRun(s: ScriptMeta): void {
 
 <template>
   <div class="wrap">
-    <header class="phead">
-      <div>
-        <h1>脚本库</h1>
-        <div class="crumb">1 脚本 = 1 jsonl 文件 · N 行 = 变体 · 保存时过 harness.Case 真实校验</div>
-      </div>
-      <div class="phead-r">
-        <button class="btn" :disabled="loading" @click="load">↻ 刷新</button>
+    <PageHead title="脚本库" crumb="1 脚本 = 1 jsonl 文件 · N 行 = 变体 · 保存时过 harness.Case 真实校验">
+      <template #right><button class="btn" :disabled="loading" @click="load">↻ 刷新</button>
         <button class="btn" @click="needLive() && (importDrawer = true)">从数据集导入</button>
-        <button class="btn primary" @click="needLive() && (showNew = true)">＋ 新建脚本</button>
-      </div>
-    </header>
+        <button class="btn primary" @click="needLive() && (showNew = true)">＋ 新建脚本</button></template>
+    </PageHead>
     <section class="card">
       <div class="toolbar">
         <select v-model="fScen" class="in" style="width: auto; min-width: 150px">
@@ -134,7 +141,7 @@ function targetedRun(s: ScriptMeta): void {
           <option value="">全部来源</option>
           <option v-for="s in srcs" :key="s" :value="s">{{ s === "import" ? "数据集导入" : "手工创建" }}</option>
         </select>
-        <input v-model="fKw" class="in" placeholder="按脚本名 / id / 场景过滤…" style="width: 240px" />
+        <FilterSearchBox v-model:kw="fKw" v-model:vals="fVals" :fields="FIELDS" kw-ph="按脚本名 / id / 场景过滤…" />
         <span class="gap"></span>
         <span class="pginfo">{{ live ? `真实后端 · 命中 ${filtered.length} 个脚本` : `mock 演示 · ${filtered.length} 个脚本` }}</span>
       </div>

@@ -27,6 +27,7 @@ import DetailTabs from "../components/DetailTabs.vue";
 import RunLogsPanel from "../components/RunLogsPanel.vue";
 import RequestTracePanel from "../components/RequestTracePanel.vue";
 import ColSettings from "../components/ColSettings.vue";
+import PageHead from "../components/PageHead.vue";
 
 type TabKey = "stats" | "detail" | "trace" | "logs" | "record";
 const TABS: { key: TabKey; label: string }[] = [
@@ -615,28 +616,25 @@ const PCT_HEADS = ["avg", "p50", "p90", "p95", "p99", "max"];
 <template>
   <div class="wrap">
     <template v-if="loading && !task">
-      <header class="phead"><div><h1>加载中…</h1></div></header>
+      <PageHead title="加载中…" />
       <section class="card"><div class="empty">正在加载任务详情…</div></section>
     </template>
     <template v-else-if="loadError">
-      <header class="phead"><div><h1>加载失败</h1></div><div class="phead-r"><button class="btn" @click="router.push('/perf/runs')">← 任务列表</button></div></header>
+      <PageHead title="加载失败">
+        <template #right><button class="btn" @click="router.push('/perf/runs')">← 任务列表</button></template>
+      </PageHead>
       <section class="card"><div class="empty">{{ loadError }}</div></section>
     </template>
     <template v-else-if="task">
-      <header class="phead">
-        <div>
-          <h1 class="dh">{{ task.name || "(未命名)" }} <StatusLamp :status="task.status" /></h1>
-          <div class="crumb">
-            #{{ task.id.slice(0, 8) }} · engine={{ task.spec?.engine || "—" }} · {{ modeLabel }}
+      <PageHead h1-class="dh">
+        <template #title>{{ task.name || "(未命名)" }} <StatusLamp :status="task.status" /></template>
+        <template #crumb>#{{ task.id.slice(0, 8) }} · engine={{ task.spec?.engine || "—" }} · {{ modeLabel }}
             · {{ task.spec?.target?.profile || task.spec?.target?.model || "—" }}
             <template v-if="runId"> · run #{{ String(runId).slice(0, 8) }}</template>
             <template v-if="ts?.partial"> · 运行中实时曲线</template>
             · {{ shortTime(task.started_at) || "未开始" }}
-            <template v-if="rounds.length"> · 第 {{ (rounds.findIndex((r) => String(r.run_id) === String(runId)) + 1) || rounds.length }} / {{ rounds.length }} 轮</template>
-          </div>
-        </div>
-        <div class="phead-r">
-          <template v-if="running">
+            <template v-if="rounds.length"> · 第 {{ (rounds.findIndex((r) => String(r.run_id) === String(runId)) + 1) || rounds.length }} / {{ rounds.length }} 轮</template></template>
+        <template #right><template v-if="running">
             <button class="btn danger" @click="stopTask('graceful')">立即停止</button>
             <button class="btn danger" @click="stopTask('force')">强制停止</button>
           </template>
@@ -644,9 +642,8 @@ const PCT_HEADS = ["avg", "p50", "p90", "p95", "p99", "max"];
           <button v-if="!running" class="btn" @click="drawer = { mode: 'edit' }">编辑</button>
           <button class="btn" @click="drawer = { mode: 'copy' }">复制</button>
           <button class="btn" @click="fetchDetail">刷新</button>
-          <button class="btn" @click="router.push('/perf/runs')">← 任务列表</button>
-        </div>
-      </header>
+          <button class="btn" @click="router.push('/perf/runs')">← 任务列表</button></template>
+      </PageHead>
 
       <section v-if="runError" class="card" style="border-color: color-mix(in srgb, var(--bad) 40%, transparent)">
         <div class="card-head"><h3 style="color: var(--bad)">执行错误</h3><span class="sub">run 级失败（任务层 succeeded 仅表示子进程跑完）</span></div>

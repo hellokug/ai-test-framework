@@ -4,6 +4,8 @@
  * 后端 /chaos/* 端点真接线为后续任务（owner 2026-11-20 确认照 v1 mock 对齐）。 */
 import { ref } from "vue";
 import { toast } from "../stores/toast";
+import PageHead from "../components/PageHead.vue";
+import FormSection from "../components/FormSection.vue";
 
 const form = ref({
   target: "node-gpu-01 / vllm-server",
@@ -29,16 +31,10 @@ function launch(): void {
 
 <template>
   <div class="wrap">
-    <header class="phead">
-      <div>
-        <h1>故障观测</h1>
-        <div class="crumb">mock 演示页（对齐 v1 静态稿口径）· 注入 → 探针打点 → RTO 判定 · /chaos/* 真接线为后续任务</div>
-      </div>
-    </header>
+    <PageHead title="故障观测" crumb="mock 演示页（对齐 v1 静态稿口径）· 注入 → 探针打点 → RTO 判定 · /chaos/* 真接线为后续任务" />
     <div class="grid2" style="align-items: start">
       <section class="card" style="margin-bottom: 0">
-        <div class="form-sec" style="margin-bottom: 0">
-          <div class="sec-head"><span class="sec-num">1</span><b>实验对象</b></div>
+        <FormSection style="margin-bottom: 0" :num="1" title="实验对象">
           <div class="p-row">
             <span class="p-label">目标</span>
             <input v-model="form.target" class="in mono" style="max-width: 340px" />
@@ -68,7 +64,7 @@ function launch(): void {
             <button class="btn primary" @click="launch">发起观测</button>
             <button class="btn" @click="toast('保存为场景（mock：本地清单）')">保存为场景</button>
           </div>
-        </div>
+        </FormSection>
       </section>
       <section class="card" style="margin-bottom: 0">
         <div class="card-head"><h3>观测结果</h3><span class="sub">{{ launched ? "实验完成（演示数据）" : "未发起" }}</span></div>

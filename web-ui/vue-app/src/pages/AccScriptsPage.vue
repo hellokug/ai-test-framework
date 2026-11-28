@@ -12,6 +12,9 @@ import { toast } from "../stores/toast";
 import type { AccScriptDetail, AccScriptMeta, Scenario, TaskSpec } from "../types";
 import { shortTime } from "../utils/format";
 import AccFormDrawer from "../components/AccFormDrawer.vue";
+import DrawerShell from "../components/DrawerShell.vue";
+import FormSection from "../components/FormSection.vue";
+import PageHead from "../components/PageHead.vue";
 
 const route = useRoute();
 const scripts = ref<AccScriptMeta[]>([]);
@@ -121,16 +124,10 @@ async function saveScript(): Promise<void> {
 
 <template>
   <div class="wrap">
-    <header class="phead">
-      <div>
-        <h1>脚本库</h1>
-        <div class="crumb">精度脚本 = suite 配置沉淀（spec 整体复用；运行参数不沉淀）· 保存经 resolve_suite 真实校验</div>
-      </div>
-      <div class="phead-r">
-        <button class="btn" :disabled="loading" @click="load">↻ 刷新</button>
-        <button class="btn primary" @click="needLive() && (saveOpen = true)">＋ 保存脚本</button>
-      </div>
-    </header>
+    <PageHead title="脚本库" crumb="精度脚本 = suite 配置沉淀（spec 整体复用；运行参数不沉淀）· 保存经 resolve_suite 真实校验">
+      <template #right><button class="btn" :disabled="loading" @click="load">↻ 刷新</button>
+        <button class="btn primary" @click="needLive() && (saveOpen = true)">＋ 保存脚本</button></template>
+    </PageHead>
     <section class="card">
       <div class="toolbar">
         <select v-model="fScen" class="in" style="width: auto; min-width: 170px">
@@ -172,13 +169,9 @@ async function saveScript(): Promise<void> {
 
   <AccFormDrawer v-if="runDrawer" mode="new" :task="null" :preset-script-id="runDrawer" @close="runDrawer = null" />
 
-  <div v-if="viewScript">
-    <div class="scrim" @click="viewScript = null"></div>
-    <aside class="drawer drawer-lg">
-      <div class="d-head">
-        <div class="row"><h2>脚本 · {{ viewScript.name || viewScript.id }}</h2><div class="op" @click="viewScript = null">✕</div></div>
-        <div class="crumb">{{ viewScript.id }} · 场景 {{ viewScript.scenario }} · spec = suite raw</div>
-      </div>
+  <DrawerShell v-if="viewScript" size="lg" @close="viewScript = null">
+    <template #title>脚本 · {{ viewScript.name || viewScript.id }}</template>
+    <template #crumb>{{ viewScript.id }} · 场景 {{ viewScript.scenario }} · spec = suite raw</template>
       <div class="d-body">
         <div class="d-sec">
           <h3>spec（JSON）</h3>
@@ -192,18 +185,11 @@ async function saveScript(): Promise<void> {
           @click="runDrawer = viewScript!.id; viewScript = null"
         >发起评测 →</button>
       </div>
-    </aside>
-  </div>
+  </DrawerShell>
 
-  <div v-if="saveOpen">
-    <div class="scrim" @click="saveOpen = false"></div>
-    <aside class="drawer">
-      <div class="d-head">
-        <div class="row"><h2>保存脚本</h2><div class="op" @click="saveOpen = false">✕</div></div>
-        <div class="crumb">suite 配置沉淀为资产 · 场景必选 · spec 经 resolve_suite 真实校验</div>
-      </div>
+  <DrawerShell v-if="saveOpen" title="保存脚本" crumb="suite 配置沉淀为资产 · 场景必选 · spec 经 resolve_suite 真实校验" @close="saveOpen = false">
       <div class="d-body">
-        <div class="form-sec">
+        <FormSection>
           <div class="p-row">
             <span class="p-label">归属场景<i class="req">*</i></span>
             <select v-model="saveForm.scenario" class="in" style="max-width: 380px">
@@ -223,12 +209,11 @@ async function saveScript(): Promise<void> {
             <span class="p-label">spec JSON<i class="req">*</i></span>
             <textarea v-model="saveForm.specJson" class="in" rows="12" spellcheck="false" placeholder='{"module":"accuracy","engine":"evalscope","target":{...},"tools":{"datasets":["ceval"],"limit_per_subset":5}}' />
           </div>
-        </div>
+        </FormSection>
       </div>
       <div class="d-foot">
         <button class="btn" :disabled="busy" @click="saveOpen = false">取消</button>
         <button class="btn primary" :disabled="busy" @click="saveScript">保存（真实校验）</button>
       </div>
-    </aside>
-  </div>
+  </DrawerShell>
 </template>

@@ -1,15 +1,11 @@
 <script setup lang="ts">
+import PageHead from "../components/PageHead.vue";
 defineProps<{ label: string }>();
 </script>
 
 <template>
   <div class="wrap">
-    <header class="phead">
-      <div>
-        <h1>{{ label }}</h1>
-        <div class="crumb">对齐中 · 本页在 v1 静态稿已有实现，按 roadmap 分阶段迁入 Vue 版</div>
-      </div>
-    </header>
+    <PageHead :title="label" crumb="对齐中 · 本页在 v1 静态稿已有实现，按 roadmap 分阶段迁入 Vue 版" />
     <section class="card ph-card">
       <div class="ph-mark">⧗</div>
       <b>{{ label }} · 待对齐</b>

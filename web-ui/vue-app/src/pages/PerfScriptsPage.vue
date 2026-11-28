@@ -10,6 +10,10 @@ import { toast } from "../stores/toast";
 import { shortTime } from "../utils/format";
 import type { PerfScript } from "../types";
 import PerfFormDrawer from "../components/PerfFormDrawer.vue";
+import FilterSearchBox from "../components/FilterSearchBox.vue";
+import { hit } from "../utils/search";
+import type { FilterField } from "../utils/search";
+import PageHead from "../components/PageHead.vue";
 
 type PerfSec = Record<string, unknown>;
 
@@ -19,6 +23,12 @@ const loading = ref(true);
 const fEngine = ref("");
 const fMode = ref("");
 const fKw = ref("");
+const fVals = ref<Record<string, string>>({});
+/** 搜索框筛选项：脚本名 / ID */
+const FIELDS: FilterField[] = [
+  { key: "name", label: "脚本名", ph: "脚本名包含…" },
+  { key: "id", label: "ID", ph: "ID 包含…" },
+];
 
 /** 抽屉描述：target=script 新建/复制/编辑快照；target=task（mode=new + task=脚本）
  * 发起压测（抽屉 prefill 按 spec 打底） */
@@ -49,13 +59,14 @@ onMounted(async () => {
 });
 
 const filtered = computed(() => {
-  const k = fKw.value.trim().toLowerCase();
   return scripts.value.filter((s) => {
     const perf = perfOf(s);
     return (
       (!fEngine.value || s.spec?.engine === fEngine.value) &&
       (!fMode.value || perf.mode === fMode.value) &&
-      (!k || `${s.name} ${s.id}`.toLowerCase().includes(k))
+      hit(fVals.value.name, s.name) &&
+      hit(fVals.value.id, s.id) &&
+      hit(fKw.value, s.name, s.id)
     );
   });
 });
@@ -143,16 +154,10 @@ async function delScript(s: PerfScript): Promise<void> {
 
 <template>
   <div class="wrap">
-    <header class="phead">
-      <div>
-        <h1>脚本库</h1>
-        <div class="crumb">1 脚本 = 1 份压测编排 spec 快照 · 保存过引擎校验 · 发起压测 / 复制 / 编辑 / 删除</div>
-      </div>
-      <div class="phead-r">
-        <button class="btn" :disabled="loading" @click="load">↻ 刷新</button>
-        <button class="btn primary" @click="needLive() && (drawer = { mode: 'new', target: 'script', task: null })">＋ 新建脚本</button>
-      </div>
-    </header>
+    <PageHead title="脚本库" crumb="1 脚本 = 1 份压测编排 spec 快照 · 保存过引擎校验 · 发起压测 / 复制 / 编辑 / 删除">
+      <template #right><button class="btn" :disabled="loading" @click="load">↻ 刷新</button>
+        <button class="btn primary" @click="needLive() && (drawer = { mode: 'new', target: 'script', task: null })">＋ 新建脚本</button></template>
+    </PageHead>
     <section class="card">
       <div class="toolbar">
         <select v-model="fEngine" class="in" style="width: auto; min-width: 150px">
@@ -164,7 +169,7 @@ async function delScript(s: PerfScript): Promise<void> {
           <option value="">全部模式</option>
           <option v-for="(label, key) in MODE_LABEL" :key="key" :value="key">{{ label }}</option>
         </select>
-        <input v-model="fKw" class="in" placeholder="按脚本名 / id 过滤…" style="width: 220px" />
+        <FilterSearchBox v-model:kw="fKw" v-model:vals="fVals" :fields="FIELDS" kw-ph="按脚本名 / id 过滤…" />
         <span class="gap"></span>
         <span class="pginfo">{{ live ? `真实后端 · 命中 ${filtered.length} 个脚本` : "mock 演示 · 脚本库需 live 模式（后端启动后可用）" }}</span>
       </div>

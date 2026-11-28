@@ -6,6 +6,9 @@ import { ensureLive, live } from "../api/client";
 import * as C from "../api/common";
 import { toast } from "../stores/toast";
 import type { CommonModel, DbModel, SecretEntry } from "../types";
+import DrawerShell from "../components/DrawerShell.vue";
+import FormSection from "../components/FormSection.vue";
+import PageHead from "../components/PageHead.vue";
 
 const models = ref<DbModel[]>([]);
 const commons = ref<CommonModel[]>([]);
@@ -130,15 +133,10 @@ async function delModel(m: DbModel): Promise<void> {
 
 <template>
   <div class="wrap">
-    <header class="phead">
-      <div>
-        <h1>模型管理</h1>
-      </div>
-      <div class="phead-r">
-        <button class="btn" :disabled="loading" @click="load">↻ 刷新</button>
-        <button class="btn primary" @click="needLive() && openDrawer(null)">＋ 注册模型</button>
-      </div>
-    </header>
+    <PageHead title="模型管理">
+      <template #right><button class="btn" :disabled="loading" @click="load">↻ 刷新</button>
+        <button class="btn primary" @click="needLive() && openDrawer(null)">＋ 注册模型</button></template>
+    </PageHead>
     <section class="card">
       <table>
         <thead>
@@ -173,15 +171,9 @@ async function delModel(m: DbModel): Promise<void> {
     </section>
   </div>
 
-  <div v-if="drawer">
-    <div class="scrim" @click="drawer = null"></div>
-    <aside class="drawer">
-      <div class="d-head">
-        <div class="row"><h2>{{ drawer.edit ? `编辑模型 · ${drawer.edit.name}` : "注册模型" }}</h2><div class="op" @click="drawer = null">✕</div></div>
-        <div class="crumb">openai_compatible 网关别名 · 任务抽屉「注册」来源即此处</div>
-      </div>
+  <DrawerShell v-if="drawer" :title='drawer.edit ? `编辑模型 · ${drawer.edit.name}` : "注册模型"' crumb="openai_compatible 网关别名 · 任务抽屉「注册」来源即此处" @close="drawer = null">
       <div class="d-body">
-        <div class="form-sec">
+        <FormSection>
           <div class="p-row">
             <span class="p-label">网关别名<i class="req">*</i></span>
             <input v-model="form.name" class="in" placeholder="如 内网网关A（任务下拉显示名）" style="max-width: 380px" />
@@ -207,12 +199,11 @@ async function delModel(m: DbModel): Promise<void> {
               <input v-if="form.keySel === '__archive__'" v-model="form.keyValue" class="in" type="password" placeholder="粘贴密钥明文（服务端写密钥库后不再回显）" style="max-width: 380px; margin-top: 8px" />
             </div>
           </div>
-        </div>
+        </FormSection>
       </div>
       <div class="d-foot">
         <button class="btn" :disabled="busy" @click="drawer = null">取消</button>
         <button class="btn primary" :disabled="busy" @click="submit">{{ drawer.edit ? "保存修改" : "注册" }}</button>
       </div>
-    </aside>
-  </div>
+  </DrawerShell>
 </template>

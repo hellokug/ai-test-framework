@@ -3,6 +3,9 @@
  * 多选抽屉（串行/并行）。 */
 import { ref } from "vue";
 import { toast } from "../stores/toast";
+import DrawerShell from "../components/DrawerShell.vue";
+import FormSection from "../components/FormSection.vue";
+import PageHead from "../components/PageHead.vue";
 
 const scenes = ref([
   { id: "sc-net-latency", name: "网络延迟 +200ms", target: "node-gpu-01", weapons: 1, runs: 12 },
@@ -29,13 +32,9 @@ function launch(): void {
 
 <template>
   <div class="wrap">
-    <header class="phead">
-      <div>
-        <h1>故障场景库</h1>
-        <div class="crumb">mock 演示页（对齐 v1 静态稿口径）· 观测页「保存为场景」沉淀于此</div>
-      </div>
-      <div class="phead-r"><button class="btn primary" @click="drawer = true">发起实验</button></div>
-    </header>
+    <PageHead title="故障场景库" crumb="mock 演示页（对齐 v1 静态稿口径）· 观测页「保存为场景」沉淀于此">
+      <template #right><button class="btn primary" @click="drawer = true">发起实验</button></template>
+    </PageHead>
     <section class="card">
       <table>
         <thead><tr><th>场景</th><th>目标</th><th>武器数</th><th>累计实验</th><th style="text-align: right">操作</th></tr></thead>
@@ -55,15 +54,9 @@ function launch(): void {
     </section>
   </div>
 
-  <div v-if="drawer">
-    <div class="scrim" @click="drawer = false"></div>
-    <aside class="drawer">
-      <div class="d-head">
-        <div class="row"><h2>发起实验</h2><div class="op" @click="drawer = false">✕</div></div>
-        <div class="crumb">多选场景 · 串行（逐个收口）或并行（同时注入，注意爆炸半径）</div>
-      </div>
+  <DrawerShell v-if="drawer" title="发起实验" crumb="多选场景 · 串行（逐个收口）或并行（同时注入，注意爆炸半径）" @close="drawer = false">
       <div class="d-body">
-        <div class="form-sec">
+        <FormSection>
           <div class="chips-edit" style="margin-bottom: 10px">
             <span class="chip" :class="{ on: mode === 'serial' }" style="cursor: pointer" @click="mode = 'serial'">串行</span>
             <span class="chip" :class="{ on: mode === 'parallel' }" style="cursor: pointer" @click="mode = 'parallel'">并行</span>
@@ -73,12 +66,11 @@ function launch(): void {
             <span class="ds-name">{{ s.name }}</span>
             <span class="ds-meta mono">{{ s.id }}</span>
           </div>
-        </div>
+        </FormSection>
       </div>
       <div class="d-foot">
         <button class="btn" @click="drawer = false">取消</button>
         <button class="btn primary" @click="launch">发起（mock）</button>
       </div>
-    </aside>
-  </div>
+  </DrawerShell>
 </template>

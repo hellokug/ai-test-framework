@@ -2,6 +2,7 @@
 /** 可靠性实验详情（对齐 v1 reliability3 detail 页，纯 mock 演示）：
  * RTO 统计 + 事件时间线 + 探针摘要 + 配置快照。 */
 import { useRoute, useRouter } from "vue-router";
+import PageHead from "../components/PageHead.vue";
 
 const route = useRoute();
 const router = useRouter();
@@ -18,13 +19,10 @@ const events = [
 
 <template>
   <div class="wrap">
-    <header class="phead">
-      <div>
-        <h1>实验详情 · {{ id }}</h1>
-        <div class="crumb">mock 演示页 · RTO = last_fail → 恢复后首个 pass（±探针间隔）</div>
-      </div>
-      <div class="phead-r"><button class="btn" @click="router.push('/reliability/runs')">← 任务列表</button></div>
-    </header>
+    <PageHead crumb="mock 演示页 · RTO = last_fail → 恢复后首个 pass（±探针间隔）">
+      <template #title>实验详情 · {{ id }}</template>
+      <template #right><button class="btn" @click="router.push('/reliability/runs')">← 任务列表</button></template>
+    </PageHead>
     <section class="stats">
       <div class="stat s-ac"><div class="lab">RTO</div><div class="val num">31s</div><div class="foot"><span>恢复时间目标（mock）</span></div></div>
       <div class="stat s-bad"><div class="lab">失败探针</div><div class="val num">7</div><div class="foot"><span>注入窗口内</span></div></div>

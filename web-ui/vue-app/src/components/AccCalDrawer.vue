@@ -8,6 +8,8 @@ import * as A from "../api/accuracy";
 import { mockRubrics } from "../data/mock";
 import { toast } from "../stores/toast";
 import type { ModelSource, Rubric, Task, TaskSpec } from "../types";
+import DrawerShell from "./DrawerShell.vue";
+import FormSection from "./FormSection.vue";
 
 const props = defineProps<{
   /** 编辑/复制态：原任务（spec.engine=judge_calibration）；null = 新建 */
@@ -149,19 +151,9 @@ async function submit(): Promise<void> {
 </script>
 
 <template>
-  <div>
-    <div class="scrim" @click="$emit('close')"></div>
-    <aside class="drawer">
-      <div class="d-head">
-        <div class="row">
-          <h2>{{ isEdit ? (mode === "copy" ? "复制校准任务（草稿）" : "编辑判官校准") : "判官校准" }}</h2>
-          <div class="op" @click="$emit('close')">✕</div>
-        </div>
-        <div class="crumb">校准对象 = 判官 + 这版 rubric · κ ≥0.6 才建议出正式精度报告</div>
-      </div>
+  <DrawerShell :title='isEdit ? (mode === "copy" ? "复制校准任务（草稿）" : "编辑判官校准") : "判官校准"' crumb="校准对象 = 判官 + 这版 rubric · κ ≥0.6 才建议出正式精度报告" @close="$emit('close')">
       <div class="d-body">
-        <div class="form-sec">
-          <div class="sec-head"><span class="sec-num">1</span><b>校准配置</b></div>
+        <FormSection num="1" title="校准配置">
           <div class="p-row">
             <span class="p-label">校准数据集<i class="req">*</i></span>
             <select v-model="form.dataset" class="in" style="max-width: 380px">
@@ -210,12 +202,11 @@ async function submit(): Promise<void> {
             <span class="p-label">任务名称</span>
             <input v-model="form.name" class="in" placeholder="留空自动生成（判官校准·rubric·数据集·时刻）" style="max-width: 380px" />
           </div>
-        </div>
+        </FormSection>
       </div>
       <div class="d-foot">
         <button class="btn" :disabled="busy" @click="$emit('close')">取消</button>
         <button class="btn primary" :disabled="busy" @click="submit">创建并执行</button>
       </div>
-    </aside>
-  </div>
+  </DrawerShell>
 </template>

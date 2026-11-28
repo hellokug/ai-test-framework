@@ -8,6 +8,7 @@ import { mockTools } from "../data/mock";
 import { toast } from "../stores/toast";
 import type { ToolEntry } from "../types";
 import ToolFormDrawer from "../components/ToolFormDrawer.vue";
+import PageHead from "../components/PageHead.vue";
 
 const tools = ref<ToolEntry[]>([]);
 const loading = ref(true);
@@ -77,16 +78,10 @@ function paramsOf(t: ToolEntry): string {
 
 <template>
   <div class="wrap">
-    <header class="phead">
-      <div>
-        <h1>工具库</h1>
-        <div class="crumb">OpenAI tools 条目 · 脚本行 request.tools 写名字即引用 · 保存时校验、执行时展开完整定义</div>
-      </div>
-      <div class="phead-r">
-        <button class="btn" :disabled="loading" @click="load">↻ 刷新</button>
-        <button class="btn primary" @click="needLive() && (drawer = null)">＋ 新建工具</button>
-      </div>
-    </header>
+    <PageHead title="工具库" crumb="OpenAI tools 条目 · 脚本行 request.tools 写名字即引用 · 保存时校验、执行时展开完整定义">
+      <template #right><button class="btn" :disabled="loading" @click="load">↻ 刷新</button>
+        <button class="btn primary" @click="needLive() && (drawer = null)">＋ 新建工具</button></template>
+    </PageHead>
     <section class="card">
       <table>
         <thead>

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /** 可靠性任务列表（对齐 v1 reliability3 history 页，纯 mock 演示）。 */
 import { useRouter } from "vue-router";
+import PageHead from "../components/PageHead.vue";
 
 const router = useRouter();
 const rows = [
@@ -12,12 +13,7 @@ const rows = [
 
 <template>
   <div class="wrap">
-    <header class="phead">
-      <div>
-        <h1>任务列表</h1>
-        <div class="crumb">mock 演示页（对齐 v1 静态稿口径）· 行点击进实验详情</div>
-      </div>
-    </header>
+    <PageHead title="任务列表" crumb="mock 演示页（对齐 v1 静态稿口径）· 行点击进实验详情" />
     <section class="card">
       <table>
         <thead><tr><th>实验</th><th>注入武器</th><th>RTO</th><th>状态</th><th>时间</th></tr></thead>

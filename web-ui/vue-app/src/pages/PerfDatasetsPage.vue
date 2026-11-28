@@ -11,6 +11,7 @@ import type { PerfDataset } from "../types";
 import { shortTime } from "../utils/format";
 import PerfGenDrawer from "../components/PerfGenDrawer.vue";
 import PerfFormDrawer from "../components/PerfFormDrawer.vue";
+import PageHead from "../components/PageHead.vue";
 
 const items = ref<PerfDataset[]>([]);
 const loading = ref(true);
@@ -52,17 +53,11 @@ function statsText(d: PerfDataset): string {
 
 <template>
   <div class="wrap">
-    <header class="phead">
-      <div>
-        <h1>性能数据集</h1>
-        <div class="crumb">长度分布 + 前缀共享率 + 到达间隔的负载特征 · 同 seed 逐字节可复现 · 两引擎共用</div>
-      </div>
-      <div class="phead-r">
-        <button class="btn" :disabled="loading" @click="load">↻ 刷新</button>
+    <PageHead title="性能数据集" crumb="长度分布 + 前缀共享率 + 到达间隔的负载特征 · 同 seed 逐字节可复现 · 两引擎共用">
+      <template #right><button class="btn" :disabled="loading" @click="load">↻ 刷新</button>
         <button class="btn" @click="live ? (taskDrawer = {}) : toast('该操作需 live 模式（后端启动后）可用', true)">＋ 新建压测</button>
-        <button class="btn primary" @click="live ? (genOpen = true) : toast('该操作需 live 模式（后端启动后）可用', true)">生成场景数据集</button>
-      </div>
-    </header>
+        <button class="btn primary" @click="live ? (genOpen = true) : toast('该操作需 live 模式（后端启动后）可用', true)">生成场景数据集</button></template>
+    </PageHead>
     <section class="card">
       <table>
         <thead><tr><th>场景</th><th>来源</th><th>版本</th><th>stats</th><th>产物</th><th>生成时间</th><th style="text-align: right">操作</th></tr></thead>

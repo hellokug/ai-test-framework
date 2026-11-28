@@ -20,6 +20,7 @@ import ColSettings from "../components/ColSettings.vue";
 import PerfTaskTable from "../components/PerfTaskTable.vue";
 import PaginationBar from "../components/PaginationBar.vue";
 import PerfFormDrawer from "../components/PerfFormDrawer.vue";
+import PageHead from "../components/PageHead.vue";
 
 const router = useRouter();
 const tasks = ref<Task[]>([]);
@@ -160,16 +161,10 @@ function openDetail(t: Task): void {
 
 <template>
   <div class="wrap">
-    <header class="phead">
-      <div>
-        <h1>任务列表</h1>
-        <div class="crumb">压测客户端委托引擎（evalscope-perf / locust）· TTFT/TPOT/ITL/吞吐分档 · 终态出时序图</div>
-      </div>
-      <div class="phead-r">
-        <button class="btn" :disabled="loading" @click="load">↻ 刷新</button>
-        <button class="btn primary" @click="drawer = { mode: 'new', task: null }">＋ 新建压测</button>
-      </div>
-    </header>
+    <PageHead title="任务列表" crumb="压测客户端委托引擎（evalscope-perf / locust）· TTFT/TPOT/ITL/吞吐分档 · 终态出时序图">
+      <template #right><button class="btn" :disabled="loading" @click="load">↻ 刷新</button>
+        <button class="btn primary" @click="drawer = { mode: 'new', task: null }">＋ 新建压测</button></template>
+    </PageHead>
     <section class="card">
       <TasksFilterBar
         v-model:status="status"

@@ -3,6 +3,7 @@
  * 评分卡（1-5 档）。后端 /manual-eval/* 真接线为后续任务（对齐 v1 口径：不接）。 */
 import { computed, ref } from "vue";
 import { toast } from "../stores/toast";
+import PageHead from "../components/PageHead.vue";
 
 interface ManualCard {
   id: string;
@@ -31,12 +32,7 @@ function score(c: ManualCard, n: number): void {
 
 <template>
   <div class="wrap">
-    <header class="phead">
-      <div>
-        <h1>人工评测</h1>
-        <div class="crumb">mock 演示页（对齐 v1 静态稿口径）· 后端 /manual-eval/* 端点真接线为后续任务</div>
-      </div>
-    </header>
+    <PageHead title="人工评测" crumb="mock 演示页（对齐 v1 静态稿口径）· 后端 /manual-eval/* 端点真接线为后续任务" />
     <section class="card">
       <div class="toolbar">
         <span class="chip" :class="{ on: tab === 'pending' }" style="cursor: pointer" @click="tab = 'pending'">

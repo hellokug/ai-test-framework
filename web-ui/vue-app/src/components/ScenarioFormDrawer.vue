@@ -4,6 +4,8 @@
  * 组件本身不碰 API——两域 POST 路径不同。 */
 import { onMounted, ref } from "vue";
 import { toast } from "../stores/toast";
+import DrawerShell from "./DrawerShell.vue";
+import FormSection from "./FormSection.vue";
 
 const props = defineProps<{
   domainLabel: string;
@@ -58,16 +60,10 @@ async function submit(): Promise<void> {
 </script>
 
 <template>
-  <div>
-    <div class="scrim" @click="$emit('close')"></div>
-    <aside class="drawer">
-      <div class="d-head">
-        <div class="row"><h2>新建评估场景 · {{ domainLabel }}</h2><div class="op" @click="$emit('close')">✕</div></div>
-        <div class="crumb">场景 = 目录即注册表：创建后即可在其中沉淀脚本（数据行）</div>
-      </div>
+  <DrawerShell crumb="场景 = 目录即注册表：创建后即可在其中沉淀脚本（数据行）" @close="$emit('close')">
+    <template #title>新建评估场景 · {{ domainLabel }}</template>
       <div class="d-body">
-        <div class="form-sec">
-          <div class="sec-head"><span class="sec-num">1</span><b>基础信息</b><small>标识与归属</small></div>
+        <FormSection num="1" title="基础信息" sub="标识与归属">
           <div class="p-row">
             <span class="p-label">场景中文名<i class="req">*</i></span>
             <input v-model="form.display_name" class="in" placeholder="卡片标题 / 场景树 / 大屏维度行名" style="max-width: 380px" />
@@ -99,12 +95,11 @@ async function submit(): Promise<void> {
             <span class="p-label">一句话说明</span>
             <input v-model="form.description" class="in" placeholder="该场景测什么" style="max-width: 380px" />
           </div>
-        </div>
+        </FormSection>
       </div>
       <div class="d-foot">
         <button class="btn" :disabled="busy" @click="$emit('close')">取消</button>
         <button class="btn primary" :disabled="busy" @click="submit">创建场景（真实校验）</button>
       </div>
-    </aside>
-  </div>
+  </DrawerShell>
 </template>

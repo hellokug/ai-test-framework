@@ -1,16 +1,12 @@
 <script setup lang="ts">
+import PageHead from "../components/PageHead.vue";
 /** 执行机页（对齐 v1 common2 agents 页，纯 mock 演示）：节点卡 + 派发历史表。
  * 后端 /agents 拉取式协议真接线为后续任务（对齐 v1 口径：不接）。 */
 </script>
 
 <template>
   <div class="wrap">
-    <header class="phead">
-      <div>
-        <h1>执行机</h1>
-        <div class="crumb">mock 演示页（对齐 v1 静态稿口径）· 后端 /agents 拉取式协议真接线为后续任务</div>
-      </div>
-    </header>
+    <PageHead title="执行机" crumb="mock 演示页（对齐 v1 静态稿口径）· 后端 /agents 拉取式协议真接线为后续任务" />
     <section class="card">
       <div class="scene-grid">
         <div class="scene-card">

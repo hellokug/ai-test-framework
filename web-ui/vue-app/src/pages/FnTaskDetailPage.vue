@@ -29,6 +29,10 @@ import TaskFormDrawer from "../components/TaskFormDrawer.vue";
 import ScriptFormDrawer from "../components/ScriptFormDrawer.vue";
 import DetailTabs from "../components/DetailTabs.vue";
 import RunLogsPanel from "../components/RunLogsPanel.vue";
+import FilterSearchBox from "../components/FilterSearchBox.vue";
+import { hit } from "../utils/search";
+import type { FilterField } from "../utils/search";
+import PageHead from "../components/PageHead.vue";
 
 type TabKey = "summary" | "cases" | "logs" | "record";
 const TABS: { key: TabKey; label: string }[] = [
@@ -54,6 +58,13 @@ const logsCache = new Map<number | string, RunLogs | null>();
 const loading = ref(true);
 const loadError = ref("");
 const caseKw = ref("");
+const caseVals = ref<Record<string, string>>({});
+/** 用例表搜索框筛选项：case id / external_key / 错误摘要 */
+const CASE_FIELDS: FilterField[] = [
+  { key: "id", label: "case id", ph: "case id 包含…" },
+  { key: "key", label: "external_key", ph: "external_key 包含…" },
+  { key: "err", label: "错误摘要", ph: "错误摘要包含…" },
+];
 const drawer = ref<{ mode: "edit" | "copy"; task: Task } | null>(null);
 /** 用例「编辑」直达：定位包含该行的脚本并打开编辑（高亮目标行） */
 const caseEditDrawer = ref<{ scriptId: string; rowId: string } | null>(null);
@@ -250,13 +261,15 @@ const progressPct = computed(() => {
   const total = p?.total ?? run.value?.details?.progress?.total ?? 0;
   return total ? Math.round((done / total) * 100) : null;
 });
-const filteredCases = computed(() => {
-  const k = caseKw.value.trim().toLowerCase();
-  if (!k) return casesView.value;
-  return casesView.value.filter((x) =>
-    `${x.id ?? ""} ${x.external_key ?? ""} ${x.error ?? ""}`.toLowerCase().includes(k),
-  );
-});
+const filteredCases = computed(() =>
+  casesView.value.filter(
+    (x) =>
+      hit(caseVals.value.id, x.id) &&
+      hit(caseVals.value.key, x.external_key) &&
+      hit(caseVals.value.err, x.error) &&
+      hit(caseKw.value, x.id, x.external_key, x.error),
+  ),
+);
 function caseVerdict(x: CaseRecord): "passed" | "failed" | "unknown" {
   if ((x.metrics || []).some((m) => m.passed === true)) return "passed";
   if ((x.metrics || []).some((m) => m.passed === false)) return "failed";
@@ -381,35 +394,27 @@ async function onAction(action: "run" | "stop" | "retry" | "delete" | "edit" | "
 <template>
   <div class="wrap">
     <template v-if="loading && !task">
-      <header class="phead"><div><h1>加载中…</h1><div class="crumb">task {{ taskId }}</div></div></header>
+      <PageHead title="加载中…">
+        <template #crumb>task {{ taskId }}</template>
+      </PageHead>
       <section class="card"><div class="empty">正在加载任务详情…</div></section>
     </template>
     <template v-else-if="loadError">
-      <header class="phead">
-        <div>
-          <h1>{{ shortId(taskId) }} <span class="lamp bad"><i></i>加载失败</span></h1>
-          <div class="crumb">任务详情加载失败</div>
-        </div>
-        <div class="phead-r"><button class="btn" @click="router.push('/functional/runs')">← 任务列表</button></div>
-      </header>
+      <PageHead crumb="任务详情加载失败">
+        <template #title>{{ shortId(taskId) }} <span class="lamp bad"><i></i>加载失败</span></template>
+        <template #right><button class="btn" @click="router.push('/functional/runs')">← 任务列表</button></template>
+      </PageHead>
       <section class="card"><div class="empty">加载失败：{{ loadError }}（后端未启动或网络异常？）</div></section>
     </template>
     <template v-else-if="task">
-      <header class="phead">
-        <div>
-          <h1 class="dh">
-            {{ task.name || "(未命名)" }} <StatusLamp :status="task.status" />
-          </h1>
-          <div class="crumb">
-            #{{ shortId(task.id) }} · engine=pytest · {{ task.spec?.target?.profile || task.spec?.target?.model || "—" }}
+      <PageHead h1-class="dh">
+        <template #title>{{ task.name || "(未命名)" }} <StatusLamp :status="task.status" /></template>
+        <template #crumb>#{{ shortId(task.id) }} · engine=pytest · {{ task.spec?.target?.profile || task.spec?.target?.model || "—" }}
             · 被测版本 {{ task.spec?.version || "未标注" }}
             <template v-if="rounds.length"> · 第 {{ roundSel }} / {{ rounds.length }} 轮</template>
             <template v-if="progressPct !== null"> · 进度 {{ progressPct }}%</template>
-            <template v-if="liveStats"> · 已完成 {{ liveStats.progress.done }} / {{ liveStats.progress.total ?? "…" }}</template>
-          </div>
-        </div>
-        <div class="phead-r">
-          <label v-if="rounds.length" class="rnd-wrap">
+            <template v-if="liveStats"> · 已完成 {{ liveStats.progress.done }} / {{ liveStats.progress.total ?? "…" }}</template></template>
+        <template #right><label v-if="rounds.length" class="rnd-wrap">
             <span class="rnd-lab">执行历史</span>
             <select class="in rnd-sel" :value="roundSel" aria-label="选择执行轮次" @change="onRoundChange">
               <option v-for="(r, i) in rounds" :key="i" :value="i + 1">{{ `#${i + 1} · ${roundTitle(r)}` }}</option>
@@ -430,9 +435,8 @@ async function onAction(action: "run" | "stop" | "retry" | "delete" | "edit" | "
           <button class="btn" @click="onAction('copy')">复制</button>
           <button v-if="isTerminal(task.status)" class="btn danger" @click="onAction('delete')">删除</button>
           <button class="btn" @click="fetchDetail(roundSel)">刷新</button>
-          <button class="btn" @click="router.push('/functional/runs')">← 任务列表</button>
-        </div>
-      </header>
+          <button class="btn" @click="router.push('/functional/runs')">← 任务列表</button></template>
+      </PageHead>
 
       <div v-if="curNote" class="pginfo live-note">⚙ {{ curNote }}（运行中 · 页面 5s 自动刷新）</div>
 
@@ -496,7 +500,7 @@ async function onAction(action: "run" | "stop" | "retry" | "delete" | "edit" | "
         <section class="card">
           <div class="card-head">
             <h3>用例结果（原始输入输出）<span class="faint">（{{ casesView.length }}<template v-if="liveStats"> · 运行中实时</template>）</span></h3>
-            <input v-model="caseKw" class="in" placeholder="按 case id / 错误摘要过滤…" style="width: 240px" />
+            <FilterSearchBox v-model:kw="caseKw" v-model:vals="caseVals" :fields="CASE_FIELDS" kw-ph="按 case id / 错误摘要过滤…" />
           </div>
           <div style="padding: 10px 14px 14px">
             <div v-if="!filteredCases.length" class="empty">

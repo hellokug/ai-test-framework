@@ -1,16 +1,12 @@
 <script setup lang="ts">
+import PageHead from "../components/PageHead.vue";
 /** 后台任务页（对齐 v1 common2 tasks 页，纯 mock 演示）：后台任务表 + SSE 日志流
  * 按钮占位。后端 /tasks + SSE 端点真接线为后续任务（对齐 v1 口径：不接）。 */
 </script>
 
 <template>
   <div class="wrap">
-    <header class="phead">
-      <div>
-        <h1>后台任务</h1>
-        <div class="crumb">mock 演示页（对齐 v1 静态稿口径）· 后端 GET /tasks + SSE stream 真接线为后续任务</div>
-      </div>
-    </header>
+    <PageHead title="后台任务" crumb="mock 演示页（对齐 v1 静态稿口径）· 后端 GET /tasks + SSE stream 真接线为后续任务" />
     <section class="card">
       <table>
         <thead><tr><th>任务</th><th>类型</th><th>状态</th><th>进度</th><th>时间</th><th style="text-align: right">操作</th></tr></thead>

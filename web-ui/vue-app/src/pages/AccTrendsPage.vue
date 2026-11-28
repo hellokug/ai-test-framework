@@ -13,6 +13,7 @@ import type { Task, TrendDataset } from "../types";
 import { aggregateTrends, pickTrendRunId, trendCandidates } from "../utils/accTrends";
 import { baseAxis, baseTooltip, getChartTheme } from "../utils/chart";
 import EChart from "../components/EChart.vue";
+import PageHead from "../components/PageHead.vue";
 
 const loading = ref(true);
 const trends = ref<Record<string, TrendDataset> | null>(null);
@@ -180,13 +181,9 @@ onMounted(async () => {
 
 <template>
   <div class="wrap">
-    <header class="phead">
-      <div>
-        <h1>趋势对比（版本质量）</h1>
-        <div class="crumb">终态成功 + 带版本任务聚合 · 基线 = 该模型同数据集最早实测分 · 劣化建议阻断发布</div>
-      </div>
-      <div class="phead-r"><button class="btn" :disabled="loading" @click="loadTrends">↻ 刷新</button></div>
-    </header>
+    <PageHead title="趋势对比（版本质量）" crumb="终态成功 + 带版本任务聚合 · 基线 = 该模型同数据集最早实测分 · 劣化建议阻断发布">
+      <template #right><button class="btn" :disabled="loading" @click="loadTrends">↻ 刷新</button></template>
+    </PageHead>
 
     <section v-if="!cur" class="card">
       <div class="empty">

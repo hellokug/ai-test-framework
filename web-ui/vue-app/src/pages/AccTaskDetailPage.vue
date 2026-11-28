@@ -29,6 +29,7 @@ import AccCalDrawer from "../components/AccCalDrawer.vue";
 import DetailTabs from "../components/DetailTabs.vue";
 import RunLogsPanel from "../components/RunLogsPanel.vue";
 import SubsetStatsCard from "../components/SubsetStatsCard.vue";
+import PageHead from "../components/PageHead.vue";
 
 type TabKey = "stats" | "detail" | "logs" | "record";
 const TABS: { key: TabKey; label: string }[] = [
@@ -419,35 +420,30 @@ const disRows = computed(() => calReport.value?.disagree_rows || []);
 <template>
   <div class="wrap">
     <template v-if="loading && !task">
-      <header class="phead"><div><h1>加载中…</h1><div class="crumb">task {{ taskId }}</div></div></header>
+      <PageHead title="加载中…">
+        <template #crumb>task {{ taskId }}</template>
+      </PageHead>
       <section class="card"><div class="empty">正在加载任务详情…</div></section>
     </template>
     <template v-else-if="loadError">
-      <header class="phead">
-        <div><h1>加载失败</h1><div class="crumb">task {{ taskId.slice(0, 8) }}</div></div>
-        <div class="phead-r"><button class="btn" @click="router.push('/accuracy/runs')">← 任务列表</button></div>
-      </header>
+      <PageHead title="加载失败">
+        <template #crumb>task {{ taskId.slice(0, 8) }}</template>
+        <template #right><button class="btn" @click="router.push('/accuracy/runs')">← 任务列表</button></template>
+      </PageHead>
       <section class="card"><div class="empty">加载失败：{{ loadError }}（后端未启动或网络异常？）</div></section>
     </template>
     <template v-else-if="task">
-      <header class="phead">
-        <div>
-          <h1 class="dh">
-            {{ task.name || "(未命名)" }} <StatusLamp :status="(dispStatus as never)" />
-            <span v-if="isCal" class="tag">判官校准</span>
-          </h1>
-          <div class="crumb">
-            #{{ task.id.slice(0, 8) }} · 引擎 {{ isCal ? "judge_calibration" : (task.spec?.engine || run?.details?.tool || "自研") }}
+      <PageHead h1-class="dh">
+        <template #title>{{ task.name || "(未命名)" }} <StatusLamp :status="(dispStatus as never)" />
+            <span v-if="isCal" class="tag">判官校准</span></template>
+        <template #crumb>#{{ task.id.slice(0, 8) }} · 引擎 {{ isCal ? "judge_calibration" : (task.spec?.engine || run?.details?.tool || "自研") }}
             · 数据集 {{ isCal ? (task.spec?.dataset || "—") : dsLabel }}
             <template v-if="task.spec?.version"> · 版本 {{ task.spec.version }}</template>
             · 模型 {{ task.spec?.target?.profile || task.spec?.target?.model || (isCal ? (task.spec?.judge?.profile || task.spec?.judge?.model || "—") : "—") }}
             · {{ shortTime(task.started_at || task.created_at) || "未开始" }}
             <template v-if="rounds.length"> · 第 {{ roundSel }} / {{ rounds.length }} 轮</template>
-            <template v-if="liveProg"> · {{ liveProg.phase || "运行中" }} {{ liveProg.done }}<template v-if="liveProg.total != null"> / {{ liveProg.total }}</template><template v-if="progPct !== null">（{{ progPct }}%）</template></template>
-          </div>
-        </div>
-        <div class="phead-r">
-          <label v-if="rounds.length" class="rnd-wrap">
+            <template v-if="liveProg"> · {{ liveProg.phase || "运行中" }} {{ liveProg.done }}<template v-if="liveProg.total != null"> / {{ liveProg.total }}</template><template v-if="progPct !== null">（{{ progPct }}%）</template></template></template>
+        <template #right><label v-if="rounds.length" class="rnd-wrap">
             <span class="rnd-lab">执行历史</span>
             <select class="in rnd-sel" :value="roundSel" aria-label="选择执行轮次" @change="onRoundChange">
               <option v-for="(r, i) in rounds" :key="i" :value="i + 1">{{ roundLabel(r, i) }}</option>
@@ -469,9 +465,8 @@ const disRows = computed(() => calReport.value?.disagree_rows || []);
           <button class="btn" @click="onAction('copy')">复制</button>
           <button v-if="['pending','succeeded','failed','cancelled','stale'].includes(task.status)" class="btn danger" @click="onAction('delete')">删除</button>
           <button class="btn" @click="fetchDetail(roundSel)">刷新</button>
-          <button class="btn" @click="router.push('/accuracy/runs')">← 任务列表</button>
-        </div>
-      </header>
+          <button class="btn" @click="router.push('/accuracy/runs')">← 任务列表</button></template>
+      </PageHead>
 
       <!-- ============ 校准任务：κ 统计 + 混淆矩阵（专有布局，不套标签页） ============ -->
       <template v-if="isCal">

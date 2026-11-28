@@ -13,6 +13,7 @@ import { baseAxis, baseTooltip, getChartTheme } from "../utils/chart";
 import type { QualityBoard, VersionResult } from "../types";
 import EChart from "../components/EChart.vue";
 import ScoreBar from "../components/ScoreBar.vue";
+import PageHead from "../components/PageHead.vue";
 
 const route = useRoute();
 
@@ -200,16 +201,10 @@ function pd(v: number | null | undefined): string {
 
 <template>
   <div class="wrap">
-    <header class="phead">
-      <div>
-        <h1>质量大屏</h1>
-        <div class="crumb">版本对比视角：目标版本 vs 基线版本 · 劣化检测建议阻断发布</div>
-      </div>
-      <div class="phead-r">
-        <button class="btn" :disabled="loading" @click="refreshBoard">↻ 刷新</button>
-        <button class="btn" @click="$router.push('/functional/vresults')">版本结果库 →</button>
-      </div>
-    </header>
+    <PageHead title="质量大屏" crumb="版本对比视角：目标版本 vs 基线版本 · 劣化检测建议阻断发布">
+      <template #right><button class="btn" :disabled="loading" @click="refreshBoard">↻ 刷新</button>
+        <button class="btn" @click="$router.push('/functional/vresults')">版本结果库 →</button></template>
+    </PageHead>
 
     <section v-if="!models.length || !versions.length" class="card">
       <div class="empty">后端暂无归档 —— 功能任务 spec 带 version 执行后自动归档</div>

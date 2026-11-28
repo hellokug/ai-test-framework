@@ -13,6 +13,8 @@ import { toast } from "../stores/toast";
 import { shortTime } from "../utils/format";
 import type { PerfArchive, Task } from "../types";
 import ComboBox from "./ComboBox.vue";
+import DrawerShell from "./DrawerShell.vue";
+import FormSection from "./FormSection.vue";
 
 const props = defineProps<{
   /** 详情页入口预填（runId + 版本），来源锁死不出现在任务下拉 */
@@ -190,21 +192,9 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div>
-    <div class="scrim" @click="$emit('close')"></div>
-    <aside class="drawer drawer-lg">
-      <div class="d-head">
-        <div class="row">
-          <h2>{{ isEdit ? `编辑归档参数 · ${editArchive!.version}` : "归档版本结果" }}</h2>
-          <div class="op" @click="$emit('close')">✕</div>
-        </div>
-        <div class="crumb">
-          {{ isEdit ? "仅修订人工参数 / 备注 / 版本——测试结果快照不可改" : "快照测试结果 + 人工填写部署/输入参数 · 同 run 重复归档会被拒绝" }}
-        </div>
-      </div>
+  <DrawerShell :title='isEdit ? `编辑归档参数 · ${editArchive!.version}` : "归档版本结果"' size="lg" :crumb='isEdit ? "仅修订人工参数 / 备注 / 版本——测试结果快照不可改" : "快照测试结果 + 人工填写部署/输入参数 · 同 run 重复归档会被拒绝"' @close="$emit('close')">
       <div class="d-body">
-        <div v-if="!isEdit" class="form-sec">
-          <div class="sec-head"><span class="sec-num">1</span><b>来源 run</b><small>选定轮次收口后的统计快照入档</small></div>
+        <FormSection v-if="!isEdit" num="1" title="来源 run" sub="选定轮次收口后的统计快照入档">
           <div v-if="sourceLocked" class="p-row">
             <span class="p-label">来源</span>
             <span class="mono dim">{{ prefill?.task_name || editArchive?.task_name || "指定 run" }} · run #{{ String(prefill?.run_id ?? "").slice(0, 8) }}</span>
@@ -230,10 +220,9 @@ onMounted(async () => {
               仅列出已有产出的终态任务；同一 run 只允许归档一档
             </div>
           </template>
-        </div>
+        </FormSection>
 
-        <div class="form-sec">
-          <div class="sec-head"><span class="sec-num">{{ isEdit ? 1 : 2 }}</span><b>被测版本</b><small>对比按版本组织 · 全局版本注册表共享</small></div>
+        <FormSection :num="isEdit ? 1 : 2" title="被测版本" sub="对比按版本组织 · 全局版本注册表共享">
           <div class="p-row">
             <span class="p-label">版本<i class="req">*</i></span>
             <div class="keyrow">
@@ -244,10 +233,9 @@ onMounted(async () => {
               <button class="btn sm" type="button" title="就地创建到全局版本管理" @click="createVersionInline">＋ 新版本</button>
             </div>
           </div>
-        </div>
+        </FormSection>
 
-        <div class="form-sec">
-          <div class="sec-head"><span class="sec-num">{{ isEdit ? 2 : 3 }}</span><b>人工参数</b><small>batch_size / 部署形态等部署与输入参数 · 键可候补可手填</small></div>
+        <FormSection :num="isEdit ? 2 : 3" title="人工参数" sub="batch_size / 部署形态等部署与输入参数 · 键可候补可手填">
           <div v-for="(r, i) in paramRows" :key="i" class="p-row" style="gap: 8px; flex-wrap: wrap; align-items: center">
             <ComboBox v-model="r.key" :options="KEY_OPTS" placeholder="参数名（如 batch_size）" width="180px" />
             <input v-model="r.value" class="in" placeholder="值（如 8 / vLLM tp=2）" style="width: 220px" />
@@ -256,19 +244,17 @@ onMounted(async () => {
           <div style="margin-top: 10px">
             <button class="btn sm" type="button" @click="addRow">＋ 添加参数行</button>
           </div>
-        </div>
+        </FormSection>
 
-        <div class="form-sec">
-          <div class="sec-head"><span class="sec-num">{{ isEdit ? 3 : 4 }}</span><b>备注</b></div>
+        <FormSection :num="isEdit ? 3 : 4" title="备注">
           <textarea v-model="notes" class="in" rows="3" placeholder="选填：本次归档背景 / 观察记录" style="width: 100%; resize: vertical"></textarea>
-        </div>
+        </FormSection>
       </div>
       <div class="d-foot">
         <button class="btn" :disabled="busy" @click="$emit('close')">取消</button>
         <button class="btn primary" :disabled="busy" @click="submit">{{ isEdit ? "保存参数" : "归档" }}</button>
       </div>
-    </aside>
-  </div>
+  </DrawerShell>
 </template>
 
 <style scoped>

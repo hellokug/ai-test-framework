@@ -7,6 +7,8 @@ import { onMounted, ref, watch } from "vue";
 import { getRunRequests } from "../api/perf";
 import type { RequestTracePage, RequestTraceRow } from "../types";
 import PaginationBar from "./PaginationBar.vue";
+import FilterSearchBox from "./FilterSearchBox.vue";
+import type { FilterField } from "../utils/search";
 
 const props = defineProps<{ runId: number | string | null; live: boolean }>();
 
@@ -17,8 +19,20 @@ const error = ref("");
 const level = ref("");
 const failedOnly = ref(false);
 const kw = ref("");
+const vals = ref<Record<string, string>>({});
+/** 留痕搜索框筛选项：request_id / resp_id / 错误关键字（服务端 q 多词 AND 匹配） */
+const FIELDS: FilterField[] = [
+  { key: "req", label: "request_id", ph: "request_id 包含…" },
+  { key: "resp", label: "resp_id", ph: "resp_id 包含…" },
+  { key: "err", label: "错误关键字", ph: "错误关键字包含…" },
+];
 const page = ref(1);
 const expanded = ref("");
+
+/** 查询串：通用关键词 + 各条件 token 值空白拼接（后端按词拆 AND 匹配） */
+function queryQ(): string {
+  return [kw.value, ...Object.values(vals.value)].filter((v) => v.trim()).join(" ").trim();
+}
 
 async function fetchTrace(): Promise<void> {
   if (props.runId == null || !props.live) {
@@ -32,7 +46,7 @@ async function fetchTrace(): Promise<void> {
     data.value = await getRunRequests(props.runId, {
       level: level.value || undefined,
       failed: failedOnly.value || undefined,
-      q: kw.value.trim() || undefined,
+      q: queryQ() || undefined,
       offset: (page.value - 1) * PAGE_SIZE,
       limit: PAGE_SIZE,
     });
@@ -82,11 +96,12 @@ onMounted(() => void fetchTrace());
         <label class="chk">
           <input v-model="failedOnly" type="checkbox" @change="applyFilters" /> 仅失败
         </label>
-        <input
-          v-model="kw"
-          class="kw"
-          placeholder="request_id / resp_id / 错误关键字（回车查询）"
-          @keydown.enter="applyFilters"
+        <FilterSearchBox
+          v-model:kw="kw"
+          v-model:vals="vals"
+          :fields="FIELDS"
+          kw-ph="request_id / resp_id / 错误关键字（回车查询）"
+          @enter="applyFilters"
         />
         <button class="qbtn" @click="applyFilters">查询</button>
       </div>

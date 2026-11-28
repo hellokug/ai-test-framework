@@ -6,6 +6,7 @@ import { ensureLive, live } from "../api/client";
 import * as C from "../api/common";
 import { toast } from "../stores/toast";
 import type { VersionEntry } from "../types";
+import PageHead from "../components/PageHead.vue";
 
 const versions = ref<VersionEntry[]>([]);
 const loading = ref(true);
@@ -79,13 +80,9 @@ async function del(v: VersionEntry): Promise<void> {
 
 <template>
   <div class="wrap">
-    <header class="phead">
-      <div>
-        <h1>版本管理</h1>
-        <div class="crumb">全局版本注册表 · 与模型无关（发起处与目标模型自由组合）· 功能任务 spec.version 自动归档结果</div>
-      </div>
-      <div class="phead-r"><button class="btn" :disabled="loading" @click="load">↻ 刷新</button></div>
-    </header>
+    <PageHead title="版本管理" crumb="全局版本注册表 · 与模型无关（发起处与目标模型自由组合）· 功能任务 spec.version 自动归档结果">
+      <template #right><button class="btn" :disabled="loading" @click="load">↻ 刷新</button></template>
+    </PageHead>
     <section class="card">
       <div class="toolbar">
         <input v-model="form.version" class="in" placeholder="版本号（如 v1.3.0）" style="width: 220px" />

@@ -12,6 +12,7 @@ import { setNavCount } from "../stores/counts";
 import { toast } from "../stores/toast";
 import type { Scenario } from "../types";
 import ScenarioFormDrawer from "../components/ScenarioFormDrawer.vue";
+import PageHead from "../components/PageHead.vue";
 
 const router = useRouter();
 const scenarios = ref<Scenario[]>([]);
@@ -100,16 +101,10 @@ async function delScenario(s: Scenario): Promise<void> {
 
 <template>
   <div class="wrap">
-    <header class="phead">
-      <div>
-        <h1>评估场景</h1>
-        <div class="crumb">精度场景 = 目录即注册表 · 每场景沉淀评测脚本（suite 配置）· 维度标签共享功能域</div>
-      </div>
-      <div class="phead-r">
-        <button class="btn" :disabled="loading" @click="load">↻ 刷新</button>
-        <button class="btn primary" @click="showNew = true">＋ 新建评估场景</button>
-      </div>
-    </header>
+    <PageHead title="评估场景" crumb="精度场景 = 目录即注册表 · 每场景沉淀评测脚本（suite 配置）· 维度标签共享功能域">
+      <template #right><button class="btn" :disabled="loading" @click="load">↻ 刷新</button>
+        <button class="btn primary" @click="showNew = true">＋ 新建评估场景</button></template>
+    </PageHead>
     <section class="card">
       <div class="scene-grid">
         <div v-if="!scenarios.length" class="empty" style="grid-column: 1 / -1">

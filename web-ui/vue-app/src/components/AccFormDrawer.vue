@@ -23,6 +23,8 @@ import type {
   TargetSpec,
 } from "../types";
 import DsPicker from "./DsPicker.vue";
+import DrawerShell from "./DrawerShell.vue";
+import FormSection from "./FormSection.vue";
 
 const props = defineProps<{
   mode: "new" | "edit" | "copy";
@@ -496,24 +498,9 @@ async function saveAsScript(): Promise<void> {
 </script>
 
 <template>
-  <div>
-    <div class="scrim" @click="$emit('close')"></div>
-    <aside class="drawer drawer-lg">
-      <div class="d-head">
-        <div class="row">
-          <h2>
-            {{ mode === "new" ? "新建精度评测" : mode === "copy" ? "复制任务（草稿）" : "编辑评测任务" }}
-          </h2>
-          <div class="op" @click="$emit('close')">✕</div>
-        </div>
-        <div class="crumb">engine=evalscope · spec = suite raw（契约 TOOL-SUITE-PARAMS.md）· 结果按被测版本进趋势</div>
-      </div>
+  <DrawerShell :title='mode === "new" ? "新建精度评测" : mode === "copy" ? "复制任务（草稿）" : "编辑评测任务"' size="lg" crumb="engine=evalscope · spec = suite raw（契约 TOOL-SUITE-PARAMS.md）· 结果按被测版本进趋势" @close="$emit('close')">
       <div class="d-body">
-        <div v-if="!isEditState" class="form-sec">
-          <div class="sec-head">
-            <span class="sec-num">0</span><b>发起方式</b>
-            <small>脚本复用（spec 整体接管）或自定义六卡</small>
-          </div>
+        <FormSection v-if="!isEditState" num="0" title="发起方式" sub="脚本复用（spec 整体接管）或自定义六卡">
           <div class="chips-edit">
             <span class="chip" :class="{ on: srcTab === 'script' }" style="cursor: pointer" @click="srcTab = 'script'">从脚本发起</span>
             <span class="chip" :class="{ on: srcTab === 'custom' }" style="cursor: pointer" @click="srcTab = 'custom'">自定义配置</span>
@@ -561,11 +548,10 @@ async function saveAsScript(): Promise<void> {
               脚本 spec 整体复用（含数据集/抽样/Judge/阈值/扩展参数）；名/模型/版本按上面覆盖
             </div>
           </div>
-        </div>
+        </FormSection>
 
         <template v-if="isEditState || srcTab === 'custom'">
-          <div class="form-sec">
-            <div class="sec-head"><span class="sec-num">1</span><b>基础配置</b><small>任务标识与被测对象</small></div>
+          <FormSection num="1" title="基础配置" sub="任务标识与被测对象">
             <div class="p-row">
               <span class="p-label">任务名称<i class="req">*</i></span>
               <input v-model="form.name" class="in" placeholder="同域唯一（便于列表检索）" style="max-width: 380px" />
@@ -638,10 +624,9 @@ async function saveAsScript(): Promise<void> {
                 <button class="btn sm" type="button" title="就地创建到全局版本管理" @click="createVersionInline">＋ 新版本</button>
               </div>
             </div>
-          </div>
+          </FormSection>
 
-          <div class="form-sec">
-            <div class="sec-head"><span class="sec-num">2</span><b>数据集与抽样</b><small>evalscope 基准目录 · 每子集条数</small></div>
+          <FormSection num="2" title="数据集与抽样" sub="evalscope 基准目录 · 每子集条数">
             <div v-if="benchmarksError" class="hint" style="color: var(--bad); margin-bottom: 8px">
               基准目录加载失败：{{ benchmarksError }}（.venv 未装 evalscope？可手填数据集名）
             </div>
@@ -675,10 +660,9 @@ async function saveAsScript(): Promise<void> {
               <span class="p-label">随机种子 seed</span>
               <input v-model="form.seed" class="in" placeholder="抽样/乱序种子（留空随机）" style="max-width: 200px" />
             </div>
-          </div>
+          </FormSection>
 
-          <div class="form-sec">
-            <div class="sec-head"><span class="sec-num">3</span><b>压力</b><small>并发与墙钟上限</small></div>
+          <FormSection num="3" title="压力" sub="并发与墙钟上限">
             <div class="p-row">
               <span class="p-label">并发数</span>
               <input v-model="form.batch" class="in" placeholder="eval_batch_size（缺省引擎默认）" style="max-width: 260px" />
@@ -695,10 +679,9 @@ async function saveAsScript(): Promise<void> {
                 <option value="false">false（全新起跑）</option>
               </select>
             </div>
-          </div>
+          </FormSection>
 
-          <div class="form-sec">
-            <div class="sec-head"><span class="sec-num">4</span><b>扩展参数</b><small>generation_config + 高级 JSON</small></div>
+          <FormSection num="4" title="扩展参数" sub="generation_config + 高级 JSON">
             <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px 14px">
               <div class="ns-field"><label>max_tokens</label><input v-model="form.maxTokens" class="in" placeholder="如 8192" /></div>
               <div class="ns-field"><label>temperature</label><input v-model="form.temperature" class="in" placeholder="如 0" /></div>
@@ -724,10 +707,9 @@ async function saveAsScript(): Promise<void> {
                 </div>
               </div>
             </div>
-          </div>
+          </FormSection>
 
-          <div class="form-sec">
-            <div class="sec-head"><span class="sec-num">5</span><b>指标阈值</b><small>判定口径（不配 = 仅记录）</small></div>
+          <FormSection num="5" title="指标阈值" sub="判定口径（不配 = 仅记录）">
             <div class="chips-edit" style="margin-bottom: 10px">
               <span class="chip" :class="{ on: form.thMode === '不判定' }" style="cursor: pointer" @click="form.thMode = '不判定'">不判定</span>
               <span class="chip" :class="{ on: form.thMode === 'auto' }" style="cursor: pointer" @click="form.thMode = 'auto'">auto（内置基准推荐阈值）</span>
@@ -743,11 +725,10 @@ async function saveAsScript(): Promise<void> {
               <button class="btn sm" type="button" @click="form.thRows.push({ metric: '', val: '' })">＋ 阈值行</button>
               <span class="hint" style="font-size: 11.5px; color: var(--tx3); margin-left: 8px">精度域阈值暂只支持 ≥（contract map 语义）</span>
             </template>
-          </div>
+          </FormSection>
         </template>
 
-        <div class="form-sec">
-          <div class="sec-head"><span class="sec-num">{{ isEditState || srcTab === 'custom' ? '6' : '1' }}</span><b>执行方式</b></div>
+        <FormSection :num="isEditState || srcTab === 'custom' ? '6' : '1'" title="执行方式">
           <div class="chips-edit">
             <span class="chip" :class="{ on: form.execMode === 'now' }" style="cursor: pointer" @click="form.execMode = 'now'">立即执行</span>
             <span class="chip" :class="{ on: form.execMode === 'scheduled' }" style="cursor: pointer" @click="form.execMode = 'scheduled'">定时执行</span>
@@ -757,7 +738,7 @@ async function saveAsScript(): Promise<void> {
             <span class="p-label">执行时间</span>
             <input v-model="form.schedAt" type="datetime-local" class="in" style="max-width: 260px" />
           </div>
-        </div>
+        </FormSection>
       </div>
       <div class="d-foot">
         <button class="btn" :disabled="busy" @click="$emit('close')">取消</button>
@@ -775,6 +756,5 @@ async function saveAsScript(): Promise<void> {
           {{ form.execMode === "manual" ? "仅创建" : mode === "new" ? "创建并运行" : mode === "copy" ? "创建并运行" : "保存并运行" }}
         </button>
       </div>
-    </aside>
-  </div>
+  </DrawerShell>
 </template>

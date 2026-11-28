@@ -8,6 +8,9 @@ import { mockRubrics } from "../data/mock";
 import { toast } from "../stores/toast";
 import type { Rubric } from "../types";
 import { shortTime } from "../utils/format";
+import DrawerShell from "../components/DrawerShell.vue";
+import FormSection from "../components/FormSection.vue";
+import PageHead from "../components/PageHead.vue";
 
 const rubrics = ref<Rubric[]>([]);
 const loading = ref(true);
@@ -89,16 +92,10 @@ async function del(r: Rubric): Promise<void> {
 
 <template>
   <div class="wrap">
-    <header class="phead">
-      <div>
-        <h1>Rubric 管理</h1>
-        <div class="crumb">判官评分标准资产仓 · 录入一次按 id 引用 · 改一字旧任务校准结论即失效（指纹随内容现算）</div>
-      </div>
-      <div class="phead-r">
-        <button class="btn" :disabled="loading" @click="load">↻ 刷新</button>
-        <button class="btn primary" @click="needLive() && openDrawer(null)">＋ 新建评分标准</button>
-      </div>
-    </header>
+    <PageHead title="Rubric 管理" crumb="判官评分标准资产仓 · 录入一次按 id 引用 · 改一字旧任务校准结论即失效（指纹随内容现算）">
+      <template #right><button class="btn" :disabled="loading" @click="load">↻ 刷新</button>
+        <button class="btn primary" @click="needLive() && openDrawer(null)">＋ 新建评分标准</button></template>
+    </PageHead>
     <section class="card">
       <table>
         <thead>
@@ -125,15 +122,9 @@ async function del(r: Rubric): Promise<void> {
     </section>
   </div>
 
-  <div v-if="drawer">
-    <div class="scrim" @click="drawer = null"></div>
-    <aside class="drawer">
-      <div class="d-head">
-        <div class="row"><h2>{{ drawer.edit ? `编辑 · ${drawer.edit.name}` : "新建评分标准" }}</h2><div class="op" @click="drawer = null">✕</div></div>
-        <div class="crumb">判官用户提示词 · 含 {question}/{pred}/{gold} 占位符</div>
-      </div>
+  <DrawerShell v-if="drawer" :title='drawer.edit ? `编辑 · ${drawer.edit.name}` : "新建评分标准"' crumb="判官用户提示词 · 含 {question}/{pred}/{gold} 占位符" @close="drawer = null">
       <div class="d-body">
-        <div class="form-sec">
+        <FormSection>
           <div class="p-row">
             <span class="p-label">名称<i class="req">*</i></span>
             <input v-model="form.name" class="in" placeholder="唯一，如「严格二分制-客服域」" style="max-width: 380px" />
@@ -146,12 +137,11 @@ async function del(r: Rubric): Promise<void> {
             <span class="p-label">评分标准<i class="req">*</i></span>
             <textarea v-model="form.content" class="in" rows="12" spellcheck="false" placeholder="你是判官。对照标准答案对预测逐条评分：&#10;{question}&#10;预测：{pred}&#10;标准：{gold}&#10;只输出 0 或 1。" />
           </div>
-        </div>
+        </FormSection>
       </div>
       <div class="d-foot">
         <button class="btn" :disabled="busy" @click="drawer = null">取消</button>
         <button class="btn primary" :disabled="busy" @click="submit">{{ drawer.edit ? "保存修改" : "创建" }}</button>
       </div>
-    </aside>
-  </div>
+  </DrawerShell>
 </template>

@@ -15,6 +15,11 @@ import { tableCols, type ColDef } from "../stores/tableCols";
 import type { BenchmarkEntry, DatasetEntry } from "../types";
 import DsImportDrawer from "../components/DsImportDrawer.vue";
 import ColSettings from "../components/ColSettings.vue";
+import FilterSearchBox from "../components/FilterSearchBox.vue";
+import { hit } from "../utils/search";
+import type { FilterField } from "../utils/search";
+import DrawerShell from "../components/DrawerShell.vue";
+import PageHead from "../components/PageHead.vue";
 
 interface BenchRow extends BenchmarkEntry {
   kind: "bench";
@@ -85,6 +90,33 @@ const filters = ref<{ type: string; kind: string; state: string; cap: string; q:
   cap: "",
   q: "",
 });
+const qVals = ref<Record<string, string>>({});
+/** 搜索框筛选项：字段按行类型各自取值（本机行无 dataset_id/tags、基准行无 notes/path） */
+const FIELDS: FilterField[] = [
+  { key: "name", label: "名称", ph: "名称包含…" },
+  { key: "id", label: "ID", ph: "dataset_id 包含…" },
+  { key: "path", label: "路径", ph: "path 包含…" },
+  { key: "notes", label: "说明", ph: "notes / 来源包含…" },
+  { key: "tags", label: "标签", ph: "标签包含…" },
+];
+/** 逐行各筛选项的取值域（基准行 path 取本机已有路径 local，未下载则条件不命中） */
+function qHay(r: LocalRow | BenchRow): Record<string, unknown[]> {
+  return r.kind === "bench"
+    ? {
+        name: [r.name, r.pretty_name],
+        id: [r.dataset_id],
+        path: [r.local],
+        notes: [r.pretty_name],
+        tags: [r.tags],
+      }
+    : {
+        name: [r.name],
+        id: [r.type, r.name],
+        path: [r.path],
+        notes: [r.notes, r.source],
+        tags: [r.capabilities],
+      };
+}
 const pageNum = ref(1);
 const pageSize = ref(15);
 
@@ -207,21 +239,21 @@ function ownOf(r: LocalRow | BenchRow): string {
 
 const filtered = computed(() => {
   const f = filters.value;
-  const q = f.q.toLowerCase();
   return allRows.value.filter((r) => {
     if (f.type && String(r.type || "accuracy") !== f.type) return false;
     if (f.kind && (r.kind === "bench" ? f.kind !== "bench" : f.kind !== ownOf(r))) return false;
     if (f.state && storageOf(r) !== f.state) return false;
     if (f.cap && !(r.capabilities || []).includes(f.cap)) return false;
-    if (q) {
-      const caps = (r.capabilities || []).map((k) => DS_CAP_LABELS[k] || k);
-      const hay =
-        r.kind === "bench"
-          ? [r.name, r.pretty_name, r.dataset_id, (r.tags || []).join(" "), ...caps]
-          : [r.name, r.notes, r.path, r.source, ...caps];
-      if (!hay.some((v) => String(v || "").toLowerCase().includes(q))) return false;
+    const caps = (r.capabilities || []).map((k) => DS_CAP_LABELS[k] || k);
+    const hay = qHay(r);
+    for (const [k, v] of Object.entries(qVals.value)) {
+      if (!hit(v, ...(hay[k] ?? []))) return false;
     }
-    return true;
+    if (r.kind === "bench") {
+      const tags = (r.tags || []).join(" ");
+      return hit(f.q, r.name, r.pretty_name, r.dataset_id, tags, ...caps);
+    }
+    return hit(f.q, r.name, r.notes, r.path, r.source, ...caps);
   });
 });
 const countText = computed(() => {
@@ -288,16 +320,10 @@ async function reloadAll(): Promise<void> {
 
 <template>
   <div class="wrap">
-    <header class="phead">
-      <div>
-        <h1>数据集目录</h1>
-        <div class="crumb">本机登记 ⊕ evalscope 基准全集 · 导入即离线可用 · 版本/seed 为复现凭证</div>
-      </div>
-      <div class="phead-r">
-        <button class="btn" :disabled="loading" @click="reloadAll">↻ 刷新</button>
-        <button class="btn primary" @click="live ? (importDrawer = {}) : toast('该操作需 live 模式（后端启动后）可用', true)">＋ 导入数据集</button>
-      </div>
-    </header>
+    <PageHead title="数据集目录" crumb="本机登记 ⊕ evalscope 基准全集 · 导入即离线可用 · 版本/seed 为复现凭证">
+      <template #right><button class="btn" :disabled="loading" @click="reloadAll">↻ 刷新</button>
+        <button class="btn primary" @click="live ? (importDrawer = {}) : toast('该操作需 live 模式（后端启动后）可用', true)">＋ 导入数据集</button></template>
+    </PageHead>
 
     <!-- ① 目录 -->
     <section class="card">
@@ -321,7 +347,7 @@ async function reloadAll(): Promise<void> {
           <option value="">全部维度</option>
           <option v-for="(label, cap) in DS_CAP_LABELS" :key="cap" :value="cap">{{ label }}</option>
         </select>
-        <input v-model="filters.q" class="in" placeholder="名称 / notes / path / dataset_id…" style="width: 220px" />
+        <FilterSearchBox v-model:kw="filters.q" v-model:vals="qVals" :fields="FIELDS" kw-ph="名称 / notes / path / dataset_id…" />
         <span class="gap"></span>
         <span class="pginfo">{{ countText }}</span>
         <ColSettings />
@@ -461,16 +487,7 @@ async function reloadAll(): Promise<void> {
   </div>
 
   <!-- 详情抽屉 -->
-  <div v-if="detail">
-    <div class="scrim" @click="detail = null"></div>
-    <aside class="drawer">
-      <div class="d-head">
-        <div class="row">
-          <h2>{{ detail.kind === "bench" ? `evalscope 基准 · ${detail.row.name}` : `数据集详情 · ${detail.row.type}/${detail.row.name}` }}</h2>
-          <div class="op" @click="detail = null">✕</div>
-        </div>
-        <div class="crumb">{{ detail.kind === "bench" ? "基准信息与导入参数（未下载可导入后离线用）" : "来源 / 统计 / notes / 复现凭证" }}</div>
-      </div>
+  <DrawerShell v-if="detail" :title='detail.kind === "bench" ? `evalscope 基准 · ${detail.row.name}` : `数据集详情 · ${detail.row.type}/${detail.row.name}`' :crumb='detail.kind === "bench" ? "基准信息与导入参数（未下载可导入后离线用）" : "来源 / 统计 / notes / 复现凭证"' @close="detail = null">
       <div class="d-body">
         <div class="kv">
           <template v-if="detail.kind === 'local'">
@@ -511,8 +528,7 @@ async function reloadAll(): Promise<void> {
         </template>
         <button v-if="detail.kind === 'bench'" class="btn primary" @click="benchImport(detail.row); detail = null">导入此基准</button>
       </div>
-    </aside>
-  </div>
+  </DrawerShell>
 
   <DsImportDrawer
     v-if="importDrawer"

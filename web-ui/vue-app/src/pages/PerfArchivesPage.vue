@@ -11,6 +11,7 @@ import { toast } from "../stores/toast";
 import { shortTime } from "../utils/format";
 import type { PerfArchive, PerfCompareResult } from "../types";
 import PerfArchiveDrawer from "../components/PerfArchiveDrawer.vue";
+import PageHead from "../components/PageHead.vue";
 
 const items = ref<PerfArchive[]>([]);
 const loading = ref(true);
@@ -178,16 +179,10 @@ function colLabel(a: PerfArchive): string {
 
 <template>
   <div class="wrap">
-    <header class="phead">
-      <div>
-        <h1>版本归档</h1>
-        <div class="crumb">手动归档压测结果（快照 + 人工参数）· 勾选 ≥2 条做版本对比 · 分析只读归档表</div>
-      </div>
-      <div class="phead-r">
-        <button class="btn primary" @click="drawer = { prefill: null }">归档结果</button>
-        <button class="btn" :disabled="loading" @click="load">↻ 刷新</button>
-      </div>
-    </header>
+    <PageHead title="版本归档" crumb="手动归档压测结果（快照 + 人工参数）· 勾选 ≥2 条做版本对比 · 分析只读归档表">
+      <template #right><button class="btn primary" @click="drawer = { prefill: null }">归档结果</button>
+        <button class="btn" :disabled="loading" @click="load">↻ 刷新</button></template>
+    </PageHead>
 
     <section class="card">
       <div class="toolbar">

@@ -4,6 +4,7 @@
 import { onMounted, ref } from "vue";
 import { toast } from "../stores/toast";
 import type { ToolEntry } from "../types";
+import DrawerShell from "./DrawerShell.vue";
 
 const props = defineProps<{
   /** 编辑对象；null = 新建 */
@@ -63,16 +64,7 @@ async function submit(): Promise<void> {
 </script>
 
 <template>
-  <div>
-    <div class="scrim" @click="$emit('close')"></div>
-    <aside class="drawer">
-      <div class="d-head">
-        <div class="row">
-          <h2>{{ editName ? `编辑工具 · ${editName}` : "新建工具" }}</h2>
-          <div class="op" @click="$emit('close')">✕</div>
-        </div>
-        <div class="crumb">OpenAI tools 条目 · 整体替换（不可改名）· 引用它的场景自动重派生 cases.jsonl</div>
-      </div>
+  <DrawerShell :title='editName ? `编辑工具 · ${editName}` : "新建工具"' crumb="OpenAI tools 条目 · 整体替换（不可改名）· 引用它的场景自动重派生 cases.jsonl" @close="$emit('close')">
       <div class="d-body">
         <div class="d-sec">
           <h3>工具定义 JSON<button class="btn sm" type="button" style="margin-left: auto" @click="jsonText = JSON.stringify(TOOL_TEMPLATE, null, 2)">填入模板</button></h3>
@@ -85,6 +77,5 @@ async function submit(): Promise<void> {
           {{ editName ? "保存修改" : "新建工具" }}
         </button>
       </div>
-    </aside>
-  </div>
+  </DrawerShell>
 </template>

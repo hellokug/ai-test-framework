@@ -9,6 +9,8 @@ import * as F from "../api/functional";
 import { mockScenarios, mockTools } from "../data/mock";
 import { toast } from "../stores/toast";
 import type { CommonModel, Scenario, ScriptRow, ToolEntry } from "../types";
+import DrawerShell from "./DrawerShell.vue";
+import FormSection from "./FormSection.vue";
 
 const props = defineProps<{
   /** 编辑模式：脚本 id（PATCH，场景/脚本 id 不可改） */
@@ -673,21 +675,9 @@ async function submit(): Promise<void> {
 </script>
 
 <template>
-  <div>
-    <div class="scrim" @click="$emit('close')"></div>
-    <aside class="drawer drawer-xl">
-      <div class="d-head">
-        <div class="row">
-          <h2>{{ isEdit ? `编辑脚本 · ${editScriptId}` : "新建脚本（从 0）" }}</h2>
-          <div class="op" @click="$emit('close')">✕</div>
-        </div>
-        <div class="crumb">
-          1 脚本 = 1 jsonl 文件 · N 行 = 变体 · 保存时逐行过 harness.Case 真实校验 · 执行 = 任务选场景或行内定向执行
-        </div>
-      </div>
+  <DrawerShell :title='isEdit ? `编辑脚本 · ${editScriptId}` : "新建脚本（从 0）"' size="xl" crumb="1 脚本 = 1 jsonl 文件 · N 行 = 变体 · 保存时逐行过 harness.Case 真实校验 · 执行 = 任务选场景或行内定向执行" @close="$emit('close')">
       <div class="d-body">
-        <div class="form-sec">
-          <div class="sec-head"><span class="sec-num">1</span><b>归属与标识</b></div>
+        <FormSection num="1" title="归属与标识">
           <div class="p-row">
             <span class="p-label">评估场景<i class="req">*</i></span>
             <select v-model="head.scenarioId" class="in" style="max-width: 380px" :disabled="isEdit">
@@ -713,9 +703,9 @@ async function submit(): Promise<void> {
             <span class="p-label">外部用例编号</span>
             <input v-model="head.externalRef" class="in mono" placeholder="外部用例平台编号（映射键，可留空）" style="max-width: 380px" />
           </div>
-        </div>
+        </FormSection>
 
-        <div class="form-sec">
+        <FormSection>
           <div class="sec-head" style="justify-content: space-between; width: 100%">
             <span style="display: flex; align-items: baseline; gap: 9px">
               <span class="sec-num">2</span><b>数据行（1..N）</b><small>行折叠审阅 · 复制行成变体 · jsonl 批量导入</small>
@@ -895,7 +885,7 @@ async function submit(): Promise<void> {
               </div>
             </div>
           </div>
-        </div>
+        </FormSection>
       </div>
       <div class="d-foot">
         <button class="btn" :disabled="busy" @click="$emit('close')">取消</button>
@@ -903,6 +893,5 @@ async function submit(): Promise<void> {
           {{ isEdit ? "保存修改（真实校验）" : "保存脚本（真实校验）" }}
         </button>
       </div>
-    </aside>
-  </div>
+  </DrawerShell>
 </template>

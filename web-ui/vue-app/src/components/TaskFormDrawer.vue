@@ -13,6 +13,8 @@ import { shellScenesIn } from "../utils/scenarios";
 import { toast } from "../stores/toast";
 import type { ModelSource, Scenario, SecretEntry, Task, TaskSpec, TargetSpec } from "../types";
 import ScenarioPicker, { type PickerSelection } from "./ScenarioPicker.vue";
+import DrawerShell from "./DrawerShell.vue";
+import FormSection from "./FormSection.vue";
 
 const props = defineProps<{
   mode: "new" | "edit" | "copy";
@@ -311,29 +313,9 @@ async function submit(runAfter: boolean): Promise<void> {
 </script>
 
 <template>
-  <div>
-    <div class="scrim" @click="$emit('close')"></div>
-    <aside class="drawer drawer-lg">
-      <div class="d-head">
-        <div class="row">
-          <h2>
-            {{ mode === "new" ? "新建功能运行" : mode === "copy" ? "复制任务（草稿）" : "编辑任务" }}
-          </h2>
-          <div class="op" @click="$emit('close')">✕</div>
-        </div>
-        <div class="crumb">
-          {{
-            mode === "new"
-              ? "选评估场景（全选 / 多选 / 散选子用例），后台生成 pytest 执行配置；结果按被测版本自动归档"
-              : mode === "copy"
-                ? "以源任务 spec 打底；点「创建副本」才真建任务，取消不复制"
-                : "非运行中可改；终态任务「保存并运行」= 同一任务追加历史轮次"
-          }}
-        </div>
-      </div>
+  <DrawerShell :title='mode === "new" ? "新建功能运行" : mode === "copy" ? "复制任务（草稿）" : "编辑任务"' size="lg" :crumb='mode === "new" ? "选评估场景（全选 / 多选 / 散选子用例），后台生成 pytest 执行配置；结果按被测版本自动归档" : mode === "copy" ? "以源任务 spec 打底；点「创建副本」才真建任务，取消不复制" : "非运行中可改；终态任务「保存并运行」= 同一任务追加历史轮次"' @close="$emit('close')">
       <div class="d-body">
-        <div class="form-sec">
-          <div class="sec-head"><span class="sec-num">1</span><b>基础配置</b><small>任务标识与被测对象</small></div>
+        <FormSection num="1" title="基础配置" sub="任务标识与被测对象">
           <div class="p-row">
             <span class="p-label">任务名称</span>
             <input v-model="form.name" class="in" placeholder="如 ft-regression-0930（必填，同域唯一）" />
@@ -388,12 +370,8 @@ async function submit(runAfter: boolean): Promise<void> {
             <span class="p-label">超时（秒）</span>
             <input v-model="form.timeout" class="in" placeholder="缺省用引擎默认" />
           </div>
-        </div>
-        <div class="form-sec">
-          <div class="sec-head">
-            <span class="sec-num">2</span><b>评估场景选择</b>
-            <small>{{ mode === "new" ? "全选 / 多选场景 · 勾场景 = 选中其全部子用例 · 展开可散选单条" : "场景 chips 增删 + 用例过滤（每行一条，不带场景前缀）" }}</small>
-          </div>
+        </FormSection>
+        <FormSection num="2" title="评估场景选择" :sub='mode === "new" ? "全选 / 多选场景 · 勾场景 = 选中其全部子用例 · 展开可散选单条" : "场景 chips 增删 + 用例过滤（每行一条，不带场景前缀）"'>
           <ScenarioPicker
             v-if="mode === 'new'"
             :scenarios="scenarios"
@@ -423,7 +401,7 @@ async function submit(runAfter: boolean): Promise<void> {
               <textarea v-model="casesText" class="in" rows="4" placeholder="如 greet_basic&#10;role_follow" />
             </div>
           </template>
-        </div>
+        </FormSection>
       </div>
       <div class="d-foot">
         <button class="btn" :disabled="busy" @click="$emit('close')">取消</button>
@@ -434,8 +412,7 @@ async function submit(runAfter: boolean): Promise<void> {
           {{ mode === "new" ? "创建并运行" : mode === "copy" ? "创建并运行" : "保存并运行" }}
         </button>
       </div>
-    </aside>
-  </div>
+  </DrawerShell>
 </template>
 
 <style scoped>

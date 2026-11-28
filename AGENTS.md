@@ -124,6 +124,11 @@ token、单工具请求占比、最慢的调用和撑大上下文的输出。
 - **日志追加**（2026-11-11）：roadmap/HANDOVER 追加条目用「当前末尾真实文本」当锚点
   （old_string = 最后一段原文，new_string = 原文 + 新条目），别拿上一条目整段替换——
   会把历史记录覆盖掉。
+- **线上卡死诊断**（2026-11-29）：先 `curl --max-time 10` 打 `/api/v1/health` 定性——
+  全接口挂 = 进程/环境级问题，别对每条候选接口各烧 30s（本轮 3 条 × 30s 白等 90s）。
+  低内存（换页抖动）机器上重型 perf 计数器命令（Get-CimInstance PerfOS/PerfProc）会被
+  换页拖到超时转后台，进程画像优先用 `Get-Process` 轻采样（CPU/PM 差分 + IO 计数器差分），
+  内存定性看 `Win32_OperatingSystem` 的 FreePhysicalMemory + vmmemWSL/引擎进程 PM 排行。
 
 ## 验证门禁命令速查（2026-11-08 固化，别再试错找入口）
 
@@ -144,6 +149,8 @@ token、单工具请求占比、最慢的调用和撑大上下文的输出。
 
 多道门禁一起跑用 `;` 串联（各门禁独立看退出码再汇总），别用 `&&`——前面有
 存量失败（如 audit_func_len 超限）会把后面门禁挡住，白跑一轮（2026-11-16 踩）。
+**门禁退出码别被管道吞**：`npm run build | tail` 的 `$?` 是 tail 的（2026-11-29
+首跑误报 BUILD OK 又重跑一轮）——要 `cmd > log 2>&1; echo $?` 显式接住，日志再 tail 看。
 
 pytest：`pyproject.toml` 的 addopts 已带 `-q -n 4`，命令行不要再加 `-q`（叠成 -qq 会吞掉
 「N passed」汇总行）；关并行用 `-n0`（`-p no:xdist` 会让 `-n 4` 变成无效参数）。
@@ -184,8 +191,24 @@ tests/integration/test_accuracy_assets_api.py -q`；功能资产层 →
   new/edit/copy 三态 + `prefill` 定向执行预填；ScriptFormDrawer 行卡全量；AccFormDrawer
   六卡；PerfFormDrawer 引擎×模式×负载）+ `ScenarioPicker.vue`（单向 `select` 事件；别加
   modelValue 反向 watch——emit→reset→emit 死循环打满主线程；`initialSel` 做定向圈选）→
-  筛选栏 `components/TasksFilterBar.vue`（搜索框左置 + 尾部「＋条件」高级筛选：owner/ver
-  defineModel token，空串=未启用，页面 filtered 里做 contains 匹配；右上 slot 放
+  **搜索框统一模板（owner 2026-11-28 确认，防再犯）**：全应用所有搜索框一律用
+  `components/FilterSearchBox.vue`（点击搜索框→弹筛选项菜单→token 输值；kw 通用
+  关键词全字段兜底，vals 条件值表空串=未启用，fields=[] 纯壳无菜单）+ `utils/search.ts`
+  的 `hit()` 做页面 filtered；**新建搜索框禁止手写裸 input**（2026-11-28 前有 9 处
+  裸 input 漏改返工全军重做）。组件多根不透传 attrs，宽度用 `:deep(.fsrch)` 控制；
+  服务端单 q 查询把激活 token 值空白拼接进 q（后端 `read_request_trace` 空白拆词
+  全 AND）。**样式模板三件套（owner 2026-11-28 确认提取，同 FilterSearchBox 批次）**：
+  页头一律 `PageHead.vue`（title/crumb props，富内容走 #title/#crumb，右侧 #right，
+  h1 加类用 h1-class）；抽屉壳一律 `DrawerShell.vue`（scrim+aside+d-head，size 缺省/
+  "lg"/"xl"，d-body/d-foot 两个内容 div 留在调用点默认插槽；挂载即渲染不带内部 v-if，
+  父级沿用原 v-if 控制挂载）；表单分区一律 `FormSection.vue`（num/title/sub 可选，
+  全缺省=无头容器；style/class 单根自动落到 section 根）。**新建页头/抽屉/分区禁止
+  手写 scrim、phead、form-sec 样板**（2026-11-29 已全量迁移 53 文件：壳 18、分区 34、
+  页头 36），改观感只改模板组件，观感 CSS 仍单源 base.css；挂载测试
+  `components/__tests__/StyleTemplates.mount.test.ts`；模板观感验收看画廊页
+  `#/style/templates`（StyleGalleryPage，不进导航）。筛选栏 `components/TasksFilterBar.vue`（常用下拉左置 + FilterSearchBox
+  搜索框：owner/ver defineModel 经 vals computed 包装，空串=未启用，页面 filtered
+  里做 contains 匹配；右上 slot 放
   `ColSettings.vue` ⚙ 列设置——弹层必须 Teleport to body + fixed：.card 入场动画
   fill-mode:both 永久持有 transform、是 fixed 的包含块，弹层留在卡片内会被按卡片坐标
   偏移，2026-11-21 踩）→
@@ -261,6 +284,13 @@ tests/integration/test_accuracy_assets_api.py -q`；功能资产层 →
   None）→ 前端 `PerfTaskDetailPage.vue` summaries computed（`run.summaries?.length
   ? run : ts.summaries`——运行中 /runs/{id} summaries 恒 []，空数组 truthy 别短路）
   → 测试 test_perf_adapter / test_locust_adapter 的 TestPartialTimeseries。
+  **2026-11-28 增量缓存**：partial 轮询三级成本控制（此前每轮询每档 5 次整库
+  快照拷贝）——①签名命中（perf `_ts_sig` / locust `_metrics_sig`，mtime_ns+size）
+  缓存响应重锚 ts 直接返回零拷贝；②签名变更每档共享一次快照（leaf 读库助手
+  带 `opened` 参数，关闭/清理归调用方）；③perf 点序列 rowid 水位增量折叠
+  （`_ts_fold`/`_ts_state_points`，已冻结桶不重算；乱序/缓存损坏回退全量管线）。
+  缓存侧车 `timeseries_partial_cache.json`（perf_common `ts_cache_*` 原子写），
+  改 partial 管线两侧同步考虑缓存失效；另修 `_ms` p95 未排序取错分位。
 
 ## 改动收尾必答：要不要重启（2026-11-11 owner 要求，长期有效）
 

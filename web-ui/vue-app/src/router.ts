@@ -31,6 +31,7 @@ import RelRunsPage from "./pages/RelRunsPage.vue";
 import RelTaskDetailPage from "./pages/RelTaskDetailPage.vue";
 import RelScenariosPage from "./pages/RelScenariosPage.vue";
 import PlaceholderPage from "./pages/PlaceholderPage.vue";
+import StyleGalleryPage from "./pages/StyleGalleryPage.vue";
 import { COMMON_PAGES, DOMAINS } from "./nav-config";
 
 const placeholder = (label: string): Partial<RouteRecordRaw> & { component: typeof PlaceholderPage } => ({
@@ -239,6 +240,11 @@ export default createRouter({
       path: "/reliability/scenarios",
       component: RelScenariosPage,
       meta: { domain: "reliability", label: "故障场景库" },
+    },
+    {
+      path: "/style/templates",
+      component: StyleGalleryPage,
+      meta: { domain: "functional", label: "样式模板" },
     },
     ...placeholderRoutes,
     { path: "/:pathMatch(.*)*", redirect: "/functional/runs" },

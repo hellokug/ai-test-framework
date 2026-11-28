@@ -12,6 +12,7 @@ import { toast } from "../stores/toast";
 import { shortTime } from "../utils/format";
 import type { VersionResult } from "../types";
 import ScoreBar from "../components/ScoreBar.vue";
+import PageHead from "../components/PageHead.vue";
 
 const router = useRouter();
 const items = ref<VersionResult[]>([]);
@@ -69,16 +70,10 @@ function dimsOf(v: VersionResult): string {
 
 <template>
   <div class="wrap">
-    <header class="phead">
-      <div>
-        <h1>版本结果库</h1>
-        <div class="crumb">功能任务 spec 带 version 执行后自动归档 · 分析口径只读本库</div>
-      </div>
-      <div class="phead-r">
-        <button class="btn" :disabled="loading" @click="load">↻ 刷新</button>
-        <button class="btn" @click="router.push('/functional/board')">质量大屏 →</button>
-      </div>
-    </header>
+    <PageHead title="版本结果库" crumb="功能任务 spec 带 version 执行后自动归档 · 分析口径只读本库">
+      <template #right><button class="btn" :disabled="loading" @click="load">↻ 刷新</button>
+        <button class="btn" @click="router.push('/functional/board')">质量大屏 →</button></template>
+    </PageHead>
     <section class="card">
       <div class="toolbar">
         <span class="pginfo">版本</span>

@@ -23,6 +23,8 @@ import {
   type PerfThresholdRuleRow,
 } from "../utils/perfMetrics";
 import type { ModelSource, PerfDataset, PerfThresholdRule, Task, TaskSpec, TargetSpec } from "../types";
+import DrawerShell from "./DrawerShell.vue";
+import FormSection from "./FormSection.vue";
 
 /** 抽屉数据源最小面：Task（任务列表）与 PerfScript（脚本库快照）都满足——
  * fillSpec/提交链路只读 id/name/spec，不读 status 等任务态字段 */
@@ -525,21 +527,9 @@ async function submit(runAfter = true): Promise<void> {
 </script>
 
 <template>
-  <div>
-    <div class="scrim" @click="$emit('close')"></div>
-    <aside class="drawer drawer-xl">
-      <div class="d-head">
-        <div class="row">
-          <h2>{{ isScript
-            ? (isCopy ? `复制脚本 · ${(task?.id || "").slice(0, 8)}` : isEdit ? `编辑脚本 · ${(task?.id || "").slice(0, 8)}` : "新建脚本")
-            : (isCopy ? `复制压测任务 · ${(task?.id || "").slice(0, 8)}` : isEdit ? `编辑压测配置 · ${(task?.id || "").slice(0, 8)}` : "新建压测任务") }}</h2>
-          <div class="op" @click="$emit('close')">✕</div>
-        </div>
-        <div class="crumb">压测客户端不自研（evalscope-perf / locust）· aite 编排与统一入库 · TTFT/TPOT/ITL/吞吐分档</div>
-      </div>
+  <DrawerShell :title='isScript ? (isCopy ? `复制脚本 · ${(task?.id || "").slice(0, 8)}` : isEdit ? `编辑脚本 · ${(task?.id || "").slice(0, 8)}` : "新建脚本") : (isCopy ? `复制压测任务 · ${(task?.id || "").slice(0, 8)}` : isEdit ? `编辑压测配置 · ${(task?.id || "").slice(0, 8)}` : "新建压测任务")' size="xl" crumb="压测客户端不自研（evalscope-perf / locust）· aite 编排与统一入库 · TTFT/TPOT/ITL/吞吐分档" @close="$emit('close')">
       <div class="d-body">
-        <div class="form-sec">
-          <div class="sec-head"><span class="sec-num">1</span><b>引擎与模式</b></div>
+        <FormSection num="1" title="引擎与模式">
           <div class="chips-edit" style="margin-bottom: 10px">
             <span v-for="e in ENGINES" :key="e.key" class="chip" :class="{ on: form.engine === e.key }" style="cursor: pointer" @click="form.engine = e.key">{{ e.label }}</span>
           </div>
@@ -549,10 +539,9 @@ async function submit(runAfter = true): Promise<void> {
           <div v-if="form.perfMode === 'probe'" class="hint" style="font-size: 11.5px; color: var(--tx3); margin-top: 8px">
             probe = SLA 下二分搜索最大并发（sla 指标集 fail-fast 校验；总预算 duration 看门狗到点截断收已完成轮）
           </div>
-        </div>
+        </FormSection>
 
-        <div class="form-sec">
-          <div class="sec-head"><span class="sec-num">2</span><b>基础</b><small>任务标识与被测对象</small></div>
+        <FormSection num="2" title="基础" sub="任务标识与被测对象">
           <div class="p-row">
             <span class="p-label">{{ isScript ? "脚本名称" : "任务名称" }}</span>
             <input v-model="form.name" class="in" :placeholder="isScript ? '脚本库内唯一，必填（重复保存 409）' : '同域唯一（可留空自动）'" style="max-width: 380px" />
@@ -588,10 +577,9 @@ async function submit(runAfter = true): Promise<void> {
               <button class="btn sm" type="button" title="就地创建到全局版本管理" @click="createVersionInline">＋ 新版本</button>
             </div>
           </div>
-        </div>
+        </FormSection>
 
-        <div class="form-sec">
-          <div class="sec-head"><span class="sec-num">3</span><b>数据集</b><small>个人数据集逐行取 prompt / 固定输出（可复现曲线）</small></div>
+        <FormSection num="3" title="数据集" sub="个人数据集逐行取 prompt / 固定输出（可复现曲线）">
           <div class="chips-edit" style="margin-bottom: 10px">
             <span class="chip" :class="{ on: form.loadKind === 'dataset' }" style="cursor: pointer" @click="form.loadKind = 'dataset'">个人数据集</span>
             <span class="chip" :class="{ on: form.loadKind === 'synthetic' }" style="cursor: pointer" @click="form.loadKind = 'synthetic'">固定输出</span>
@@ -631,10 +619,9 @@ async function submit(runAfter = true): Promise<void> {
               固定输出 = 确定性合成固定输入 + 输出定长——输入一致则输出分布一致，曲线可比
             </div>
           </template>
-        </div>
+        </FormSection>
 
-        <div class="form-sec">
-          <div class="sec-head"><span class="sec-num">4</span><b>扩展参数</b><small>逐行显式填写才透传（留空 = 端点缺省）</small></div>
+        <FormSection num="4" title="扩展参数" sub="逐行显式填写才透传（留空 = 端点缺省）">
           <div class="p-row">
             <span class="p-label">temperature<i class="q" title="采样温度 0~2，越高越随机">?</i></span>
             <input v-model="form.temperature" class="in" style="max-width: 300px" />
@@ -683,10 +670,10 @@ async function submit(runAfter = true): Promise<void> {
             <span class="p-label">custom_json<i class="q" title="兜底透传：evalscope-perf 按键展开为 CLI 参数（snake_case 键，如 {&quot;ignore_eos&quot;: true}，同键覆盖上方显式参数）；locust 合并进请求体 extra_body。可空">?</i></span>
             <textarea v-model="form.customJson" class="in mono" rows="2" spellcheck="false" placeholder='JSON 对象兜底，如 {"ignore_eos": true, "min_tokens": 8}' style="max-width: 420px" />
           </div>
-        </div>
+        </FormSection>
 
-        <div class="form-sec">
-          <div class="sec-head"><span class="sec-num">5</span><b>压力（{{ form.perfMode }}）</b><small>每项一行 · 枚举走筛选框</small></div>
+        <FormSection num="5" sub="每项一行 · 枚举走筛选框">
+          <template #title>压力（{{ form.perfMode }}）</template>
           <template v-if="form.perfMode === 'baseline'">
             <div class="p-row">
               <span class="p-label">并发数<i class="req">*</i><i class="q" title="固定并发基准（--parallel）">?</i></span>
@@ -796,10 +783,9 @@ async function submit(runAfter = true): Promise<void> {
             <span class="p-label">强制停止（分钟）<i class="q" title="到点杀进程树；未返回请求不计入统计">?</i></span>
             <input v-model="form.forceStopMinutes" class="in" placeholder="到点杀树，未返回不计入" style="max-width: 220px" />
           </div>
-        </div>
+        </FormSection>
 
-        <div class="form-sec">
-          <div class="sec-head"><span class="sec-num">6</span><b>阈值判定</b><small>低代码规则组 · and / or / ! 组合（可空 = 仅记录不判定）</small></div>
+        <FormSection num="6" title="阈值判定" sub="低代码规则组 · and / or / ! 组合（可空 = 仅记录不判定）">
           <div v-for="(r, i) in form.ruleRows" :key="i" class="p-row" style="gap: 8px; flex-wrap: wrap; align-items: center">
             <span class="p-label" style="min-width: 72px">
               <SelBox v-if="i > 0" v-model="form.ruleRows[i - 1].join" :options="JOIN_OPTS" width="84px" title="本条与上一条的连接符" />
@@ -815,7 +801,7 @@ async function submit(runAfter = true): Promise<void> {
             <button class="btn sm" type="button" @click="form.ruleRows.push(emptyRuleRow())">＋ 添加指标</button>
             <span class="hint mono" style="font-size: 11px; color: var(--tx3)">{{ rulesPreview || "未配置规则 = 仅记录不判定；缺指标的整组记「未判定」" }}</span>
           </div>
-        </div>
+        </FormSection>
       </div>
       <div class="d-foot">
         <button class="btn" :disabled="busy" @click="$emit('close')">取消</button>
@@ -828,8 +814,7 @@ async function submit(runAfter = true): Promise<void> {
           <button class="btn primary" :disabled="busy" @click="submit(true)">{{ isCopy ? "创建并运行" : isEdit ? "保存并运行" : "启动压测" }}</button>
         </template>
       </div>
-    </aside>
-  </div>
+  </DrawerShell>
 </template>
 
 <style scoped>

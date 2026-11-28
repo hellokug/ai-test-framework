@@ -6,6 +6,7 @@ import { ensureLive, live } from "../api/client";
 import * as C from "../api/common";
 import { toast } from "../stores/toast";
 import type { SecretEntry } from "../types";
+import PageHead from "../components/PageHead.vue";
 
 const secrets = ref<SecretEntry[]>([]);
 const loading = ref(true);
@@ -79,13 +80,9 @@ async function del(s: SecretEntry): Promise<void> {
 
 <template>
   <div class="wrap">
-    <header class="phead">
-      <div>
-        <h1>密钥管理</h1>
-        <div class="crumb">密钥仓（api_key_env 引用名）· 掩码回显 · 明文不回传</div>
-      </div>
-      <div class="phead-r"><button class="btn" :disabled="loading" @click="load">↻ 刷新</button></div>
-    </header>
+    <PageHead title="密钥管理" crumb="密钥仓（api_key_env 引用名）· 掩码回显 · 明文不回传">
+      <template #right><button class="btn" :disabled="loading" @click="load">↻ 刷新</button></template>
+    </PageHead>
     <section class="card">
       <div class="toolbar">
         <input v-model="form.name" class="in mono" placeholder="密钥名（环境变量名，如 OPENAI_API_KEY）" style="width: 300px" />

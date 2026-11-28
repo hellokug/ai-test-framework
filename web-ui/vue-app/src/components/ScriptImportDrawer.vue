@@ -5,6 +5,8 @@ import { ref } from "vue";
 import * as F from "../api/functional";
 import { toast } from "../stores/toast";
 import type { Scenario } from "../types";
+import DrawerShell from "./DrawerShell.vue";
+import FormSection from "./FormSection.vue";
 
 const props = defineProps<{ scenarios: Scenario[]; presetScenario?: string }>();
 const emit = defineEmits<{ close: []; saved: [] }>();
@@ -64,16 +66,9 @@ async function submit(): Promise<void> {
 </script>
 
 <template>
-  <div>
-    <div class="scrim" @click="$emit('close')"></div>
-    <aside class="drawer">
-      <div class="d-head">
-        <div class="row"><h2>从数据集导入脚本</h2><div class="op" @click="$emit('close')">✕</div></div>
-        <div class="crumb">平台数据集 / 粘贴 jsonl 二选一 · 保存时逐行过 harness.Case 真实校验</div>
-      </div>
+  <DrawerShell title="从数据集导入脚本" crumb="平台数据集 / 粘贴 jsonl 二选一 · 保存时逐行过 harness.Case 真实校验" @close="$emit('close')">
       <div class="d-body">
-        <div class="form-sec">
-          <div class="sec-head"><span class="sec-num">1</span><b>归属与标识</b></div>
+        <FormSection num="1" title="归属与标识">
           <div class="p-row">
             <span class="p-label">目标场景<i class="req">*</i></span>
             <select v-model="form.scenarioId" class="in" style="max-width: 380px" :disabled="!!presetScenario">
@@ -95,9 +90,8 @@ async function submit(): Promise<void> {
               <option>基础</option><option>边界</option><option>异常</option><option>兼容</option><option>迁移</option>
             </select>
           </div>
-        </div>
-        <div class="form-sec">
-          <div class="sec-head"><span class="sec-num">2</span><b>数据来源</b><small>二选一</small></div>
+        </FormSection>
+        <FormSection num="2" title="数据来源" sub="二选一">
           <div class="chips-edit" style="margin-bottom: 10px">
             <span class="chip" :class="{ on: form.useDs }" style="cursor: pointer" @click="form.useDs = true">平台数据集</span>
             <span class="chip" :class="{ on: !form.useDs }" style="cursor: pointer" @click="form.useDs = false">粘贴 jsonl</span>
@@ -110,12 +104,11 @@ async function submit(): Promise<void> {
             <span class="p-label">jsonl 文本<i class="req">*</i></span>
             <textarea v-model="form.jsonl" class="in" rows="10" spellcheck="false" placeholder='{"id": "case_1", "desc": "…", "messages": […], "expect": {…}}' />
           </div>
-        </div>
+        </FormSection>
       </div>
       <div class="d-foot">
         <button class="btn" :disabled="busy" @click="$emit('close')">取消</button>
         <button class="btn primary" :disabled="busy" @click="submit">导入（真实校验）</button>
       </div>
-    </aside>
-  </div>
+  </DrawerShell>
 </template>
