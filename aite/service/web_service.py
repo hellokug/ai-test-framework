@@ -191,6 +191,31 @@ def load_run_timeseries(run: dict) -> dict | None:
     return data
 
 
+def load_run_partial_stats(run: dict, *, cases_limit: int = 200) -> dict | None:
+    """运行中实时统计（Fn/Acc 详情页轮询数据源）：按域路由到适配器 partial 函数。
+
+    功能域解析 results/*.jsonl（harness 逐 case flush）、精度域解析
+    reviews/**/*.jsonl（evalscope 逐样本 flush）——两者都是引擎增量落盘产物，
+    全量重扫现算（partial=true），前端 5s 轮询即「每跑完一题重算一次」。
+    仅运行态启用（running/stopping/pending）：终态由 run_metric_summary
+    （/runs/{id} summaries，DB 权威）接替，此处返回 None（404 语义由路由定）。
+    非 Fn/Acc 域（perf/reliability/自研引擎）返回 None；懒导入——aite.tools
+    包 __init__ 注册适配器，顶层导入成环。"""
+    if run.get("status") not in ("running", "stopping", "pending"):
+        return None
+    work_dir = (run.get("details") or {}).get("work_dir")
+    if not work_dir:
+        return None
+    domain = run_domain(run)
+    if domain == "functional":
+        from aite.tools.pytest_adapter import partial_stats  # 懒导入，见 docstring
+        return partial_stats(Path(work_dir), cases_limit=cases_limit)
+    if domain == "accuracy":
+        from aite.tools.evalscope_adapter import partial_stats  # 懒导入，见 docstring
+        return partial_stats(Path(work_dir))
+    return None
+
+
 def load_run_requests(run: dict, *, level: str | None = None,
                       failed: bool = False, q: str = "",
                       offset: int = 0, limit: int = 50) -> dict | None:
@@ -377,7 +402,8 @@ def load_run_logs(run: dict, *, scope: str = "logs", max_bytes: int = 200_000) -
 
 
 __all__ = ["compute_platform_stats", "filter_runs_by_domain",
-           "import_functional_dataset", "load_run_logs", "load_run_samples",
+           "import_functional_dataset", "load_run_logs", "load_run_partial_stats",
+           "load_run_samples",
            "load_run_timeseries",
            "parse_jsonl_records", "run_domain", "select_manual_tasks",
            "to_import_cases"]

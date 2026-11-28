@@ -12,7 +12,7 @@ import pytest
 
 from aite import config
 from aite.tools.base import ToolRunRequest
-from aite.tools.pytest_adapter import PytestAdapter
+from aite.tools.pytest_adapter import PytestAdapter, partial_stats
 
 FT_FIXTURES = Path(__file__).parent.parent / "fixtures" / "ft_scenarios"
 FT_JSONL = Path(__file__).parent.parent / "fixtures" / "ft_jsonl"
@@ -59,7 +59,7 @@ class TestBuildConfig:
         assert sc["junit_xml"] == str(Path("w/junit/s1.xml"))
         assert sc["log"] == str(Path("w/logs/s1.log"))
         argv = cfg["argv"]["s1"]
-        assert argv[1:3] == ["-m", "pytest"]
+        assert argv[1:4] == ["-u", "-m", "pytest"]     # -u = 场景日志 fd 直通不块缓冲
         assert str(root / "s1") in argv
         assert f"--junitxml={sc['junit_xml']}" in argv
         assert "aite.functional.harness" in argv       # 插件按导入路径加载
@@ -401,3 +401,128 @@ async def test_run_emits_scenario_progress_frames(tmp_path):
         ("with_failure", "scenario_done", 1),      # 有失败用例 rc=1（正常完成）
     ]
     assert "执行中" in frames[0]["note"] and "完成" in frames[1]["note"]
+
+
+class TestBuildConfigTotal:
+    def test_total_from_cases_jsonl_and_filter(self, tmp_path):
+        """场景 total = cases.jsonl 用例数（partial 进度分母）；cases 过滤时 = 选中 nodeid 数。"""
+        root = _jsonl_root(tmp_path, {"s1": ["a", "b"]})
+        cfg = PytestAdapter().build_config(
+            make_request(tests_dir=root, work_dir=Path("w")))
+        assert cfg["scenarios"][0]["total"] == 2
+        cfg = PytestAdapter().build_config(
+            make_request(tests_dir=root, cases=["a"], work_dir=Path("w")))
+        assert cfg["scenarios"][0]["total"] == 1
+
+    def test_total_none_for_handwritten_scenario(self, tmp_path):
+        (tmp_path / "hw").mkdir()
+        (tmp_path / "hw" / "test_x.py").write_text("def test_x():\n    pass\n")
+        cfg = PytestAdapter().build_config(
+            make_request(datasets=["hw"], tests_dir=str(tmp_path), work_dir=Path("w")))
+        assert cfg["scenarios"][0]["total"] is None
+
+
+class TestPartialStats:
+    """partial_stats：results/*.jsonl 增量留痕 → 运行中实时统计
+    （GET /runs/{id}/stats 数据源；每跑完一题下一拍轮询即重算）。"""
+
+    @staticmethod
+    def _rec(key, passed=True):
+        return {"external_key": key, "desc": f"{key} 描述", "meta": {"type": "api"},
+                "messages": [{"role": "user", "content": "hi"}], "params": {"x": "1"},
+                "tools": [], "expect": {"nonempty": True},
+                "response": {"choices": [{"message": {"content": "ok"}}]},
+                "passed": passed,
+                "error": None if passed else "E   AssertionError: boom"}
+
+    @staticmethod
+    def _seed(tmp_path, rows_by_scen, totals=None):
+        d = tmp_path / "results"
+        d.mkdir(parents=True, exist_ok=True)
+        for scen, rows in rows_by_scen.items():
+            lines = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
+            (d / f"{scen}.jsonl").write_text(lines, encoding="utf-8")
+        if totals is not None:
+            (d / "_totals.json").write_text(json.dumps(totals), encoding="utf-8")
+
+    def test_summaries_overall_and_per_scenario(self, tmp_path):
+        self._seed(tmp_path, {"s1": [self._rec("a"), self._rec("b", passed=False)],
+                              "s2": [self._rec("c")]}, totals={"s1": 3, "s2": 1})
+        data = partial_stats(tmp_path)
+        assert data["engine"] == "pytest" and data["partial"] is True
+        sums = data["summaries"]
+        (ov,) = [s for s in sums if s["dataset"] is None]
+        assert ov["metric"] == "pass_rate"
+        assert ov["count"] == 3                      # overall 行 count 加权
+        assert ov["value"] == pytest.approx(2 / 3)
+        assert ov["threshold"] is None and ov["passed"] is None   # 判定等收口阈值行
+        scen = {s["dataset"]: s for s in sums if s["dataset"]}
+        assert scen["pytest:s1"]["value"] == pytest.approx(0.5)
+        assert scen["pytest:s1"]["count"] == 2
+        assert scen["pytest:s2"]["value"] == 1.0
+
+    def test_progress_from_totals(self, tmp_path):
+        self._seed(tmp_path, {"s1": [self._rec("a")]}, totals={"s1": 50})
+        assert partial_stats(tmp_path)["progress"] == {"done": 1, "total": 50}
+
+    def test_progress_total_none_without_totals(self, tmp_path):
+        self._seed(tmp_path, {"s1": [self._rec("a")]})
+        assert partial_stats(tmp_path)["progress"]["total"] is None
+
+    def test_case_rows_match_cases_endpoint_shape(self, tmp_path):
+        self._seed(tmp_path, {"s1": [self._rec("a"), self._rec("b", passed=False)]})
+        data = partial_stats(tmp_path)
+        (row,) = [c for c in data["cases"] if c["external_key"] == "b"]
+        assert row["dataset"] == "pytest:s1"
+        assert row["metadata"] == {"type": "api"}
+        assert row["input"] == [{"role": "user", "content": "hi"}]
+        assert row["raw"]["params"] == {"x": "1"}
+        assert row["metrics"][0]["passed"] is False
+        assert row["error"] == "E   AssertionError: boom"
+
+    def test_cases_limit_tail(self, tmp_path):
+        self._seed(tmp_path, {"s1": [self._rec(f"k{i}") for i in range(5)]})
+        data = partial_stats(tmp_path, cases_limit=3)
+        assert data["cases_total"] == 5
+        assert [c["external_key"] for c in data["cases"]] == ["k2", "k3", "k4"]   # 尾部优先
+
+    def test_bad_lines_tolerated(self, tmp_path):
+        d = tmp_path / "results"
+        d.mkdir(parents=True)
+        (d / "s1.jsonl").write_text(
+            "not-json\n" + json.dumps(self._rec("a")) + "\n[1]\n", encoding="utf-8")
+        assert partial_stats(tmp_path)["progress"]["done"] == 1
+
+    def test_no_results_returns_none(self, tmp_path):
+        assert partial_stats(tmp_path) is None       # 无 results 目录
+        (tmp_path / "results").mkdir()
+        assert partial_stats(tmp_path) is None       # 目录在但无 jsonl
+
+    def test_overlong_fields_clipped(self, tmp_path):
+        rec = self._rec("a")
+        rec["response"] = {"body": "x" * 20000}
+        self._seed(tmp_path, {"s1": [rec]})
+        (row,) = partial_stats(tmp_path)["cases"]
+        assert isinstance(row["output"], str) and len(row["output"]) == 8001   # 截断+省略号
+
+
+class TestLoadRunPartialStatsGate:
+    def test_gate_and_routing(self, tmp_path):
+        """仅运行态启用（终态→None）；engine 路由 functional→pytest /
+        accuracy→evalscope partial。"""
+        from aite.service.web_service import load_run_partial_stats
+        results = tmp_path / "results"
+        results.mkdir()
+        (results / "s1.jsonl").write_text(
+            json.dumps(TestPartialStats._rec("a")) + "\n", encoding="utf-8")
+        run = {"status": "running", "config": {"engine": "pytest"},
+               "details": {"work_dir": str(tmp_path)}}
+        data = load_run_partial_stats(run)
+        assert data is not None and data["engine"] == "pytest"
+        for st in ("passed", "failed", "error"):
+            assert load_run_partial_stats({**run, "status": st}) is None
+        assert load_run_partial_stats({**run, "details": {}}) is None
+        # accuracy 域路由到 evalscope partial（无 reviews 产物 → None）
+        acc = {"status": "running", "config": {"engine": "evalscope"},
+               "details": {"work_dir": str(tmp_path)}}
+        assert load_run_partial_stats(acc) is None

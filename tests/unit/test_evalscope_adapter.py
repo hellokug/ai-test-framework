@@ -14,7 +14,7 @@ import pytest
 
 from aite.tools import evalscope_adapter as ea
 from aite.tools.base import ToolRunRequest
-from aite.tools.evalscope_adapter import EvalscopeAdapter
+from aite.tools.evalscope_adapter import EvalscopeAdapter, partial_stats
 
 
 def make_req(tmp_path, dataset="gpqa_diamond", thresholds=None, auto=False):
@@ -233,3 +233,71 @@ class TestSwebenchDockerPreflight:
 
     def test_failure_hint_passthrough(self):
         assert ea.apply_failure_hint("plain boom") == "plain boom"
+
+
+class TestPartialStats:
+    """partial_stats：reviews/*.jsonl 逐样本增量评分 → 运行中实时统计
+    （GET /runs/{id}/stats 数据源）。"""
+
+    @staticmethod
+    def _row(i, value=1.0, main="accuracy"):
+        return {"index": i, "target": "42",
+                "messages": [{"role": "user", "content": f"q{i}"}],
+                "sample_score": {"score": {"value": {"accuracy": value},
+                                           "status": "success",
+                                           "main_score_name": main,
+                                           "extracted_prediction": "42"},
+                                 "sample_id": i}}
+
+    @staticmethod
+    def _seed(tmp_path, rows, name="aime26_default.jsonl"):
+        d = tmp_path / "reviews" / "deepseek-chat"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / name).write_text(
+            "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows),
+            encoding="utf-8")
+
+    def test_summaries_mean_and_overall(self, tmp_path):
+        self._seed(tmp_path, [self._row(0, 1.0), self._row(1, 0.0), self._row(2, 1.0)])
+        data = partial_stats(tmp_path)
+        assert data["engine"] == "evalscope" and data["partial"] is True
+        assert data["progress"] == {"done": 3, "total": None}
+        assert data["error_samples"] == 0
+        (ov,) = [s for s in data["summaries"] if s["dataset"] is None]
+        assert ov["metric"] == "accuracy" and ov["count"] == 3
+        assert ov["value"] == pytest.approx(2 / 3)
+        (row,) = [s for s in data["summaries"] if s["dataset"]]
+        assert row["dataset"] == "evalscope:aime26"   # 文件名去 _default + 前缀（终态同口径）
+        assert row["threshold"] is None and row["passed"] is None
+
+    def test_error_samples_counted(self, tmp_path):
+        """未出分（value 缺失/非数值）→ 不进均值、计执行失败样本。"""
+        bad = self._row(0)
+        bad["sample_score"]["score"]["value"] = {}
+        self._seed(tmp_path, [self._row(1, 1.0), bad])
+        data = partial_stats(tmp_path)
+        assert data["progress"]["done"] == 2
+        assert data["error_samples"] == 1
+        (row,) = [s for s in data["summaries"] if s["dataset"]]
+        assert row["count"] == 1 and row["value"] == 1.0
+
+    def test_main_name_missing_falls_back_to_first_key(self, tmp_path):
+        r = self._row(0, main="nope")
+        r["sample_score"]["score"]["value"] = {"mean_acc": 0.5}
+        self._seed(tmp_path, [r])
+        (row,) = [s for s in partial_stats(tmp_path)["summaries"] if s["dataset"]]
+        assert row["metric"] == "mean_acc"
+
+    def test_bad_lines_tolerated(self, tmp_path):
+        d = tmp_path / "reviews" / "m"
+        d.mkdir(parents=True)
+        (d / "ds_default.jsonl").write_text(
+            "garbage\n" + json.dumps(self._row(0)) + "\n", encoding="utf-8")
+        assert partial_stats(tmp_path)["progress"]["done"] == 1
+
+    def test_no_reviews_returns_none(self, tmp_path):
+        assert partial_stats(tmp_path) is None
+
+    def test_empty_reviews_returns_none(self, tmp_path):
+        self._seed(tmp_path, [])
+        assert partial_stats(tmp_path) is None

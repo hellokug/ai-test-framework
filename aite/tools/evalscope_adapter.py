@@ -18,6 +18,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -214,6 +215,43 @@ def _dispatch_line(line: str, cb) -> None:
 def _is_identity_conflict(tail: str) -> bool:
     """evalscope 续推身份校验失败：上次目录无快照（中断早于落盘）或异版本写入。"""
     return "Cached evaluation identity does not match" in tail
+
+
+def _track_review_progress(work_dir: Path, seen: dict[str, int],
+                           marker_path: Path) -> None:
+    """reviews/**/*.jsonl 行数 diff → 逐题完成标记追加进 logs/aite_progress.log。
+
+    evalscope 判分主循环每完成一题即 flush 一行（跨进程可读），监督循环 3s
+    一拍 diff 行数，每数据集新增时写一行「已完成 N 题（+k）」——运行中
+    「日志」tab 直接可见答题进度（evalscope 自身心跳是 60s 粒度）。读/写
+    失败静默跳过：标记是观测辅助，绝不拖垮 run。"""
+    try:
+        files = sorted(work_dir.glob("reviews/**/*.jsonl"))
+    except OSError:
+        return
+    if not files:
+        return
+    lines: list[str] = []
+    for p in files:
+        try:
+            with p.open(encoding="utf-8", errors="replace") as f:
+                n = sum(1 for _ in f)
+        except OSError:
+            continue
+        prev = seen.get(str(p), 0)
+        if n > prev:
+            label = p.stem.removesuffix("_default")
+            lines.append(f"[aite] {time.strftime('%H:%M:%S')} "
+                         f"{label} 已完成 {n} 题（+{n - prev}）")
+        seen[str(p)] = n
+    if not lines:
+        return
+    try:
+        marker_path.parent.mkdir(parents=True, exist_ok=True)
+        with marker_path.open("a", encoding="utf-8", newline="\n") as f:
+            f.write("\n".join(lines) + "\n")
+    except OSError:
+        pass
 
 
 @register_tool("evalscope")
@@ -509,6 +547,10 @@ print("[dep-preflight] done:",
                 cwd=str(work_dir), env=env, stdout=out_fh, stderr=err_fh)
         deadline = asyncio.get_event_loop().time() + timeout_s
         offset = 0
+        # 逐题完成标记：reviews jsonl 行数 diff → logs/aite_progress.log
+        # （evalscope 判分逐题 flush，监督循环每拍 diff 行数即可见「跑完几题」）
+        seen_reviews: dict[str, int] = {}
+        marker_path = work_dir / "logs" / "aite_progress.log"
         try:
             while proc.poll() is None:
                 if asyncio.get_event_loop().time() > deadline:
@@ -523,6 +565,7 @@ print("[dep-preflight] done:",
                         offset = fh.tell()
                     for raw_line in new_text.splitlines():
                         _dispatch_line(raw_line, req.progress_cb)
+                _track_review_progress(work_dir, seen_reviews, marker_path)
                 await asyncio.sleep(3)
         except BaseException:
             kill_tree(proc)
@@ -603,3 +646,63 @@ print("[dep-preflight] done:",
         for name, path in files.items():
             out.report_files.setdefault(name, path)
         return out
+
+
+def partial_stats(work_dir: Path) -> dict | None:
+    """运行中实时统计（/runs/{id}/stats 数据源）：reviews/**/*.jsonl 逐样本
+    增量评分 → partial 汇总行（数据集行 + count 加权 overall 行）。
+
+    evalscope 主循环每完成一题即 flush 一行（跨进程可读），此处全量重扫即得
+    「截至当前」的统计——前端 5s 轮询天然实现「每跑完一题重算一次」。metric
+    名取 sample_score.score.main_score_name（缺 → value 字典首键，再缺
+    "score"），与 load_run_samples 逐样本行同源。dataset 标签 = reviews 文件名
+    去 _default 后缀 + "evalscope:" 前缀（终态 reports/*.json collect 同口径；
+    多子集基准运行中按子集文件粒度展示）。threshold/passed 恒 None（判定等
+    收口阈值行，对齐 perf partial_timeseries）。无 reviews 产物返回 None
+    （404 语义由路由定——起跑早期正常，前端降级到 run.details.progress）。
+    """
+    root = Path(work_dir)
+    files = sorted(root.glob("reviews/**/*.jsonl"))
+    if not files:
+        return None
+    acc: dict[str, dict[str, list[float]]] = {}   # dataset -> metric -> [values]
+    done = 0
+    errors = 0
+    for p in files:
+        dataset = p.stem.removesuffix("_default")
+        with p.open(encoding="utf-8", errors="replace") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    raw = json.loads(line)
+                except ValueError:
+                    continue   # 单行损坏不致命（load_run_samples 同口径容忍）
+                if not isinstance(raw, dict):
+                    continue
+                done += 1
+                sc = (raw.get("sample_score") or {}).get("score") or {}
+                values = sc.get("value") if isinstance(sc.get("value"), dict) else {}
+                main = sc.get("main_score_name")
+                metric = str(main if main in values
+                             else next(iter(values), "score"))
+                value = values.get(metric)
+                if isinstance(value, bool) or not isinstance(value, (int, float)):
+                    errors += 1   # 未出分（模型调用异常/判分失败）→ 计执行失败样本
+                    continue
+                acc.setdefault(dataset, {}).setdefault(metric, []).append(float(value))
+    if not done:
+        return None
+    rows = [ToolMetricRow(dataset=f"evalscope:{ds}", metric=m,
+                          value=sum(v) / len(v), count=len(v),
+                          threshold=None, passed=None)
+            for ds, metrics in acc.items() for m, v in metrics.items()]
+    from aite.tools import serialize_summaries  # 懒导入：tools 包 __init__ 注册适配器，顶层成环
+    return {
+        "engine": "evalscope",
+        "partial": True,
+        "progress": {"done": done, "total": None},   # total 由前端并 run.details.progress（心跳计数）
+        "error_samples": errors,
+        "summaries": serialize_summaries(rows),
+    }

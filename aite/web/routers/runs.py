@@ -16,6 +16,7 @@ from aite.service import execute_suite, resolve_suite
 from aite.service.web_service import (
     filter_runs_by_domain,
     load_run_logs,
+    load_run_partial_stats,
     load_run_requests,
     load_run_samples,
     load_run_timeseries,
@@ -173,6 +174,29 @@ async def run_timeseries(run_id: str, state: Any = Depends(get_state)):
         raise HTTPException(500, str(exc)) from exc
     if data is None:
         raise HTTPException(404, "no perf timeseries for this run")
+    data["run_id"] = run_id
+    data["status"] = run["status"]
+    return data
+
+
+@router.get("/runs/{run_id}/stats")
+async def run_live_stats(run_id: str, state: Any = Depends(get_state),
+                         cases_limit: int = Query(200, ge=1, le=2000)):
+    """运行中实时统计（Fn/Acc 详情页 5s 轮询数据源）：每题/每用例完成即重算的
+    partial 汇总 + 进度 +（功能域）已完成用例行。
+
+    功能域解析 work_dir/results/*.jsonl（harness 逐 case 落盘）、精度域解析
+    reviews/**/*.jsonl（evalscope 逐样本 flush）——均为引擎增量落盘产物，
+    全量重扫现算（partial=true，threshold/passed=None 等收口阈值行接替）。
+    仅运行态有数据：终态由 /runs/{id} summaries（DB 权威）接替 → 此处 404；
+    非 Fn/Acc 域 / 无增量产物 / 无 work_dir → 404。
+    """
+    run = await state.repo.get_run(run_id)
+    if not run:
+        raise HTTPException(404, "run not found")
+    data = load_run_partial_stats(run, cases_limit=cases_limit)
+    if data is None:
+        raise HTTPException(404, "no live stats for this run")
     data["run_id"] = run_id
     data["status"] = run["status"]
     return data

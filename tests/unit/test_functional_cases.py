@@ -392,6 +392,32 @@ class TestRecordResultSnapshot:
         blob = "x" * 3000
         assert _compact_longrepr(blob) == blob[-2000:]
 
+    def test_record_appends_log_marker(self, tmp_path, monkeypatch):
+        """逐 case 完成标记 → AITE_FT_LOG 指向的场景日志（运行中「日志」tab
+        与 pytest stdout 同文件增量可见）；PASS/FAIL + 用例 id + 失败首行。"""
+        results_file = tmp_path / "results.jsonl"
+        log_file = tmp_path / "logs" / "s1.log"
+        monkeypatch.setenv("AITE_FT_RESULTS", str(results_file))
+        monkeypatch.setenv("AITE_FT_LOG", str(log_file))
+        from aite.functional.harness import CaseItem
+        item = CaseItem.__new__(CaseItem)          # 只借用 record_result（同上两测试）
+        item.case = _case({"nonempty": True})
+        item._last_response = {"choices": [{"message": {"role": "assistant",
+                                                        "content": "ok"}}]}
+        CaseItem.record_result(item, "passed", None)
+        item2 = CaseItem.__new__(CaseItem)
+        item2.case = _case({"contains": "hello"})
+        item2._last_response = None
+        CaseItem.record_result(item2, "failed",
+                               "E   AssertionError: 期望包含 hello，实际为空")
+        lines = log_file.read_text(encoding="utf-8").strip().splitlines()
+        assert len(lines) == 2
+        assert lines[0].startswith("[") and "PASS t" in lines[0] and "测试" in lines[0]
+        assert "FAIL t" in lines[1] and "AssertionError" in lines[1]
+        # 未设 AITE_FT_LOG（用户手跑 pytest）→ 不写标记，不报错
+        monkeypatch.delenv("AITE_FT_LOG")
+        CaseItem.record_result(item, "passed", None)
+
 
 class TestCheck:
     def test_max_len(self):

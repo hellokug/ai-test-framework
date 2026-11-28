@@ -25,8 +25,10 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from typing import Any
 
 from aite import config
 from aite.tools.base import (
@@ -46,6 +48,22 @@ logger = get_logger(__name__)
 DEFAULT_TIMEOUT = 1800   # 单场景总超时（秒），req.extra.timeout 可覆盖
 HARNESS_PLUGIN = "aite.functional.harness"
 PASS_RATE = "pass_rate"
+
+
+def _scenario_total(root: Path, name: str, wanted: list[str] | None) -> int | None:
+    """场景预期用例数（partial 进度分母）：cases 过滤 = 选中 nodeid 数；
+    数据驱动全量 = cases.jsonl 用例数（repeat 展开）；手写 test_*.py 场景
+    收集前未知 → None。坏 fixture 降级 None（分母缺失即可，场景内照常 fail）。"""
+    if wanted is not None:
+        return len(wanted)
+    jsonl = root / name / "cases.jsonl"
+    if not jsonl.is_file():
+        return None
+    from aite.functional.harness import load_cases  # 懒加载：tools 包不硬依赖 pytest
+    try:
+        return len(load_cases(jsonl))
+    except ValueError:
+        return None
 
 
 def _available_scenarios(root: Path) -> list[str]:
@@ -81,6 +99,33 @@ def _unknown_scenarios_error(unknown: list[str], root: Path,
     return ValueError(msg + f"可跑: {available}")
 
 
+def _hit(case_id: str, run_id: str) -> bool:
+    """cases 过滤命中规则：原 id 命中其全部 repeat 轮次（run_id / run_id[rN]），
+    id[rN] 精确单轮。"""
+    return run_id == case_id or run_id.startswith(f"{case_id}[r")
+
+
+def _resolve_case_filter(names: list[str], root: Path,
+                         case_filter: list[str]) -> dict[str, list[str]]:
+    """用例级过滤（tools.cases）解析：场景 → 选中用例 id 清单。
+
+    打错 id 显式报错并列出可用清单；场景必须有 cases.jsonl（用例级过滤仅支持
+    数据驱动场景）。"""
+    from aite.functional.harness import load_cases  # 懒加载：tools 包不硬依赖 pytest
+    ids_by_scenario: dict[str, list[str]] = {}
+    for n in names:
+        jsonl = root / n / "cases.jsonl"
+        if not jsonl.is_file():
+            raise ValueError(
+                f"用例级过滤（tools.cases）仅支持 cases.jsonl 数据驱动场景: {root / n}")
+        ids_by_scenario[n] = [c.id for c in load_cases(jsonl)]
+    all_ids = {i for ids in ids_by_scenario.values() for i in ids}
+    unknown = [c for c in case_filter if not any(_hit(c, i) for i in all_ids)]
+    if unknown:
+        raise ValueError(f"未知用例 id: {unknown}；可用: {sorted(all_ids)}")
+    return ids_by_scenario
+
+
 @register_tool("pytest")
 class PytestAdapter(ToolAdapter):
     name = "pytest"
@@ -111,30 +156,14 @@ class PytestAdapter(ToolAdapter):
         timeout = int(req.extra.get("timeout", DEFAULT_TIMEOUT))
 
         case_filter = list(req.cases) if req.cases else None
-        ids_by_scenario: dict[str, list[str]] | None = None
-        if case_filter:
-            from aite.functional.harness import load_cases  # 懒加载：tools 包不硬依赖 pytest
-            ids_by_scenario = {}
-            for n in names:
-                jsonl = root / n / "cases.jsonl"
-                if not jsonl.is_file():
-                    raise ValueError(
-                        f"用例级过滤（tools.cases）仅支持 cases.jsonl 数据驱动场景: {root / n}")
-                ids_by_scenario[n] = [c.id for c in load_cases(jsonl)]
-            all_ids = {i for ids in ids_by_scenario.values() for i in ids}
-
-            def _hit(case_id: str, run_id: str) -> bool:
-                # 原 id 命中其全部 repeat 轮次（run_id / run_id[rN]），id[rN] 精确单轮
-                return run_id == case_id or run_id.startswith(f"{case_id}[r")
-
-            unknown = [c for c in case_filter if not any(_hit(c, i) for i in all_ids)]
-            if unknown:
-                raise ValueError(f"未知用例 id: {unknown}；可用: {sorted(all_ids)}")
+        ids_by_scenario = (_resolve_case_filter(names, root, case_filter)
+                           if case_filter else None)
 
         scenarios: list[dict] = []
         skipped: list[str] = []
         for n in names:
             targets = [str(root / n)]
+            wanted = None
             if case_filter:
                 wanted = [i for i in ids_by_scenario[n]
                           if any(_hit(c, i) for c in case_filter)]
@@ -145,13 +174,15 @@ class PytestAdapter(ToolAdapter):
             scenarios.append({
                 "name": n,
                 "targets": targets,
+                "total": _scenario_total(root, n, wanted),
                 "junit_xml": str(req.work_dir / "junit" / f"{n}.xml"),
                 "log": str(req.work_dir / "logs" / f"{n}.log"),
                 # 逐用例原始记录落盘路径（输入/输出/断言）→ 平台用例级数据源
                 "results": str(req.work_dir / "results" / f"{n}.jsonl"),
             })
         argv = {s["name"]: [
-            sys.executable, "-m", "pytest", *s["targets"],
+            # -u：stdout/stderr 不块缓冲——场景日志 fd 直通落盘后运行中逐行可见
+            sys.executable, "-u", "-m", "pytest", *s["targets"],
             f"--junitxml={s['junit_xml']}",
             "-p", HARNESS_PLUGIN,
             "-p", "no:cacheprovider",     # 不在 rootdir 落 .pytest_cache
@@ -169,6 +200,13 @@ class PytestAdapter(ToolAdapter):
         cfg = self.build_config(req)
         if cfg["skipped"]:
             logger.info("用例过滤跳过场景（无匹配用例）: %s", cfg["skipped"])
+        # 预期用例数落盘（partial 进度分母）：results/*.jsonl 只记已完成的，
+        # 「已完成 n/m」的分母从这里来（partial_stats 按 work_dir 独立读取）
+        totals = {s["name"]: s["total"] for s in cfg["scenarios"]
+                  if s.get("total") is not None}
+        (req.work_dir / "results").mkdir(parents=True, exist_ok=True)
+        (req.work_dir / "results" / "_totals.json").write_text(
+            json.dumps(totals, ensure_ascii=False), encoding="utf-8")
         cb = req.progress_cb
         for sc in cfg["scenarios"]:
             # RISK: 进度帧必须在事件循环线程发——run_tool_suite.progress_cb 内
@@ -184,21 +222,30 @@ class PytestAdapter(ToolAdapter):
         return self.collect(req)
 
     def _run_one(self, sc: dict, cfg: dict) -> int:
-        """单场景 subprocess 执行；stdout/stderr 落日志，异常退出码抛错。
+        """单场景 subprocess 执行；stdout/stderr fd 直通流式落日志（运行中增量
+        可见，harness 逐 case 标记同文件追加），异常退出码抛错。
 
         返回退出码供 run() 发场景完成帧（0=全过 1=有失败用例属正常完成）。"""
         for key in ("junit_xml", "log", "results"):
             Path(sc[key]).parent.mkdir(parents=True, exist_ok=True)
-        env_extra = {**cfg["env"], "AITE_FT_RESULTS": sc["results"]}
-        rc, out, err = run_tool_subprocess(
+        env_extra = {**cfg["env"], "AITE_FT_RESULTS": sc["results"],
+                     "AITE_FT_LOG": sc["log"]}
+        log_prefix = f"[aite] {time.strftime('%H:%M:%S')} 场景 {sc['name']} 开始\n"
+        rc, _out, _err = run_tool_subprocess(
             cfg["argv"][sc["name"]], log_path=Path(sc["log"]), timeout=cfg["timeout"],
-            env_extra=env_extra)
+            env_extra=env_extra, log_prefix=log_prefix, stream_log=True)
         if rc is None:
             raise RuntimeError(f"功能场景 {sc['name']} 超时（{cfg['timeout']}s）")
         if rc not in (0, 1):   # 0=全过 1=有失败用例；2+ = 执行异常
+            log_p = Path(sc["log"])
+            tail = log_p.read_text(encoding="utf-8", errors="replace")[-2000:] \
+                if log_p.is_file() else ""
             raise RuntimeError(
                 f"功能场景 {sc['name']} 执行异常（exit={rc}），"
-                f"日志: {sc['log']}\\n{out[-2000:]}")
+                f"日志: {sc['log']}\n{tail}")
+        with open(sc["log"], "a", encoding="utf-8", newline="\n") as fh:
+            fh.write(f"[aite] {time.strftime('%H:%M:%S')} "
+                     f"场景 {sc['name']} 完成（exit={rc}）\n")
         return rc
 
     def collect(self, req: ToolRunRequest) -> ToolRunResult:
@@ -267,3 +314,101 @@ class PytestAdapter(ToolAdapter):
         } for n in sorted(d.name for d in root.iterdir()
                           if d.is_dir() and (any(d.glob("test_*.py"))
                                              or (d / "cases.jsonl").is_file()))]
+
+
+def _clip_blob(v: Any, limit: int = 8000) -> Any:
+    """partial 用例行超长字段截断：运行中只是展示用途，全文终态入库后再查。
+    可 JSON 序列化且超限 → 截断字符串；序列化失败原样返回。"""
+    try:
+        s = json.dumps(v, ensure_ascii=False)
+    except (TypeError, ValueError):
+        return v
+    if len(s) <= limit:
+        return v
+    return s[:limit] + "…"
+
+
+def _partial_case_row(rec: dict, scenario: str) -> dict:
+    """results jsonl 行 → /runs/{id}/cases 同形行（save_tool_case_record
+    落库形状：input=messages、expected=expect、output=response、
+    raw={expect,params,tools}、metrics=[pass_rate 行]）——前端用例块零适配复用。"""
+    passed = rec.get("passed") is True
+    return {
+        "external_key": rec.get("external_key"),
+        "dataset": f"pytest:{scenario}",
+        "metadata": rec.get("meta") or {},
+        "input": _clip_blob(rec.get("messages")),
+        "expected": _clip_blob(rec.get("expect")),
+        "output": _clip_blob(rec.get("response")),
+        "raw": _clip_blob({"expect": rec.get("expect"),
+                           "params": rec.get("params"),
+                           "tools": rec.get("tools")}),
+        "error": rec.get("error"),
+        "metrics": [{"metric": PASS_RATE, "value": 1.0 if passed else 0.0,
+                     "passed": passed, "error": None, "source": "partial"}],
+    }
+
+
+def partial_stats(work_dir: Path, *, cases_limit: int = 200) -> dict | None:
+    """运行中实时统计（/runs/{id}/stats 数据源）：results/*.jsonl 逐 case
+    增量留痕 → partial 汇总行 + 进度 + 已完成用例行。
+
+    harness 每跑完一个 case 即 flush 一行（跨进程可读），全量重扫即得「截至
+    当前」的统计——前端 5s 轮询天然实现「每跑完一题重算一次」。分母口径：
+    record_result 只记 call 阶段（skipped 不可见）→ pass_rate = passed/done，
+    终态 junit 口径（剔除 skipped）收口后由 /runs/{id} summaries 接替。进度
+    分母 m 读 run() 起跑时落盘的 results/_totals.json（无则 None）。
+    threshold/passed 恒 None（判定等收口阈值行，对齐 perf partial_timeseries）。
+    cases 取尾部 cases_limit 条（超长字段截断）；无任何 results 产物返回
+    None（404 语义由路由定）。
+    """
+    root = Path(work_dir)
+    files = sorted(root.glob("results/*.jsonl"))
+    if not files:
+        return None
+    totals: dict[str, int] = {}
+    totals_path = root / "results" / "_totals.json"
+    if totals_path.is_file():
+        try:
+            raw = json.loads(totals_path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                totals = {str(k): int(v) for k, v in raw.items()
+                          if isinstance(v, (int, float)) and not isinstance(v, bool)}
+        except (OSError, ValueError, TypeError):
+            totals = {}
+    per: dict[str, dict[str, int]] = {}   # 场景 -> {done, passed}
+    cases: list[dict] = []
+    for p in files:
+        scenario = p.stem
+        with p.open(encoding="utf-8", errors="replace") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    rec = json.loads(line)
+                except ValueError:
+                    continue   # 单行损坏不致命（终态 collect 同口径容忍）
+                if not isinstance(rec, dict):
+                    continue
+                bucket = per.setdefault(scenario, {"done": 0, "passed": 0})
+                bucket["done"] += 1
+                if rec.get("passed") is True:
+                    bucket["passed"] += 1
+                cases.append(_partial_case_row(rec, scenario))
+    if not cases:
+        return None
+    rows = [ToolMetricRow(dataset=f"pytest:{name}", metric=PASS_RATE,
+                          value=(v["passed"] / v["done"]) if v["done"] else 0.0,
+                          count=v["done"], threshold=None, passed=None)
+            for name, v in per.items()]
+    from aite.tools import serialize_summaries  # 懒导入：tools 包 __init__ 注册适配器，顶层成环
+    return {
+        "engine": "pytest",
+        "partial": True,
+        "progress": {"done": sum(v["done"] for v in per.values()),
+                     "total": sum(totals.values()) if totals else None},
+        "summaries": serialize_summaries(rows),
+        "cases": cases[-cases_limit:] if cases_limit > 0 else cases,
+        "cases_total": len(cases),
+    }

@@ -1084,6 +1084,23 @@ class CaseItem(pytest.Item):
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         with open(path, "a", encoding="utf-8", newline="\n") as f:
             f.write(json.dumps(entry, ensure_ascii=False, default=str) + "\n")
+        # 逐 case 完成标记 → AITE_FT_LOG 指向的场景日志（运行中「日志」tab 增量可见；
+        # 与 pytest 子进程 stdout 同文件 fd 直通追加，无需额外轮转）
+        log_path = os.environ.get("AITE_FT_LOG")
+        if log_path:
+            import time
+            tag = "PASS" if entry["passed"] else "FAIL"
+            line = f"[{time.strftime('%H:%M:%S')}] {tag} {self.case.id}"
+            desc = str(self.case.desc or "").strip()
+            if desc:
+                line += f" {desc[:80]}"
+            err = entry.get("error")
+            if not entry["passed"] and err:
+                first = str(err).strip().splitlines()
+                line += f" | {first[0][:160]}" if first else ""
+            os.makedirs(os.path.dirname(log_path) or ".", exist_ok=True)
+            with open(log_path, "a", encoding="utf-8", newline="\n") as f:
+                f.write(line + "\n")
 
     def reportinfo(self):
         return self.path, 0, f"[{self.case.id}] {self.case.desc}"
