@@ -497,8 +497,8 @@ def read_request_trace(work_dir: Path, *, level: str | None = None,
                        offset: int = 0, limit: int = 50) -> dict:
     """读 request_trace.jsonl → 留痕查询（过滤 + 分页；坏行跳过，同 _read_recs 口径）。
 
-    level 精确匹配档位标签；failed 只留 ok=0；q 对 request_id/resp_id/error
-    子串匹配。返回 {available, reason, items, total, levels}——levels 为全量
+    level 精确匹配档位标签；failed 只留 ok=0；q 空白拆词全部 AND 于
+    request_id/resp_id/error（子串）。返回 {available, reason, items, total, levels}——levels 为全量
     档位清单（前端筛选下拉数据源，不受过滤影响）。"""
     path = Path(work_dir) / "request_trace.jsonl"
     levels: list[str] = []
@@ -519,10 +519,14 @@ def read_request_trace(work_dir: Path, *, level: str | None = None,
                 continue
             if failed and row.get("ok"):
                 continue
-            if q and q.lower() not in " ".join(
+            if q:
+                # q 多词 AND（FilterSearchBox 条件 token 值空白拼接进 q）；单词行为同旧子串匹配
+                hay = " ".join(
                     str(row.get(k) or "")
-                    for k in ("request_id", "resp_id", "error")).lower():
-                continue
+                    for k in ("request_id", "resp_id", "error")
+                ).lower()
+                if any(t not in hay for t in q.lower().split()):
+                    continue
             rows.append(row)
     return {"available": path.is_file(), "reason": "",
             "items": rows[offset:offset + limit], "total": len(rows),

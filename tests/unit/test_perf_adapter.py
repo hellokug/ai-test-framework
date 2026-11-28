@@ -2066,6 +2066,11 @@ class TestRequestTrace:
         assert by_level["items"][0]["request_id"] == "perf:c8-r1"
         hit = read_request_trace(tmp_path, q="chatcmpl")
         assert hit["total"] == 1
+        # q 多词 AND（FilterSearchBox 条件 token 值空白拼接进 q）：两词分别命中不同字段
+        both = read_request_trace(tmp_path, q="perf:c4 429")
+        assert both["total"] == 1 and both["items"][0]["request_id"] == "perf:c4-r2"
+        miss = read_request_trace(tmp_path, q="chatcmpl 429")
+        assert miss["total"] == 0   # 单行不同时含两词
         page = read_request_trace(tmp_path, offset=1, limit=1)
         assert [r["request_id"] for r in page["items"]] == ["perf:c4-r2"]
 

@@ -725,6 +725,22 @@ class TestRequestTrace:
         data = read_request_trace(tmp_path)
         assert data["total"] == 1
 
+    def test_q_multi_term_and(self, tmp_path):
+        """q 空白拆词全 AND（FilterSearchBox 条件 token 空白拼接进 q）；单词同旧子串。"""
+        from aite.tools.locust_adapter import read_request_trace
+
+        self._write_trace(tmp_path / "locust_raw" / "locust_u4_trace.jsonl", [
+            {"request_id": "u4#000000", "resp_id": "chatcmpl-1", "ok": 1,
+             "level": "u4", "t": 1.0},
+            {"request_id": "u4#000001", "resp_id": None, "ok": 0,
+             "level": "u4", "t": 2.0, "error": "HTTP 429"}])
+        hit = read_request_trace(tmp_path, q="429")
+        assert hit["total"] == 1 and hit["items"][0]["request_id"] == "u4#000001"
+        both = read_request_trace(tmp_path, q="u4#000001 429")
+        assert both["total"] == 1
+        miss = read_request_trace(tmp_path, q="chatcmpl 429")
+        assert miss["total"] == 0   # 单行不同时含两词
+
     def test_load_run_requests_locust_layout(self, tmp_path):
         from aite.service.web_service import load_run_requests
 
