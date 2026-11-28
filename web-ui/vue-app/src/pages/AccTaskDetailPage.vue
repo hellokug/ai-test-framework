@@ -285,6 +285,12 @@ function triFields(s: Record<string, unknown>): { input: string; gold: string; o
   return { input, gold: [...new Set(golds.map(String))].join("\n"), out: outs.join("\n") };
 }
 
+/* summary 只留首行前 40 字：SWE 的 答/标 是整段 patch，内联进 summary 会撑爆标题行 */
+function brief(v: unknown): string {
+  const first = String(v ?? "").trim().split("\n").find(Boolean) ?? "";
+  return first.length > 40 ? `${first.slice(0, 40)}…` : first;
+}
+
 /* ---------------- 运行中自刷新 ---------------- */
 
 let refreshTimer: ReturnType<typeof setTimeout> | null = null;
@@ -580,7 +586,7 @@ const disRows = computed(() => calReport.value?.disagree_rows || []);
                   <span class="k">原因</span><span class="v"><pre>{{ String(f.reason || f.error || f.why || f.detail) }}</pre></span>
                 </div>
                 <div v-for="(v, k) in ({ 输入: triFields(f).input, 标准答案: triFields(f).gold, 模型输出: triFields(f).out }) as Record<string, string>" :key="k">
-                  <div v-if="v" class="tri" :class="k === '输入' ? 'in' : k === '标准答案' ? 'gold' : 'out'">
+                  <div v-if="v" class="tri" :class="k === '输入' ? 'tri-in' : k === '标准答案' ? 'tri-gold' : 'tri-out'">
                     <div class="t">{{ k }}</div>
                     <pre>{{ v }}</pre>
                   </div>
@@ -600,10 +606,10 @@ const disRows = computed(() => calReport.value?.disagree_rows || []);
                 <summary>
                   {{ s.passed === true ? "✓" : s.passed === false ? "✕" : "—" }}
                   {{ s.dataset || "—" }} #{{ s.index ?? s.sample_id ?? "?" }} · 得分 {{ s.score == null ? "—" : typeof s.score === "number" ? s.score.toFixed(2) : s.score }}
-                  {{ s.extracted_prediction ? ` · 答 ${s.extracted_prediction}` : "" }}{{ s.target ? ` · 标 ${s.target}` : "" }}
+                  {{ s.extracted_prediction ? ` · 答 ${brief(s.extracted_prediction)}` : "" }}{{ s.target ? ` · 标 ${brief(s.target)}` : "" }}
                 </summary>
                 <div v-for="(v, k) in ({ 输入: triFields(s as Record<string, unknown>).input, 标准答案: triFields(s as Record<string, unknown>).gold, 模型输出: triFields(s as Record<string, unknown>).out }) as Record<string, string>" :key="k">
-                  <div v-if="v" class="tri" :class="k === '输入' ? 'in' : k === '标准答案' ? 'gold' : 'out'">
+                  <div v-if="v" class="tri" :class="k === '输入' ? 'tri-in' : k === '标准答案' ? 'tri-gold' : 'tri-out'">
                     <div class="t">{{ k }}</div>
                     <pre>{{ v }}</pre>
                   </div>

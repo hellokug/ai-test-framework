@@ -53,8 +53,8 @@ function score(c: ManualCard, n: number): void {
             <b class="mono">{{ c.id }}</b> · {{ c.q }}
             <span v-if="c.score !== undefined" class="tag" style="margin-left: 8px; color: var(--ok)">已评 {{ c.score }} 分</span>
           </summary>
-          <div class="tri in" style="margin-top: 8px"><div class="t">模型输出</div><pre>{{ c.pred }}</pre></div>
-          <div class="tri gold"><div class="t">参考答案</div><pre>{{ c.gold }}</pre></div>
+          <div class="tri tri-in" style="margin-top: 8px"><div class="t">模型输出</div><pre>{{ c.pred }}</pre></div>
+          <div class="tri tri-gold"><div class="t">参考答案</div><pre>{{ c.gold }}</pre></div>
           <div v-if="c.score === undefined" style="margin-top: 8px; display: flex; gap: 6px; align-items: center">
             <span class="pginfo">评分</span>
             <button v-for="n in 5" :key="n" class="btn sm" @click="score(c, n)">{{ n }}</button>
