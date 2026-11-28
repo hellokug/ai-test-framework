@@ -14,6 +14,7 @@ import type {
   RunLogs,
   RunRecord,
   Scenario,
+  Task,
   TaskSpec,
 } from "../types";
 
@@ -29,6 +30,11 @@ export const {
   duplicateTask,
   getTaskResult,
 } = domainTasks("accuracy");
+
+/** 断点续推（accuracy 专有端点，不在 domain 工厂——其余域无可续推断点）：
+ * 终态任务从上次输出目录续跑，只补缺失样本（trigger=resume + resume=force）。 */
+export const resumeTask = (id: string) =>
+  api.post<Task>(`/accuracy/tasks/${id}/resume`);
 
 export const getRun = (id: number | string) => api.get<RunRecord>(`/runs/${id}`);
 export const getRunSamples = (

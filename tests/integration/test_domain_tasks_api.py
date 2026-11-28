@@ -206,6 +206,25 @@ class TestDomainTasksApi:
         assert dup.json()["retry_of"] is None
         assert dup.json()["history"] is None
 
+    def test_resume_endpoint_accuracy_only(self, client):
+        """断点续推（accuracy 专有端点）：pending 无断点 409；终态任务经 resume
+        触发同任务再跑一轮（trigger=resume 留痕）；其余域未注册该路由 → 404。"""
+        task = self._create(client, "accuracy", {"engine": "pytest"}, name="resume-me")
+        # pending 还没跑过首轮，无可续推断点（守卫同 retry 的终态限制）
+        assert client.post(f"/api/v1/accuracy/tasks/{task['id']}/resume").status_code == 409
+        run = client.post(f"/api/v1/accuracy/tasks/{task['id']}/run")
+        assert run.status_code == 202
+        self._wait_status(client, "accuracy", task["id"], {"failed"})
+        resumed = client.post(f"/api/v1/accuracy/tasks/{task['id']}/resume")
+        assert resumed.status_code == 202
+        assert resumed.json()["id"] == task["id"]
+        self._wait_status(client, "accuracy", task["id"], {"failed"})
+        detail = client.get(f"/api/v1/accuracy/tasks/{task['id']}").json()
+        assert [h["trigger"] for h in detail["history"]] == ["run", "resume"]
+        # 非同形契约：其余域没有该端点（仅 accuracy 注册）
+        other = self._create(client, "perf", {}, name="no-resume")
+        assert client.post(f"/api/v1/perf/tasks/{other['id']}/resume").status_code == 404
+
     @pytest.mark.parametrize("domain", ["functional", "accuracy", "perf"])
     def test_duplicate_copies_spec_as_pending(self, client, domain):
         """复制 = 同 spec 新 pending 任务、名字加「· 副本」、无 retry 链，原任务不动。"""

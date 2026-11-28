@@ -211,9 +211,16 @@ function onRoundChange(e: Event): void {
   selectRound(Number((e.target as HTMLSelectElement).value));
 }
 
+/** 触发方式文案（下拉选项与轮次明细表共用；resume = 断点续推轮） */
+function trigLabel(r: HistoryRound): string {
+  return r.trigger === "retry" ? "重试"
+    : r.trigger === "resume" ? "续推"
+    : r.trigger === "scheduled" ? "定时" : "运行";
+}
+
 /** 下拉选项文案（chips 时代的触发方式/状态/得分平铺进选项） */
 function roundLabel(r: HistoryRound, i: number): string {
-  const trig = r.trigger === "retry" ? "重试" : r.trigger === "scheduled" ? "定时" : "运行";
+  const trig = trigLabel(r);
   const mark = r.status === "succeeded" ? "✓" : r.status === "failed" ? "✕" : "…";
   const rate = r.pass_rate != null ? ` ${(r.pass_rate * 100).toFixed(1)}%` : "";
   return `#${i + 1} ${trig}${mark}${rate} · ${fullTime(r.started_at)}`;
@@ -321,7 +328,7 @@ onBeforeUnmount(() => {
   if (refreshTimer) clearTimeout(refreshTimer);
 });
 
-async function onAction(action: "run" | "stop" | "retry" | "delete" | "edit" | "copy"): Promise<void> {
+async function onAction(action: "run" | "stop" | "resume" | "retry" | "delete" | "edit" | "copy"): Promise<void> {
   const t = task.value;
   if (!t) return;
   if (action === "edit" || action === "copy") {
@@ -396,6 +403,13 @@ const disRows = computed(() => calReport.value?.disagree_rows || []);
           </button>
           <button v-if="task.status === 'pending' || ['succeeded','failed','cancelled','stale'].includes(task.status)" class="btn" @click="onAction('edit')">编辑</button>
           <button v-if="['running', 'stopping'].includes(task.status)" class="btn" @click="onAction('stop')">■ 停止</button>
+          <button
+            v-if="!isCal && ['failed', 'cancelled', 'stale'].includes(task.status)"
+            class="btn"
+            @click="onAction('resume')"
+          >
+            ⏩ 断点续推
+          </button>
           <button v-if="['succeeded','failed','cancelled','stale'].includes(task.status)" class="btn" @click="onAction('retry')">重试</button>
           <button class="btn" @click="onAction('copy')">复制</button>
           <button v-if="['pending','succeeded','failed','cancelled','stale'].includes(task.status)" class="btn danger" @click="onAction('delete')">删除</button>
@@ -651,7 +665,7 @@ const disRows = computed(() => calReport.value?.disagree_rows || []);
                   @click="selectRound(i + 1)"
                 >
                   <td class="mono">{{ i + 1 }}</td>
-                  <td>{{ r.trigger === "retry" ? "重试" : r.trigger === "scheduled" ? "定时" : "运行" }}</td>
+                  <td>{{ trigLabel(r) }}</td>
                   <td>{{ roundMark(r) }}{{ r.status || "—" }}</td>
                   <td class="mono">{{ shortTime(r.started_at) || "—" }}</td>
                   <td class="mono">{{ roundDur(r) ?? "—" }}</td>

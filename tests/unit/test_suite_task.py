@@ -98,3 +98,47 @@ class TestSuiteRunError:
         """评估结论 failed（指标低分）≠ 任务失败：run 跑成了，任务 succeeded。"""
         result = await self._execute(self._report("failed"), monkeypatch)
         assert result["status"] == "failed"        # 契约：不抛错
+
+
+class TestResumePassThrough:
+    """ctx.resume → execute_suite 透传：缺省 None 固定 False（任务域重跑必须
+    真执行，owner 2026-11-12）；显式档位（accuracy resume 端点）原样透传。"""
+
+    def _ctx(self, resume):
+        from aite.core.taskkit import DomainTaskKit, TaskRunContext
+        from aite.storage.models import PerfTaskRow
+        from aite.web.events import EventBus
+
+        kit = DomainTaskKit("perf", PerfTaskRow, None, EventBus())
+        return TaskRunContext(kit, "t1", {"engine": "evalscope"}, repo=None,
+                              resume=resume)
+
+    async def _execute(self, resume, monkeypatch):
+        from types import SimpleNamespace
+
+        from aite.service import suite_task
+
+        seen: dict = {}
+        report = SimpleNamespace(
+            run_id="r1", run_name="n", status="passed", total_cases=2,
+            error_cases=0, details={}, summaries=[],
+        )
+
+        async def fake_execute_suite(spec, repo, **kwargs):
+            seen["resume"] = kwargs.get("resume")
+            return report
+
+        monkeypatch.setattr(suite_task, "execute_suite", fake_execute_suite)
+        result = await suite_task.SuiteTaskExecutor().execute(self._ctx(resume))
+        return seen["resume"], result
+
+    async def test_default_off(self, monkeypatch):
+        """普通运行/重跑（resume=None）固定 False：续推复用会让重跑瞬完成不跑样本。"""
+        resume, result = await self._execute(None, monkeypatch)
+        assert resume is False
+        assert result["status"] == "passed"
+
+    async def test_explicit_mode_passthrough(self, monkeypatch):
+        """显式档位原样透传（resume 端点传 "true" → 工具层 force 续推）。"""
+        resume, _ = await self._execute("true", monkeypatch)
+        assert resume == "true"

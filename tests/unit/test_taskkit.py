@@ -225,6 +225,30 @@ async def test_executor_receives_repo_and_can_emit_raw(repo):
     assert [f["type"] for f in frames] == ["started", "case_done", "succeeded", "end"]
 
 
+async def test_run_resume_stash_into_ctx(repo):
+    """run(resume=…) 把续推档位挂上 ctx（SuiteTaskExecutor 消费）；缺省 None =
+    普通运行（真执行口径，owner 2026-11-12），显式档位原样透传（accuracy
+    resume 端点 trigger="resume", resume="true"），执行历史轮带 trigger 留痕。"""
+    bus = EventBus()
+    seen: dict = {}
+
+    class Probe(TaskExecutor):
+        async def execute(self, ctx) -> dict:
+            seen["resume"] = ctx.resume
+            return {"ok": 1}
+
+    kit = DomainTaskKit("perf", PerfTaskRow, Probe(), bus)
+    task = await kit.create(repo, {"a": 1}, name="t-resume")
+    await kit.run(repo, task["id"])
+    await kit.wait(repo, task["id"])
+    assert seen["resume"] is None
+    await kit.run(repo, task["id"], trigger="resume", resume="true")
+    await kit.wait(repo, task["id"])
+    assert seen["resume"] == "true"
+    final = await repo.get_domain_task(PerfTaskRow, task["id"])
+    assert [h["trigger"] for h in final["history"]] == ["run", "resume"]
+
+
 # --------------------------------------------------------------------- stop
 async def test_stop_running_task(repo):
     """立即停止：stop 立即返回 stopping（不再阻塞等待），执行器排空返回后

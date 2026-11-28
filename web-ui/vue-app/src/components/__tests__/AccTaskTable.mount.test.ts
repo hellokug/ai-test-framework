@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 /** AccTaskTable 挂载测试：列模型注册（⚙ 弹层数据面）/列显隐、判官校准任务特殊
- * 渲染（引擎列 judge_calibration + 总分列「校准卡」）、操作列按状态
- * （文本主操作 + 图标次操作）与 action 事件。 */
+ * 渲染（引擎列 judge_calibration + 总分列「校准卡」+ 操作列无续推钮）、操作列
+ * 七图标常驻 + 按需置灰（对齐 PerfTaskTable 口径，无强停；断点续推仅
+ * failed/cancelled/stale 可点——owner 2026-11-28）、action 事件。 */
 import { beforeEach, describe, expect, it } from "vitest";
 import { mount } from "@vue/test-utils";
 import AccTaskTable from "../AccTaskTable.vue";
@@ -33,6 +34,25 @@ beforeEach(() => {
   tableCols.reset(T_ID);
 });
 
+type Wrap = ReturnType<typeof mount>;
+
+/** 按 title 前缀取操作列按钮（置灰断言用 attributes("disabled") !== undefined） */
+function actBtn(w: Wrap, prefix: string) {
+  const btn = w
+    .findAll(".acts-txt button")
+    .find((b) => (b.attributes("title") ?? "").startsWith(prefix));
+  if (!btn) throw new Error(`操作按钮「${prefix}」未渲染`);
+  return btn;
+}
+
+/** 操作列里被置灰按钮的 title 前两字（DOM 顺序） */
+function disabledTitles(w: Wrap): string[] {
+  return w
+    .findAll(".acts-txt button")
+    .filter((b) => b.attributes("disabled") !== undefined)
+    .map((b) => (b.attributes("title") ?? "").slice(0, 2));
+}
+
 describe("AccTaskTable 挂载", () => {
   it("默认渲染全部 9 列，并把列模型注册进 store（⚙ 弹层数据面）", () => {
     const w = mount(AccTaskTable, { props: { tasks: [mkTask({})] } });
@@ -55,39 +75,44 @@ describe("AccTaskTable 挂载", () => {
     expect(w.findAll("tbody tr")[0].findAll("td")).toHaveLength(8);
   });
 
-  it("判官校准任务：引擎列显示 judge_calibration、总分列显示「校准卡」", () => {
-    const cal = mkTask({ spec: { engine: "judge_calibration" } });
+  it("判官校准任务：引擎列 judge_calibration、总分列「校准卡」、操作列无续推钮", () => {
+    const cal = mkTask({ status: "failed", spec: { engine: "judge_calibration" } });
     const w = mount(AccTaskTable, { props: { tasks: [cal] } });
     const row = w.findAll("tbody tr")[0].text();
     expect(row).toContain("judge_calibration");
     expect(row).toContain("校准卡");
     expect(row).toContain("判官校准");
+    expect(w.findAll(".acts-txt button")).toHaveLength(6);
+    expect(disabledTitles(w)).toEqual(["启动", "停止"]);
   });
 
-  it("终态任务：无文本主操作，编辑/重试/复制/删除图标齐全，action 事件带任务", async () => {
+  it("终态失败：七图标常驻，仅 启动/停止 置灰；断点续推/重试事件带任务", async () => {
     const t = mkTask({ status: "failed" });
     const w = mount(AccTaskTable, { props: { tasks: [t] } });
-    expect(w.findAll(".acts-txt .btn")).toHaveLength(0);
-    const icons = w.findAll(".acts-txt .act");
-    expect(icons).toHaveLength(4);
-    await icons[0].trigger("click");
+    expect(w.findAll(".acts-txt button")).toHaveLength(7);
+    expect(disabledTitles(w)).toEqual(["启动", "停止"]);
+    await actBtn(w, "断点").trigger("click");
+    await actBtn(w, "重试").trigger("click");
     const emits = w.emitted("action") as Array<[string, Task]>;
-    expect(emits[emits.length - 1]).toEqual(["edit", t]);
-    await icons[3].trigger("click");
-    const emits2 = w.emitted("action") as Array<[string, Task]>;
-    expect(emits2[emits2.length - 1]).toEqual(["delete", t]);
+    expect(emits.map((e) => e[0])).toEqual(["resume", "retry"]);
   });
 
-  it("运行中：只有停止文本按钮 + 复制图标（编辑/重试/删除不可用）", () => {
-    const w = mount(AccTaskTable, { props: { tasks: [mkTask({ status: "running" })] } });
-    expect(w.findAll(".acts-txt .btn").map((b) => b.text())).toEqual(["停止"]);
-    expect(w.findAll(".acts-txt .act")).toHaveLength(1);
+  it("已成功：断点续推置灰（无断点可续，重跑走重试）；运行中仅 停止/复制 可点", async () => {
+    const ok = mount(AccTaskTable, { props: { tasks: [mkTask({ status: "succeeded" })] } });
+    expect(disabledTitles(ok)).toEqual(["启动", "停止", "断点"]);
+    const run = mount(AccTaskTable, { props: { tasks: [mkTask({ status: "running" })] } });
+    expect(disabledTitles(run)).toEqual(["启动", "断点", "重试", "编辑", "删除"]);
+    await actBtn(run, "停止").trigger("click");
+    const emits = run.emitted("action") as Array<[string, Task]>;
+    expect(emits.map((e) => e[0])).toEqual(["stop"]);
   });
 
-  it("排队中：运行文本按钮 + 编辑/复制图标", () => {
+  it("排队中：启动/编辑/复制 可点；停止/续推/重试/删除 置灰", async () => {
     const w = mount(AccTaskTable, { props: { tasks: [mkTask({ status: "pending" })] } });
-    expect(w.findAll(".acts-txt .btn").map((b) => b.text())).toEqual(["运行"]);
-    expect(w.findAll(".acts-txt .act")).toHaveLength(2);
+    expect(disabledTitles(w)).toEqual(["停止", "断点", "重试", "删除"]);
+    await actBtn(w, "启动").trigger("click");
+    const emits = w.emitted("action") as Array<[string, Task]>;
+    expect(emits.map((e) => e[0])).toEqual(["run"]);
   });
 
   it("th 拖拽：mousemove 写 store 宽度，mouseup 落盘 localStorage", async () => {

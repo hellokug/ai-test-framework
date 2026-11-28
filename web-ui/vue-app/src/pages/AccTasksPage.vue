@@ -179,7 +179,7 @@ onBeforeUnmount(() => {
   if (pollTimer) clearInterval(pollTimer);
 });
 
-async function onAction(action: "run" | "stop" | "retry" | "delete" | "edit" | "copy", t: Task): Promise<void> {
+async function onAction(action: "run" | "stop" | "resume" | "retry" | "delete" | "edit" | "copy", t: Task): Promise<void> {
   if (action === "edit" || action === "copy") {
     if (!live.value) {
       toast("该操作需 live 模式（后端启动后）可用", true);

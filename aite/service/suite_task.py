@@ -69,14 +69,16 @@ class SuiteTaskExecutor(TaskExecutor):
     标注才归档；失败仅告警，见 version_results.archive_maybe）。"""
 
     async def execute(self, ctx: TaskRunContext) -> dict:
-        # resume=False：任务域重跑必须真执行（断点续推复用会让重跑瞬完成不跑样本，
-        # owner 2026-11-12 反馈「重跑没跑成功」）；续推语义保留给 CLI `aite run --resume`
+        # 普通运行/重跑固定 resume=False 真执行（断点续推复用会让重跑瞬完成不跑样本，
+        # owner 2026-11-12 反馈「重跑没跑成功」）；续推只在显式档位放开——ctx.resume
+        # 由 resume 触发传入（accuracy 专有端点），与 CLI `aite run --resume` 同语义
         from aite.tools.base import ToolRunControl  # 懒导入：service 不在顶层依赖 tools
 
         control = ToolRunControl(cancel_event=ctx.cancel_event,
                                  force_event=ctx.force_event)
         report = await execute_suite(ctx.spec, ctx.repo,
-                                     event_cb=ctx.emit_raw, resume=False,
+                                     event_cb=ctx.emit_raw,
+                                     resume=ctx.resume or False,
                                      run_cb=ctx.run_cb, control=control)
         await archive_maybe(ctx.repo, ctx.spec, report)
         if report.status == "error":

@@ -93,11 +93,13 @@ class TaskRunContext:
     cancel_event 供立即停止（协作排空），force_event 供强制停止（在途即弃）。"""
 
     def __init__(self, kit: DomainTaskKit, task_id: str, spec: dict,
-                 repo: Any, history: list[dict] | None = None) -> None:
+                 repo: Any, history: list[dict] | None = None,
+                 resume: str | None = None) -> None:
         self.task_id = task_id
         self.spec = spec
         self.repo = repo
         self.history = history or []   # 本轮开启的执行历史（终态收口用）
+        self.resume = resume           # 断点续推档位（工具域执行器消费；None = 普通运行）
         self.run_id: str | None = None  # 引擎建 run 行后经 run_cb 回填（失败/取消轮也要有）
         self.run_cb: Any = None         # executor 透传给执行引擎：建 run 行即回调
         self.cancel_event = asyncio.Event()
@@ -240,11 +242,14 @@ class DomainTaskKit:
                     last[key] = result[key]
         return rounds
 
-    async def run(self, repo: Any, task_id: str, *, trigger: str = "run") -> dict:
+    async def run(self, repo: Any, task_id: str, *, trigger: str = "run",
+                  resume: str | None = None) -> dict:
         """运行：pending 可首发、终态可重跑（同一任务，追加执行历史轮次）。
 
         首发即清空 scheduled_at：手动提前跑或到点触发都消费掉挂起的定时，
-        防同一任务被调度器重复拉起。"""
+        防同一任务被调度器重复拉起。resume：断点续推档位（auto/true/false
+        原始值）透传执行器；缺省 None = 普通运行（SuiteTaskExecutor 固定真
+        执行，owner 2026-11-12），续推只经显式 resume 触发进入。"""
         current = await self._require(repo, task_id)
         started = await repo.update_domain_task(
             self.table, task_id, expect_status=(TASK_PENDING, *TASK_TERMINAL),
@@ -254,7 +259,7 @@ class DomainTaskKit:
         if started is None:
             raise TaskStateError("run 仅限 pending 或终态任务（运行中不可重复发起）")
         ctx = TaskRunContext(self, task_id, dict(started["spec"]), repo,
-                             started.get("history"))
+                             started.get("history"), resume=resume)
 
         async def _note_run_id(run_id: str) -> None:
             """引擎建 run 行即回填本轮 run_id（失败/取消轮收口也能对上留痕）。"""

@@ -37,6 +37,7 @@
 | `POST /{D}/tasks/{id}/run` | 运行 | `pending` 首发 / 终态重跑；202 返回任务快照，异步执行 |
 | `POST /{D}/tasks/{id}/stop` | 停止 | 仅 `running`（幂等：`stopping` 重复调用返回当前态） |
 | `POST /{D}/tasks/{id}/retry` | 重试 | 仅终态；**同一任务**同配置再跑一轮（追加执行历史轮次），202 返回任务快照 |
+| `POST /{D}/tasks/{id}/resume` | 断点续推（**accuracy 专有**，2026-11-28） | 仅终态；同 run 通道执行，trigger=resume、工具域 resume=force——复用上次输出目录只补缺失样本（配置身份变更自动全新起跑），202 返回任务快照 |
 | `POST /{D}/tasks/{id}/duplicate` | 复制 | 任意状态；**创建新任务**（独立分支变体：复制 spec，`pending` 待运行，名字加「· 副本」，占用则续「· 副本 2/3…」保唯一），201 返回新任务 |
 | `GET /{D}/tasks/{id}/result` | 结果（域形态，§6） | 非终态 409 |
 | `GET /{D}/tasks/{id}/stream` | SSE 进度/终态 | 频道 `{D}:tasks:{id}`（§5） |

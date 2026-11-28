@@ -389,6 +389,7 @@ async function onAction(action: "run" | "stop" | "retry" | "delete" | "edit" | "
           <button v-if="isTerminal(task.status)" class="btn" @click="onAction('retry')">重试</button>
           <button class="btn" @click="onAction('copy')">复制</button>
           <button v-if="isTerminal(task.status)" class="btn danger" @click="onAction('delete')">删除</button>
+          <button class="btn" @click="fetchDetail(roundSel)">刷新</button>
           <button class="btn" @click="router.push('/functional/runs')">← 任务列表</button>
         </div>
       </header>

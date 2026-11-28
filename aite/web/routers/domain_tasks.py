@@ -89,8 +89,12 @@ def _parse_scheduled_at(execute: dict[str, Any] | None) -> tuple[str, datetime |
     return mode, at
 
 
-def build_domain_tasks_router(domain: str) -> APIRouter:
-    """按域名构建同形任务路由（POST /{D}/tasks … GET /{D}/tasks/{id}/stream）。"""
+def build_domain_tasks_router(domain: str, *, allow_resume: bool = False) -> APIRouter:
+    """按域名构建同形任务路由（POST /{D}/tasks … GET /{D}/tasks/{id}/stream）。
+
+    allow_resume：额外出 POST {base}/{task_id}/resume（断点续推）。仅 accuracy
+    开启——续推是工具域能力（run_state 断点 + use_cache），accuracy
+    （engine=evalscope）才有可续推断点；其余域注册该端点只会误导。"""
     router = APIRouter(tags=[f"{domain}-tasks"])
     base = f"/{domain}/tasks"
 
@@ -156,6 +160,22 @@ def build_domain_tasks_router(domain: str) -> APIRouter:
         """重试 = 终态任务同配置再跑一轮（同一任务，追加执行历史轮次）。"""
         return await _call(_kit(state, domain).retry, state.repo, task_id)
 
+    if allow_resume:
+        @router.post(f"{base}/{{task_id}}/resume", status_code=202)
+        async def resume_task(task_id: str, state: Any = Depends(get_state)):
+            """断点续推（accuracy 专有）：终态任务从上次输出目录续跑——工具域
+            resume=true（force 档），只补缺失样本，已完成样本走缓存不重复计费；
+            配置身份变更（模型/端点/数据集/limit）时工具层自动全新起跑。
+            仅终态可发起（pending 无断点，运行中 409 同 run 守卫）。"""
+            current = await _call(_kit(state, domain).get, state.repo, task_id)
+            if current is None:
+                raise HTTPException(404, f"task not found: {task_id}")
+            if current["status"] not in TASK_TERMINAL:
+                raise HTTPException(409,
+                                    f"resume 仅限终态任务，当前 {current['status']}")
+            return await _call(_kit(state, domain).run, state.repo, task_id,
+                               trigger="resume", resume="true")
+
     @router.post(f"{base}/{{task_id}}/duplicate", status_code=201)
     async def duplicate_task(task_id: str, state: Any = Depends(get_state)):
         """复制 = 同 spec 新建 pending 任务（任意状态可用，不带 retry 链）。"""
@@ -180,7 +200,7 @@ def build_domain_tasks_router(domain: str) -> APIRouter:
 
 
 functional_tasks = build_domain_tasks_router("functional")
-accuracy_tasks = build_domain_tasks_router("accuracy")
+accuracy_tasks = build_domain_tasks_router("accuracy", allow_resume=True)
 perf_tasks = build_domain_tasks_router("perf")
 reliability_tasks = build_domain_tasks_router("reliability")
 
