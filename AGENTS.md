@@ -412,4 +412,7 @@ tests/integration/test_accuracy_assets_api.py -q`；功能资产层 →
   视觉判读一律整屏 `screenshot()` 再自行裁看，别用 clip。
   原生 `select`/datalist **展开弹层是 OS 级合成，截图抓不到**（2026-11-25 为确认「下拉
   风格不符」绕约 3 轮）：弹层观感只能靠 color-scheme + `select option` 规则推断，验证
-  控件样式看收起态即可，别试图点开截图。
+  控件样式看收起态即可，别试图点开截图。**tab 已在目标 URL 时 `goto` 是 no-op，不会
+  重载**——验证新构建产物必须 `tab.reload()` 或 URL 加 cache-buster 参数后再量断言
+  （2026-11-28 为此拿旧 JS 验证了一轮假结果；dist 是 hash 文件名，浏览器对 index.html
+  无 no-store 时不强刷就跑旧产物）。
