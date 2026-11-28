@@ -210,7 +210,19 @@ export interface RunRecord {
     work_dir?: string;
     reports?: Record<string, string>;
     failures?: Record<string, unknown>[];
+    /** 多子集基准（bfcl_v4 等）子集级统计，dataset -> 子集行（aggregate=基准官方加权合成） */
+    subsets?: Record<string, SubsetStat[]>;
   } & Record<string, unknown>;
+}
+
+/** evalscope 报告子集级统计行（run.details.subsets 的值元素，collect 提取）。 */
+export interface SubsetStat {
+  metric: string;
+  name: string;
+  score: number;
+  num: number;
+  /** true = 基准官方口径加权合成的综合子集（bfcl_v4 的 agentic/overall 等） */
+  aggregate?: boolean;
 }
 
 /** GET /runs/{id}/stats：运行中实时统计（Fn/Acc 详情页轮询数据源）。

@@ -150,6 +150,45 @@ def _metric_name(m: dict) -> str:
     return str((ident or {}).get("name") or m.get("name") or "score")
 
 
+def _subset_stats(data: dict) -> list[dict]:
+    """报告 JSON → 子集级统计 [{metric, name, score, num, aggregate}]。
+
+    evalscope v2 报告结构：metrics[].categories[].subsets[]
+    （name/score/num/is_aggregate）；聚合子集（bfcl_v4 的 agentic/overall
+    等，由基准自身加权合成）带 aggregate=True。兼容旧版 metrics[].subsets
+    （dict {子集: 分} 或平铺 list）。default_subset（单子集基准占位）与
+    无分数条目不进统计——没有拆分就没必要展示。
+    """
+    out: list[dict] = []
+    seen: set[tuple[str, str]] = set()
+    for m in data.get("metrics") or []:
+        metric = _metric_name(m)
+        entries: list[tuple[str, float | None, int | None, bool]] = []
+        for cat in m.get("categories") or []:
+            for s in cat.get("subsets") or []:
+                entries.append((s.get("name"), s.get("score"), s.get("num"),
+                                bool(s.get("is_aggregate"))))
+        if not entries and m.get("subsets"):
+            subs = m["subsets"]
+            if isinstance(subs, dict):
+                entries = [(k, v, None, False) for k, v in subs.items()]
+            else:
+                entries = [(s.get("name"), s.get("score"), s.get("num"),
+                            bool(s.get("is_aggregate"))) for s in subs]
+        for name, score, num, agg in entries:
+            if (not name or name == "default_subset"
+                    or not isinstance(score, (int, float))):
+                continue
+            key = (metric, str(name))
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append({"metric": metric, "name": str(name),
+                        "score": float(score), "num": int(num or 0),
+                        "aggregate": agg})
+    return out
+
+
 _PROGRESS_RE = re.compile(
     r"(Evaluating\[[^\]]*\]|Running\[[^\]]*\])\s+\d+%\|\s*(\d+)/(\d+)")
 _PROGRESS_RE_PULL = re.compile(
@@ -596,6 +635,7 @@ print("[dep-preflight] done:",
         """从 work_dir 的 reports/*.json 收集（稳定文件契约，不依赖内存返回对象）。
 
         文件结构（已实测验证）：dataset_name / score / metrics[{name,num,score}] /
+        metrics[].categories[].subsets[]（子集级得分，经 _subset_stats 提取）/
         perf_metrics.summary{n_samples,...}。
         """
         import json as _json
@@ -641,6 +681,9 @@ print("[dep-preflight] done:",
             summary = perf.get("summary") if isinstance(perf, dict) else None
             if summary:
                 out.perf[ds_name] = summary
+            subs = _subset_stats(data)   # 多子集基准（bfcl_v4 等）的子集级得分
+            if subs:
+                out.subsets[ds_name] = subs
         files = glob_report_files(req.work_dir,
                                   ("**/reports/**/*.json", "**/reports/**/*.html"))
         for name, path in files.items():

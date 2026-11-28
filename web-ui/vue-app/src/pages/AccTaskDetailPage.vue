@@ -28,6 +28,7 @@ import AccFormDrawer from "../components/AccFormDrawer.vue";
 import AccCalDrawer from "../components/AccCalDrawer.vue";
 import DetailTabs from "../components/DetailTabs.vue";
 import RunLogsPanel from "../components/RunLogsPanel.vue";
+import SubsetStatsCard from "../components/SubsetStatsCard.vue";
 
 type TabKey = "stats" | "detail" | "logs" | "record";
 const TABS: { key: TabKey; label: string }[] = [
@@ -298,6 +299,8 @@ const summaries = computed(() => {
 });
 const overall = computed(() => summaries.value.find((s) => !s.dataset) ?? null);
 const failures = computed(() => run.value?.details?.failures || []);
+/** 子集级统计（bfcl_v4 等多子集基准；collect 落 run.details.subsets，旧运行无此键不显示） */
+const subsetStats = computed(() => run.value?.details?.subsets);
 const dsLabel = computed(() => {
   const ds = task.value?.spec?.tools?.datasets;
   return (Array.isArray(ds) ? ds.join(" · ") : String(ds || task.value?.spec?.dataset || "")) || "—";
@@ -623,6 +626,8 @@ const disRows = computed(() => calReport.value?.disagree_rows || []);
               </tbody>
             </table>
           </section>
+
+          <SubsetStatsCard v-if="subsetStats" :subsets="subsetStats" />
         </template>
 
         <template v-else-if="activeTab === 'detail'">

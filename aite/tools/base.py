@@ -78,6 +78,7 @@ class ToolRunResult:
     perf: dict[str, dict] = field(default_factory=dict)          # dataset -> 性能摘要
     failures: list[dict] = field(default_factory=list)           # 用例级失败详情 [{dataset, case, detail}]
     case_records: list[dict] = field(default_factory=list)       # 用例级原始记录 [{scenario, external_key, messages, params, expect, response, passed, error}]（functional pytest 路径）
+    subsets: dict[str, list[dict]] = field(default_factory=dict)  # dataset -> 子集统计 [{metric, name, score, num, aggregate}]（多子集基准，随 run.details 落库）
 
 
 class ToolAdapter(ABC):

@@ -100,6 +100,7 @@ def serialize_result(result: ToolRunResult, work_dir: Path) -> dict:
         "failures": result.failures,
         "report_files": result.report_files,
         "perf": result.perf,
+        "subsets": result.subsets,
     }
     ts_path = work_dir / "timeseries.json"
     if ts_path.is_file():
@@ -132,4 +133,5 @@ def _rebuild_result(payload: dict, work_dir: Path) -> ToolRunResult:
         failures=payload.get("failures") or [],
         report_files=report_files,
         perf=payload.get("perf") or {},
+        subsets=payload.get("subsets") or {},
     )

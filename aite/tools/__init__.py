@@ -392,6 +392,8 @@ async def persist_tool_result(raw: dict, repo: Any, result: ToolRunResult,
         report.details["failures"] = result.failures[:50]
     if result.perf:
         report.details["perf"] = result.perf
+    if result.subsets:   # 多子集基准（bfcl_v4 等）子集级统计 → 详情页「子集结果统计」卡
+        report.details["subsets"] = result.subsets
     if extra_details:
         report.details.update(extra_details)
     report.finished_at = utcnow()
@@ -412,7 +414,8 @@ async def persist_tool_result(raw: dict, repo: Any, result: ToolRunResult,
         total_cases=report.total_cases,
         finished_at=report.finished_at,
         details={"reports": result.report_files, "work_dir": str(work_dir),
-                 "failures": result.failures[:50]},
+                 "failures": result.failures[:50],
+                 **({"subsets": result.subsets} if result.subsets else {})},
     )
     return report
 

@@ -63,6 +63,58 @@ class TestCollectMetricName:
         assert out.raw_score["swe_bench"] == 0.5
 
 
+class TestCollectSubsetStats:
+    """子集级统计：多子集基准（bfcl_v4 等）报告里的 categories[].subsets[]。"""
+
+    def test_bfcl_categories_subsets_with_aggregates(self, tmp_path):
+        # v2 报告：聚合子集（基准自身加权合成的 agentic 等）带 is_aggregate=True
+        payload = v2_report(ds="bfcl_v4")
+        payload["metrics"][0]["categories"] = [{
+            "name": ["bfcl_v4"], "num": 10, "score": 0.8,
+            "subsets": [
+                {"name": "simple_python", "score": 0.9, "num": 4, "is_aggregate": False},
+                {"name": "multi_turn_base", "score": 0.7, "num": 6, "is_aggregate": False},
+                {"name": "agentic", "score": 0.75, "num": 0, "is_aggregate": True},
+            ]}]
+        write_report(tmp_path, payload, ds="bfcl_v4")
+        subs = EvalscopeAdapter().collect(
+            make_req(tmp_path, dataset="bfcl_v4")).subsets
+        assert subs["bfcl_v4"] == [
+            {"metric": "accuracy", "name": "simple_python", "score": 0.9,
+             "num": 4, "aggregate": False},
+            {"metric": "accuracy", "name": "multi_turn_base", "score": 0.7,
+             "num": 6, "aggregate": False},
+            {"metric": "accuracy", "name": "agentic", "score": 0.75,
+             "num": 0, "aggregate": True},
+        ]
+
+    def test_default_subset_and_scoreless_entries_skipped(self, tmp_path):
+        # 单子集基准占位 default_subset 无拆分信息 → 不产生子集统计
+        payload = v2_report()
+        payload["metrics"][0]["categories"] = [{
+            "name": ["gpqa"], "num": 5, "score": 0.8,
+            "subsets": [{"name": "default_subset", "score": 0.8, "num": 5}]}]
+        write_report(tmp_path, payload)
+        assert EvalscopeAdapter().collect(make_req(tmp_path)).subsets == {}
+
+    def test_legacy_dict_subsets(self, tmp_path):
+        # 旧版报告：metrics[].subsets 是 {子集名: 分} 平铺 dict
+        write_report(tmp_path, {"dataset_name": "ceval", "score": 0.6,
+                                "metrics": [{"name": "mean_acc", "num": 2,
+                                             "score": 0.6,
+                                             "subsets": {"accountant": 0.5,
+                                                         "agriculture": 0.7}}]},
+                     ds="ceval")
+        subs = EvalscopeAdapter().collect(
+            make_req(tmp_path, dataset="ceval")).subsets
+        assert subs["ceval"] == [
+            {"metric": "mean_acc", "name": "accountant", "score": 0.5,
+             "num": 0, "aggregate": False},
+            {"metric": "mean_acc", "name": "agriculture", "score": 0.7,
+             "num": 0, "aggregate": False},
+        ]
+
+
 class TestThresholdResolution:
     def test_explicit_threshold_via_accuracy_alias(self, tmp_path):
         # suite 阈值按 mean_acc 写，v2 报告报 accuracy → 别名链必须接通
