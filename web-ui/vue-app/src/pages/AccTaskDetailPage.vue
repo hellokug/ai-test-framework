@@ -276,6 +276,19 @@ const liveStats = computed(() => {
   const st = task.value?.status;
   return st === "running" || st === "stopping" || st === "pending" ? stats.value : null;
 });
+/** 运行进度（含预热拍）：stats 优先；stats 尚未起（旧后端/首拍）降级 DB 心跳
+ * run.details.progress（{type,phase,done,total}，与 stats.progress 同形多 type 键）。
+ * agentic 基准（bfcl_v4 等）首样本落盘前主进度恒 0/N，phase/warmup 是唯一真实进度。 */
+const liveProg = computed<RunLiveStats["progress"] | null>(() => {
+  const st = task.value?.status;
+  if (st !== "running" && st !== "stopping" && st !== "pending") return null;
+  const db = run.value?.details?.progress as RunLiveStats["progress"] | undefined;
+  return liveStats.value?.progress ?? db ?? null;
+});
+const progPct = computed<number | null>(() => {
+  const p = liveProg.value;
+  return p?.total ? Math.round((p.done / p.total) * 1000) / 10 : null;
+});
 /** 指标摘要视图：终态 DB 权威在前，运行中 partial 行接替（threshold/passed=
  * None 等收口判定行；空数组 truthy，按 length 判——运行中 /runs/{id} 恒 []） */
 const summaries = computed(() => {
@@ -427,7 +440,7 @@ const disRows = computed(() => calReport.value?.disagree_rows || []);
             · 模型 {{ task.spec?.target?.profile || task.spec?.target?.model || (isCal ? (task.spec?.judge?.profile || task.spec?.judge?.model || "—") : "—") }}
             · {{ shortTime(task.started_at || task.created_at) || "未开始" }}
             <template v-if="rounds.length"> · 第 {{ roundSel }} / {{ rounds.length }} 轮</template>
-            <template v-if="liveStats"> · 已完成 {{ liveStats.progress.done }} / {{ liveStats.progress.total ?? run?.details?.progress?.total ?? "…" }}</template>
+            <template v-if="liveProg"> · {{ liveProg.phase || "运行中" }} {{ liveProg.done }}<template v-if="liveProg.total != null"> / {{ liveProg.total }}</template><template v-if="progPct !== null">（{{ progPct }}%）</template></template>
           </div>
         </div>
         <div class="phead-r">
@@ -563,9 +576,13 @@ const disRows = computed(() => calReport.value?.disagree_rows || []);
             </div>
             <div class="stat s-ac">
               <div class="lab">样本数</div>
-              <div class="val num">{{ liveStats?.progress.done ?? run?.total_cases ?? task.result?.total_cases ?? "—" }}</div>
+              <div class="val num">
+                <template v-if="liveProg">{{ liveProg.done }}<template v-if="liveProg.total != null"> / {{ liveProg.total }}</template></template>
+                <template v-else>{{ run?.total_cases ?? task.result?.total_cases ?? "—" }}</template>
+              </div>
               <div class="foot">
-                <span v-if="liveStats">运行中实时 · 逐样本明细见「详情」标签页</span>
+                <span v-if="liveProg?.warmup">预热 · {{ liveProg.warmup.label }} {{ liveProg.warmup.done }}/{{ liveProg.warmup.total ?? "?" }}（主进度开动前的正常阶段）</span>
+                <span v-else-if="liveProg">{{ liveProg.phase || "运行中实时" }} · 逐样本明细见「详情」标签页</span>
                 <span v-else>逐样本明细见「详情」标签页</span>
               </div>
             </div>

@@ -648,6 +648,56 @@ print("[dep-preflight] done:",
         return out
 
 
+_EVAL_HEARTBEAT_RE = re.compile(
+    r"Evaluating\[(?P<ds>[^\]]+)\]\s+\d+%\|(?:[^|\n]*\|)?\s*(?P<done>\d+)/(?P<total>\d+)")
+_EVAL_PREREQ_RE = re.compile(
+    r"Running prereq inferences for memory snapshots\.{3}:\s+\d+%\|(?:[^|\n]*\|)?"
+    r"\s*(?P<done>\d+)/(?P<total>\d+)")
+_EVAL_LOADING_RE = re.compile(r"Start loading benchmark dataset: (?P<ds>\S+)")
+
+
+def _read_log_tail(path: Path, nbytes: int = 65536) -> str:
+    """读日志尾部（子进程持续追加，全量读随 run 时长膨胀；\\r 归一成 \\n）。"""
+    try:
+        with path.open("rb") as fh:
+            fh.seek(0, 2)
+            size = fh.tell()
+            fh.seek(max(0, size - nbytes))
+            return fh.read().decode("utf-8", errors="replace").replace("\r", "\n")
+    except OSError:
+        return ""   # RISK: 静默吞错——进度是观测辅助，读不到按「启动中」降级，绝不拖垮 stats 接口
+
+
+def engine_phase(work_dir: Path) -> dict:
+    """eval_log 心跳行 + proc_stderr 预热条 → 当前阶段描述。
+
+    bfcl_v4 等 agentic 基准在首条样本落盘前有长预热（memory 子集 prereq
+    推理 111 条 + multi_turn 每条几十 turn），此间 reviews 为空、主进度
+    恒 0/N——阶段/预热信息是这扇窗口里唯一真实进度。读不到日志给启动默认；
+    纯函数无副作用，partial_stats 每拍调用（尾部 64KB 读入，代价可忽略）。"""
+    log = _read_log_tail(work_dir / "logs" / "eval_log.log")
+    hb = None
+    for m in _EVAL_HEARTBEAT_RE.finditer(log):
+        hb = m   # 心跳 60s 一拍，取最后一拍
+    if hb is not None:
+        phase = f"评测中 · {hb.group('ds')}"
+        done, total = int(hb.group("done")), int(hb.group("total"))
+    else:
+        ld = None
+        for m in _EVAL_LOADING_RE.finditer(log):
+            ld = m
+        phase = f"加载数据集 · {ld.group('ds')}" if ld else "启动引擎 / 准备数据"
+        done, total = 0, None
+    bars = _EVAL_PREREQ_RE.findall(_read_log_tail(work_dir / "proc_stderr.log"))
+    warmup = None
+    if bars:
+        d, t = bars[-1]
+        warmup = {"label": "memory 预热推理", "done": int(d), "total": int(t)}
+    if done > 0:
+        warmup = None   # 主进度已开动：预热条只是 stderr 里的历史尾巴，不再当当前阶段
+    return {"phase": phase, "done": done, "total": total, "warmup": warmup}
+
+
 def partial_stats(work_dir: Path) -> dict | None:
     """运行中实时统计（/runs/{id}/stats 数据源）：reviews/**/*.jsonl 逐样本
     增量评分 → partial 汇总行（数据集行 + count 加权 overall 行）。
@@ -658,13 +708,19 @@ def partial_stats(work_dir: Path) -> dict | None:
     "score"），与 load_run_samples 逐样本行同源。dataset 标签 = reviews 文件名
     去 _default 后缀 + "evalscope:" 前缀（终态 reports/*.json collect 同口径；
     多子集基准运行中按子集文件粒度展示）。threshold/passed 恒 None（判定等
-    收口阈值行，对齐 perf partial_timeseries）。无 reviews 产物返回 None
-    （404 语义由路由定——起跑早期正常，前端降级到 run.details.progress）。
+    收口阈值行，对齐 perf partial_timeseries）。无 reviews 产物（首样本未落
+    盘的预热窗口）不再返回 None，改回 engine_phase 阶段拍：summaries 空表 +
+    progress.phase/warmup 描述当前阶段；reviews 出现后 done 切换为逐样本
+    计数，total 用引擎心跳值回填。
     """
     root = Path(work_dir)
+    hb = engine_phase(root)
     files = sorted(root.glob("reviews/**/*.jsonl"))
     if not files:
-        return None
+        return {"engine": "evalscope", "partial": True,
+                "progress": {"done": 0, "total": hb["total"],
+                             "phase": hb["phase"], "warmup": hb["warmup"]},
+                "summaries": [], "error_samples": 0}
     acc: dict[str, dict[str, list[float]]] = {}   # dataset -> metric -> [values]
     done = 0
     errors = 0
@@ -693,7 +749,10 @@ def partial_stats(work_dir: Path) -> dict | None:
                     continue
                 acc.setdefault(dataset, {}).setdefault(metric, []).append(float(value))
     if not done:
-        return None
+        return {"engine": "evalscope", "partial": True,
+                "progress": {"done": 0, "total": hb["total"],
+                             "phase": hb["phase"], "warmup": hb["warmup"]},
+                "summaries": [], "error_samples": 0}
     rows = [ToolMetricRow(dataset=f"evalscope:{ds}", metric=m,
                           value=sum(v) / len(v), count=len(v),
                           threshold=None, passed=None)
@@ -702,7 +761,8 @@ def partial_stats(work_dir: Path) -> dict | None:
     return {
         "engine": "evalscope",
         "partial": True,
-        "progress": {"done": done, "total": None},   # total 由前端并 run.details.progress（心跳计数）
+        "progress": {"done": done, "total": hb["total"],   # 心跳计数（60s 粒度）
+                     "phase": hb["phase"], "warmup": hb["warmup"]},
         "error_samples": errors,
         "summaries": serialize_summaries(rows),
     }

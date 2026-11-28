@@ -261,7 +261,8 @@ class TestPartialStats:
         self._seed(tmp_path, [self._row(0, 1.0), self._row(1, 0.0), self._row(2, 1.0)])
         data = partial_stats(tmp_path)
         assert data["engine"] == "evalscope" and data["partial"] is True
-        assert data["progress"] == {"done": 3, "total": None}
+        assert data["progress"]["done"] == 3 and data["progress"]["total"] is None
+        assert data["progress"]["phase"] and data["progress"]["warmup"] is None
         assert data["error_samples"] == 0
         (ov,) = [s for s in data["summaries"] if s["dataset"] is None]
         assert ov["metric"] == "accuracy" and ov["count"] == 3
@@ -295,9 +296,43 @@ class TestPartialStats:
             "garbage\n" + json.dumps(self._row(0)) + "\n", encoding="utf-8")
         assert partial_stats(tmp_path)["progress"]["done"] == 1
 
-    def test_no_reviews_returns_none(self, tmp_path):
-        assert partial_stats(tmp_path) is None
+    def test_no_reviews_returns_warmup(self, tmp_path):
+        """首样本未落盘的预热窗口 → 阶段拍（不再 None/404，前端有得显示）。"""
+        data = partial_stats(tmp_path)
+        assert data["engine"] == "evalscope" and data["partial"] is True
+        assert data["summaries"] == [] and data["error_samples"] == 0
+        assert data["progress"]["done"] == 0
+        assert data["progress"]["phase"]   # 启动引擎 / 准备数据（默认阶段）
+        assert data["progress"]["warmup"] is None
 
-    def test_empty_reviews_returns_none(self, tmp_path):
+    def test_empty_reviews_returns_warmup(self, tmp_path):
         self._seed(tmp_path, [])
-        assert partial_stats(tmp_path) is None
+        data = partial_stats(tmp_path)
+        assert data["progress"]["done"] == 0 and data["summaries"] == []
+        assert data["progress"]["phase"]
+
+    def test_heartbeat_and_prereq_parsed(self, tmp_path):
+        """eval_log 心跳 → phase/total；proc_stderr 预热条 → warmup 进度。"""
+        logd = tmp_path / "logs"
+        logd.mkdir()
+        (logd / "eval_log.log").write_text(
+            "2026-11-28 17:08:32 - evalscope - INFO: Evaluating[bfcl_v4]   0%| 0/22 "
+            "[Elapsed: 01:00 < Remaining: ?, ?it/s]\n"
+            "2026-11-28 17:14:35 - evalscope - INFO: Evaluating[bfcl_v4]   0%| 0/22 "
+            "[Elapsed: 07:03 < Remaining: ?, ?it/s]\n", encoding="utf-8")
+        (tmp_path / "proc_stderr.log").write_text(
+            "Running prereq inferences for memory snapshots...:   6%|\u258b         "
+            "| 7/111 [02:15<15:05,  8.71s/it]\r\n"
+            "Running prereq inferences for memory snapshots...:  17%|\u258b\u250b        "
+            "| 19/111 [01:25<04:06,  2.68s/it]\r\n", encoding="utf-8")
+        prog = partial_stats(tmp_path)["progress"]
+        assert prog["phase"] == "评测中 · bfcl_v4"
+        assert prog["total"] == 22 and prog["done"] == 0
+        assert prog["warmup"] == {"label": "memory 预热推理", "done": 19, "total": 111}
+        # 主进度开动（心跳 done>0）后预热条只是 stderr 历史尾巴，不再展示
+        (logd / "eval_log.log").write_text(
+            "2026-11-28 17:20:00 - evalscope - INFO: Evaluating[bfcl_v4]   5%| 1/22 "
+            "[Elapsed: 12:00 < Remaining: ?, ?it/s]\n", encoding="utf-8")
+        prog = partial_stats(tmp_path)["progress"]
+        assert prog["done"] == 0 and prog["total"] == 22
+        assert prog["warmup"] is None

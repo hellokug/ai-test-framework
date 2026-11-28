@@ -221,7 +221,14 @@ export interface RunLiveStats {
   status?: string;
   engine: string;
   partial: true;
-  progress: { done: number; total?: number | null };
+  progress: {
+    done: number;
+    total?: number | null;
+    /** evalscope：当前阶段（评测中 · bfcl_v4 / 加载数据集 · x / 启动引擎） */
+    phase?: string;
+    /** evalscope agentic 预热子进度（memory prereq 等主进度开动前的真实进度） */
+    warmup?: { label: string; done: number; total?: number | null } | null;
+  };
   summaries: RunSummary[];
   /** 功能域：已完成用例行（尾部 cases_limit 条，形状同 CaseRecord） */
   cases?: CaseRecord[];
