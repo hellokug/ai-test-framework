@@ -16,6 +16,7 @@ import {
   isTerminal,
   type CaseRecord,
   type HistoryRound,
+  type RunLiveStats,
   type RunLogs,
   type RunRecord,
   type Task,
@@ -56,6 +57,8 @@ const caseKw = ref("");
 const drawer = ref<{ mode: "edit" | "copy"; task: Task } | null>(null);
 /** 用例「编辑」直达：定位包含该行的脚本并打开编辑（高亮目标行） */
 const caseEditDrawer = ref<{ scriptId: string; rowId: string } | null>(null);
+/** 运行中实时统计（GET /runs/{id}/stats partial 数据；终态 404 → null 自动回落 DB） */
+const stats = ref<RunLiveStats | null>(null);
 
 const rounds = computed(() => task.value?.history || []);
 const selRound = computed(() => rounds.value[Math.max(roundSel.value - 1, 0)] || null);
@@ -126,6 +129,7 @@ async function fetchDetail(keepRound?: number): Promise<void> {
     if (runId != null) {
       if (live.value) {
         run.value = await F.getRun(runId).catch(() => null);
+        await refreshStats(); // 运行中实时统计（partial；终态 404 → null 降级）
         await loadTabData(true); // 轮询/切轮后强制最新（带 run_id 缓存穿透）
       } else {
         run.value = mockRun(runId);
@@ -142,6 +146,22 @@ async function fetchDetail(keepRound?: number): Promise<void> {
   } finally {
     loading.value = false;
   }
+}
+
+/** 运行中实时统计：partial 汇总+进度+已完成用例（仅运行态有数据；终态/无
+ * 增量产物 404 → null 降级，展示自动回落 DB 权威）。每拍 fetchDetail 都拉。 */
+async function refreshStats(): Promise<void> {
+  const rid = run.value?.id ?? null;
+  if (rid == null || !live.value) {
+    stats.value = null;
+    return;
+  }
+  const st = task.value?.status;
+  if (st !== "running" && st !== "stopping" && st !== "pending") {
+    stats.value = null;
+    return;
+  }
+  stats.value = await F.getRunStats(rid).catch(() => null); // 404 → null 降级
 }
 
 /** 按当前激活 tab 拉数据：用例结果/日志只在对应 tab 激活时请求——运行中 5s
@@ -193,29 +213,47 @@ function onRoundChange(e: Event): void {
 
 /* ---------------- 派生视图 ---------------- */
 
-const summaries = computed(() =>
-  (run.value?.summaries || []).filter((x) => (x.dataset || "").startsWith("pytest:")),
-);
+/** 运行中实时数据（stats 仅运行态有值；终态 404 → null，展示自动回落 DB 权威） */
+const liveStats = computed(() => {
+  const st = task.value?.status;
+  return st === "running" || st === "stopping" || st === "pending" ? stats.value : null;
+});
+const summaries = computed(() => {
+  const db = (run.value?.summaries || []).filter((x) => (x.dataset || "").startsWith("pytest:"));
+  if (db.length) return db;   // 终态 DB 权威（空数组 truthy，按 length 判——运行中恒 []）
+  return (liveStats.value?.summaries || []).filter((x) => (x.dataset || "").startsWith("pytest:"));
+});
 const overall = computed(
-  () => (run.value?.summaries || []).find((x) => x.metric === "pass_rate" && !x.dataset) ?? null,
+  () =>
+    (run.value?.summaries || []).find((x) => x.metric === "pass_rate" && !x.dataset) ??
+    (liveStats.value?.summaries || []).find((x) => x.metric === "pass_rate" && !x.dataset) ??
+    null,
 );
 const totalCases = computed(
   () =>
     (run.value?.total_cases || 0) ||
+    (liveStats.value?.progress.total ?? 0) ||
     summaries.value.reduce((a, x) => a + (x.count || 0), 0) ||
     (task.value?.result?.total_cases ?? 0),
 );
 const errorCases = computed(() => run.value?.error_cases ?? task.value?.result?.error_cases ?? 0);
-const passedCases = computed(() => cases.value.filter((x) => (x.metrics || []).some((m) => m.passed === true)).length);
-const failedCases = computed(() => cases.value.filter((x) => (x.metrics || []).some((m) => m.passed === false)).length);
+/** 用例视图：运行中用 partial 用例行（DB 收口前无用例行），终态自动回落 DB 行 */
+const casesView = computed<CaseRecord[]>(() => {
+  if (liveStats.value?.cases?.length) return liveStats.value.cases;
+  return cases.value;
+});
+const passedCases = computed(() => casesView.value.filter((x) => (x.metrics || []).some((m) => m.passed === true)).length);
+const failedCases = computed(() => casesView.value.filter((x) => (x.metrics || []).some((m) => m.passed === false)).length);
 const progressPct = computed(() => {
-  const p = run.value?.details?.progress;
-  return p && p.total ? Math.round(((p.done || 0) / p.total) * 100) : null;
+  const p = liveStats.value?.progress;
+  const done = p?.done ?? run.value?.details?.progress?.done ?? 0;
+  const total = p?.total ?? run.value?.details?.progress?.total ?? 0;
+  return total ? Math.round((done / total) * 100) : null;
 });
 const filteredCases = computed(() => {
   const k = caseKw.value.trim().toLowerCase();
-  if (!k) return cases.value;
-  return cases.value.filter((x) =>
+  if (!k) return casesView.value;
+  return casesView.value.filter((x) =>
     `${x.id ?? ""} ${x.external_key ?? ""} ${x.error ?? ""}`.toLowerCase().includes(k),
   );
 });
@@ -300,6 +338,7 @@ watch(
     task.value = null;
     run.value = null;
     cases.value = [];
+    stats.value = null;   // 防上一任务的 partial 残留进新任务的首拍
     await fetchDetail();
     scheduleRefresh();
   },
@@ -366,6 +405,7 @@ async function onAction(action: "run" | "stop" | "retry" | "delete" | "edit" | "
             · 被测版本 {{ task.spec?.version || "未标注" }}
             <template v-if="rounds.length"> · 第 {{ roundSel }} / {{ rounds.length }} 轮</template>
             <template v-if="progressPct !== null"> · 进度 {{ progressPct }}%</template>
+            <template v-if="liveStats"> · 已完成 {{ liveStats.progress.done }} / {{ liveStats.progress.total ?? "…" }}</template>
           </div>
         </div>
         <div class="phead-r">
@@ -455,12 +495,14 @@ async function onAction(action: "run" | "stop" | "retry" | "delete" | "edit" | "
       <template v-else-if="activeTab === 'cases'">
         <section class="card">
           <div class="card-head">
-            <h3>用例结果（原始输入输出）<span class="faint">（{{ cases.length }}）</span></h3>
+            <h3>用例结果（原始输入输出）<span class="faint">（{{ casesView.length }}<template v-if="liveStats"> · 运行中实时</template>）</span></h3>
             <input v-model="caseKw" class="in" placeholder="按 case id / 错误摘要过滤…" style="width: 240px" />
           </div>
           <div style="padding: 10px 14px 14px">
             <div v-if="!filteredCases.length" class="empty">
-              {{ cases.length ? "无匹配用例" : "该轮无用例级记录（旧版本运行）—— 场景级结果见「汇总」标签页" }}
+              {{ casesView.length ? "无匹配用例"
+                : liveStats ? "运行中：还没有已完成的用例——跑完一个就出现在这里（页面 5s 自动刷新）"
+                : "该轮无用例级记录（旧版本运行）—— 场景级结果见「汇总」标签页" }}
             </div>
             <template v-else>
               <div v-if="failedList.length" class="sec-title" style="margin-top: 0">失败用例（{{ failedList.length }}）</div>

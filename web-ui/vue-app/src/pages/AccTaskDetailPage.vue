@@ -17,6 +17,7 @@ import type {
   AccSample,
   CalibrationReport,
   HistoryRound,
+  RunLiveStats,
   RunLogs,
   RunRecord,
   Task,
@@ -53,6 +54,8 @@ const activeTab = ref<TabKey>("stats");
 const samplesCache = new Map<string, AccSample[]>();
 const logsCache = new Map<number | string, RunLogs | null>();
 const errDoneRuns = new Set<number | string>();
+/** 运行中实时统计（GET /runs/{id}/stats partial 数据；终态 404 → null 自动回落 DB） */
+const stats = ref<RunLiveStats | null>(null);
 const loading = ref(true);
 const loadError = ref("");
 const drawer = ref<{ mode: "edit" | "copy" } | null>(null);
@@ -123,6 +126,7 @@ async function fetchDetail(keepRound?: number): Promise<void> {
     if (runId != null) {
       if (live.value) {
         run.value = await A.getRun(runId).catch(() => null);
+        await refreshStats(); // 运行中实时统计（partial；终态 404 → null 降级）
       } else {
         run.value = mockAccRun(runId);
       }
@@ -201,6 +205,22 @@ async function loadLogs(runId: number, force = false): Promise<void> {
   runLogs.value = data;
 }
 
+/** 运行中实时统计：partial 汇总+进度+执行失败样本数（仅运行态有数据；终态/
+ * 无增量产物 404 → null 降级，展示自动回落 DB 权威）。每拍 fetchDetail 都拉。 */
+async function refreshStats(): Promise<void> {
+  const rid = run.value?.id ?? null;
+  if (rid == null || !live.value) {
+    stats.value = null;
+    return;
+  }
+  const st = task.value?.status;
+  if (st !== "running" && st !== "stopping" && st !== "pending") {
+    stats.value = null;
+    return;
+  }
+  stats.value = await A.getRunStats(rid).catch(() => null); // 404 → null 降级
+}
+
 function selectRound(n: number): void {
   roundSel.value = n;
   void fetchDetail(n);
@@ -251,7 +271,18 @@ function copyRoundSpec(r: HistoryRound): void {
 
 /* ---------------- 派生视图（评测任务） ---------------- */
 
-const summaries = computed(() => run.value?.summaries || []);
+/** 运行中实时数据（stats 仅运行态有值；终态 404 → null，展示自动回落 DB 权威） */
+const liveStats = computed(() => {
+  const st = task.value?.status;
+  return st === "running" || st === "stopping" || st === "pending" ? stats.value : null;
+});
+/** 指标摘要视图：终态 DB 权威在前，运行中 partial 行接替（threshold/passed=
+ * None 等收口判定行；空数组 truthy，按 length 判——运行中 /runs/{id} 恒 []） */
+const summaries = computed(() => {
+  const db = run.value?.summaries || [];
+  if (db.length) return db;
+  return liveStats.value?.summaries || [];
+});
 const overall = computed(() => summaries.value.find((s) => !s.dataset) ?? null);
 const failures = computed(() => run.value?.details?.failures || []);
 const dsLabel = computed(() => {
@@ -317,6 +348,7 @@ watch(
     samplesCache.clear();
     logsCache.clear();
     errDoneRuns.clear();
+    stats.value = null;   // 防上一任务的 partial 残留进新任务的首拍
     await fetchDetail();
     scheduleRefresh();
   },
@@ -395,6 +427,7 @@ const disRows = computed(() => calReport.value?.disagree_rows || []);
             · 模型 {{ task.spec?.target?.profile || task.spec?.target?.model || (isCal ? (task.spec?.judge?.profile || task.spec?.judge?.model || "—") : "—") }}
             · {{ shortTime(task.started_at || task.created_at) || "未开始" }}
             <template v-if="rounds.length"> · 第 {{ roundSel }} / {{ rounds.length }} 轮</template>
+            <template v-if="liveStats"> · 已完成 {{ liveStats.progress.done }} / {{ liveStats.progress.total ?? run?.details?.progress?.total ?? "…" }}</template>
           </div>
         </div>
         <div class="phead-r">
@@ -530,12 +563,15 @@ const disRows = computed(() => calReport.value?.disagree_rows || []);
             </div>
             <div class="stat s-ac">
               <div class="lab">样本数</div>
-              <div class="val num">{{ run?.total_cases ?? task.result?.total_cases ?? "—" }}</div>
-              <div class="foot"><span>逐样本明细见「详情」标签页</span></div>
+              <div class="val num">{{ liveStats?.progress.done ?? run?.total_cases ?? task.result?.total_cases ?? "—" }}</div>
+              <div class="foot">
+                <span v-if="liveStats">运行中实时 · 逐样本明细见「详情」标签页</span>
+                <span v-else>逐样本明细见「详情」标签页</span>
+              </div>
             </div>
             <div class="stat s-bad">
               <div class="lab">执行失败样本</div>
-              <div class="val num">{{ samplesErr ?? "—" }}</div>
+              <div class="val num">{{ liveStats?.error_samples ?? samplesErr ?? "—" }}</div>
               <div class="foot"><span>模型调用异常 / 未出分</span></div>
             </div>
             <div class="stat s-warn">

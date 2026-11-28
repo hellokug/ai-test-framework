@@ -12,6 +12,7 @@ import type {
   QualityBoard,
   RunRecord,
   RunLogs,
+  RunLiveStats,
   Scenario,
   ScriptDetail,
   ScriptImportBody,
@@ -40,6 +41,9 @@ export const {
 export const getRun = (id: number | string) => api.get<RunRecord>(`/runs/${id}`);
 export const getRunCases = (id: number | string) =>
   api.get<{ items: CaseRecord[] }>(`/runs/${id}/cases`);
+/** 运行中实时统计（partial 汇总+进度+已完成用例）：仅运行态有数据，
+ * 终态 404 → 由 /runs/{id} summaries 接替 */
+export const getRunStats = (id: number | string) => api.get<RunLiveStats>(`/runs/${id}/stats`);
 /** 四域通用执行日志（尾部截断）；fail-fast 轮 items 为空。
  * all=true 走 scope=all：work_dir 一层全产物分型（执行日志/junit/用例原始留痕/运行状态） */
 export const getRunLogs = (id: number | string, all = false) =>

@@ -213,6 +213,23 @@ export interface RunRecord {
   } & Record<string, unknown>;
 }
 
+/** GET /runs/{id}/stats：运行中实时统计（Fn/Acc 详情页轮询数据源）。
+ * 每题/每用例完成即重算的 partial 汇总（threshold/passed=None 等收口）+ 进度
+ * +（功能域）已完成用例行（与 /runs/{id}/cases 行同形，超长字段截断）。 */
+export interface RunLiveStats {
+  run_id?: string;
+  status?: string;
+  engine: string;
+  partial: true;
+  progress: { done: number; total?: number | null };
+  summaries: RunSummary[];
+  /** 功能域：已完成用例行（尾部 cases_limit 条，形状同 CaseRecord） */
+  cases?: CaseRecord[];
+  cases_total?: number;
+  /** 精度域：未出分（模型调用异常/判分失败）样本数 */
+  error_samples?: number;
+}
+
 /** GET /runs/{id}/logs：执行日志/产物（单文件超 200KB 留尾部并标注）。
  * scope=logs 只有 logs 组；scope=all 收 work_dir 一层全产物并标 group */
 export interface RunLogFile {

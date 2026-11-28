@@ -11,6 +11,7 @@ import type {
   BenchmarkEntry,
   Paged,
   Rubric,
+  RunLiveStats,
   RunLogs,
   RunRecord,
   Scenario,
@@ -37,6 +38,9 @@ export const resumeTask = (id: string) =>
   api.post<Task>(`/accuracy/tasks/${id}/resume`);
 
 export const getRun = (id: number | string) => api.get<RunRecord>(`/runs/${id}`);
+/** 运行中实时统计（partial 汇总+进度+执行失败样本数）：仅运行态有数据，
+ * 终态 404 → 由 /runs/{id} summaries 接替 */
+export const getRunStats = (id: number | string) => api.get<RunLiveStats>(`/runs/${id}/stats`);
 export const getRunSamples = (
   id: number | string,
   opts: { limit?: number; offset?: number; wrongOnly?: boolean } = {},
