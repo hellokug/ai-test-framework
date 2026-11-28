@@ -1685,6 +1685,102 @@ class TestPartialTimeseries:
         assert data10 is not None and data10["bucket_seconds"] == 10.0
 
 
+class TestPartialTsIncrementalCache:
+    """运行中部分时序增量缓存（2026-11-28）：签名命中零拷贝、rowid 水位增量
+    折叠与全量管线逐字段等价、乱序行/缓存损坏自动回退全量。"""
+
+    @staticmethod
+    def _mk_db(tmp_path, rows):
+        """db-only 档追加行（运行中形态）；rows = [(completed, latency, ok, tok)]。"""
+        import sqlite3
+
+        d = tmp_path / "perf_raw" / "m" / "parallel_16_number_1000000"
+        d.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(d / "benchmark_data.db")
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS result (start_time REAL,"
+            " completed_time REAL, latency REAL, first_chunk_latency REAL,"
+            " success INT, completion_tokens INT, prompt_tokens INT,"
+            " time_per_output_token REAL, inter_token_latencies TEXT)")
+        conn.executemany("INSERT INTO result VALUES (?,?,?,?,?,?,?,?,?)", [
+            (0.0, c, lat, 0.1 if ok else None, 1 if ok else 0, tok, 20,
+             0.02, json.dumps([0.02, 0.03]) if ok else None)
+            for c, lat, ok, tok in rows])
+        conn.commit()
+        conn.close()
+
+    @staticmethod
+    def _strip_ts(data):
+        """去 ts 只比统计内容（ts 每次响应按当前时刻重锚，本就不同）。"""
+        return [{k: v for k, v in pt.items() if k != "ts"}
+                for s in data["series"] for pt in s["points"]]
+
+    def test_incremental_equals_full(self, tmp_path):
+        """水位增量折叠结果与删缓存后的全量重算逐字段等价；已冻结桶跨轮询
+        原样保留（不重算）。"""
+        from aite.tools.perf_adapter import partial_timeseries
+
+        self._mk_db(tmp_path, [(float(i), 0.5 + i * 0.01, True, 40)
+                               for i in range(8)])
+        p1 = partial_timeseries(tmp_path, 5.0)
+        assert p1 is not None and len(p1["combined"]) == 2   # 0-5s / 5-10s 桶
+        self._mk_db(tmp_path, [(10.0 + i, 1.0 + i * 0.01, True, 40)
+                               for i in range(6)])
+        p2 = partial_timeseries(tmp_path, 5.0)
+        assert p2 is not None and len(p2["combined"]) == 4   # 追加 10-15s 两桶
+        (tmp_path / "timeseries_partial_cache.json").unlink()
+        full = partial_timeseries(tmp_path, 5.0)
+        assert full is not None
+        assert self._strip_ts(p2) == self._strip_ts(full)
+        assert self._strip_ts(p1)[0] == self._strip_ts(p2)[0]   # 冻结桶不变
+
+    def test_signature_hit_skips_db(self, tmp_path, monkeypatch):
+        """签名命中（引擎无新提交）→ 缓存响应重建，零拷贝零查询。"""
+        from aite.tools import perf_adapter
+        from aite.tools.perf_adapter import partial_timeseries
+
+        self._mk_db(tmp_path, [(float(i), 0.5, True, 40) for i in range(4)])
+        first = partial_timeseries(tmp_path, 5.0)
+        assert first is not None
+
+        def _boom(*_a, **_k):
+            raise AssertionError("签名命中路径不应打开任何 db")
+
+        monkeypatch.setattr(perf_adapter, "_open_db_readable", _boom)
+        again = partial_timeseries(tmp_path, 5.0)
+        assert again is not None and again["partial"] is True
+        assert self._strip_ts(again) == self._strip_ts(first)
+        assert len(again["combined"]) == len(first["combined"])
+
+    def test_corrupt_cache_falls_back_full(self, tmp_path):
+        """缓存文件损坏 → 自动全量重算，结果照常正确（纯加速层语义）。"""
+        from aite.tools.perf_adapter import partial_timeseries
+
+        self._mk_db(tmp_path, [(float(i), 0.5, True, 40) for i in range(4)])
+        assert partial_timeseries(tmp_path, 5.0) is not None
+        (tmp_path / "timeseries_partial_cache.json").write_text(
+            "{corrupt", encoding="utf-8")
+        data = partial_timeseries(tmp_path, 5.0)
+        assert data is not None
+        assert len(data["series"][0]["points"]) == 1
+        assert data["series"][0]["points"][0]["errors"] == 0
+
+    def test_out_of_order_row_falls_back(self, tmp_path):
+        """rowid 序 ≠ 完成序（乱序行）→ 折叠异常检测，整档回退全量，结果与
+        全量重算一致（宁缺毋错）。"""
+        from aite.tools.perf_adapter import partial_timeseries
+
+        self._mk_db(tmp_path, [(float(i), 0.5, True, 40) for i in range(6)])
+        assert partial_timeseries(tmp_path, 5.0) is not None
+        self._mk_db(tmp_path, [(1.2, 0.5, True, 40)])   # 完成时刻倒序追加
+        data = partial_timeseries(tmp_path, 5.0)
+        assert data is not None
+        (tmp_path / "timeseries_partial_cache.json").unlink()
+        full = partial_timeseries(tmp_path, 5.0)
+        assert full is not None
+        assert self._strip_ts(data) == self._strip_ts(full)
+
+
 class TestLiveDbSnapshot:
     """运行中读库不阻塞上游写者（2026-11-27 长稳 test1 实踩回归）。
 

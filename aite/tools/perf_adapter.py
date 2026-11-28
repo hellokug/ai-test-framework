@@ -133,6 +133,9 @@ from aite.tools.perf_common import (
     resolve_mode_parallel,
     resolve_sla,
     sla_verdict,
+    ts_cache_load,
+    ts_cache_path,
+    ts_cache_save,
     write_timeseries,
 )
 from aite.tools.subproc import (
@@ -206,10 +209,11 @@ def _gated(value: float | None) -> float | None:
 
 
 def _ms(vals: list[float], *, avg: bool) -> float | None:
-    """桶内毫秒值列表 → avg 或 p95（线性插值分位）；空列表 → None。"""
+    """桶内毫秒值列表 → avg 或 p95（线性插值分位，先排序——2026-11-28 修复
+    原直传到达序取错分位）；空列表 → None。"""
     if not vals:
         return None
-    return round((sum(vals) / len(vals)) if avg else _quantile(vals, 0.95), 1)
+    return round((sum(vals) / len(vals)) if avg else _quantile(sorted(vals), 0.95), 1)
 
 
 def _quantile(sorted_vals: list[float], q: float) -> float | None:
@@ -280,16 +284,21 @@ def _open_db_readable(db_path: Path,
     return None
 
 
-def _db_level_max(db_path: Path, live: bool = False) -> dict[str, float] | None:
+def _db_level_max(db_path: Path, live: bool = False,
+                  opened: tuple | None = None) -> dict[str, float] | None:
     """单档 benchmark_data.db 逐请求记录 → 各时延指标最大值（毫秒）。
 
     分位文件无 max 档，最大值只能从逐请求记录取（成功请求；秒→毫秒）。
     db 缺失/列缺失（上游版本差异）→ None（宁缺毋错）。live 语义见
-    _open_db_readable（运行中库快照打开）。
+    _open_db_readable（运行中库快照打开）；opened=外部共享快照连接
+    （conn, tmp_dir，调用方负责关闭与清理），运行中轮询多消费共用一次
+    拷贝省重复 IO，缺省自开自清。
     """
-    opened = _open_db_readable(db_path, live=live)
+    shared = opened is not None
     if opened is None:
-        return None
+        opened = _open_db_readable(db_path, live=live)
+        if opened is None:
+            return None
     conn, tmp_dir = opened
     try:
         rows = conn.execute(
@@ -298,9 +307,10 @@ def _db_level_max(db_path: Path, live: bool = False) -> dict[str, float] | None:
     except sqlite3.Error:
         return None
     finally:
-        conn.close()
-        if tmp_dir is not None:
-            shutil.rmtree(tmp_dir, ignore_errors=True)
+        if not shared:   # 共享连接由调用方统一关闭（后续消费还要用）
+            conn.close()
+            if tmp_dir is not None:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
     if not rows:
         return None
     maxes = {"latency": 0.0, "ttft": 0.0, "tpot": 0.0, "itl": 0.0}
@@ -320,15 +330,34 @@ def _db_level_max(db_path: Path, live: bool = False) -> dict[str, float] | None:
     return maxes
 
 
-def _error_status_map(db_path: Path, live: bool = False) -> dict[float, str]:
+def _error_code_from_blob(blob) -> str:
+    """失败行 response_messages（base64+pickle）→ 响应码文本；解析失败 →
+    "error"（pickle 损坏/未知结构只丢码，不丢聚合）。"""
+    try:
+        raw = base64.b64decode(blob) if isinstance(blob, str) else blob
+        for msg in pickle.loads(raw) or []:
+            if isinstance(msg, dict):
+                sc = msg.get("status_code") or msg.get("code")
+                if isinstance(sc, int) and not isinstance(sc, bool):
+                    return str(sc)
+    except Exception:
+        pass
+    return "error"
+
+
+def _error_status_map(db_path: Path, live: bool = False,
+                      opened: tuple | None = None) -> dict[float, str]:
     """失败请求 completed_time → 响应码文本（新版 evalscope 失败行
     response_messages pickle 里带 status_code；旧版/解析失败 → "error"）。
 
     db 打不开 / 无该列（上游版本差异）→ {}（宁缺毋错）。live 语义见
-    _open_db_readable（运行中库快照打开）。"""
-    opened = _open_db_readable(db_path, live=live)
+    _open_db_readable（运行中库快照打开）；opened=外部共享快照连接
+    （conn, tmp_dir，调用方负责关闭与清理），缺省自开自清。"""
+    shared = opened is not None
     if opened is None:
-        return {}
+        opened = _open_db_readable(db_path, live=live)
+        if opened is None:
+            return {}
     conn, tmp_dir = opened
     try:
         rows = conn.execute(
@@ -337,24 +366,12 @@ def _error_status_map(db_path: Path, live: bool = False) -> dict[float, str]:
     except sqlite3.Error:
         rows = []
     finally:
-        conn.close()
-        if tmp_dir is not None:
-            shutil.rmtree(tmp_dir, ignore_errors=True)
-    out: dict[float, str] = {}
-    for completed, blob in rows:
-        code = None
-        try:
-            raw = base64.b64decode(blob) if isinstance(blob, str) else blob
-            for msg in pickle.loads(raw) or []:
-                if isinstance(msg, dict):
-                    sc = msg.get("status_code") or msg.get("code")
-                    if isinstance(sc, int) and not isinstance(sc, bool):
-                        code = str(sc)
-                        break
-        except Exception:   # pickle 损坏/未知结构只丢码，不丢聚合
-            code = None
-        out[float(completed or 0.0)] = code or "error"
-    return out
+        if not shared:   # 共享连接由调用方统一关闭（后续消费还要用）
+            conn.close()
+            if tmp_dir is not None:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+    return {float(completed or 0.0): _error_code_from_blob(blob)
+            for completed, blob in rows}
 
 
 def _trace_row(label: str, rowid: int, req_json, blob, rid, start, completed,
@@ -548,59 +565,78 @@ def _timeline_cache_buckets(db_path: Path, bucket: float) -> dict[int, float | N
     return out
 
 
+def _bucket_point(b: dict, bucket: float, idx: int) -> dict:
+    """单桶聚合状态 → 时序点基底（不含失败码/缓存命中率 overlay，由
+    _apply_ts_overlay 按桶号补齐——增量折叠路径复用同一构造，保证与全量
+    管线逐字段同形）。"""
+    resp_ok = b["n"] - b["errors"]
+    return {
+        "t": round(idx * bucket, 3),
+        "ttft_avg": _ms(b["ttft"], avg=True),
+        "ttft_p95": _ms(b["ttft"], avg=False),
+        "latency_avg": _ms(b["latency"], avg=True),
+        "latency_p95": _ms(b["latency"], avg=False),
+        # tpot/itl 失真门槛：<1ms 为读缓冲批量到达（观测失真），置 None
+        "tpot_avg": _gated(_ms(b["tpot"], avg=True)),
+        "tpot_p95": _gated(_ms(b["tpot"], avg=False)),
+        "itl_avg": _gated(_ms(b["itl"], avg=True)),
+        "itl_p95": _gated(_ms(b["itl"], avg=False)),
+        "rps": round(b["n"] / bucket, 3),
+        "tok_s": round(b["tokens"] / bucket, 1),
+        "errors": b["errors"],
+        "resp_ok": resp_ok,
+        "cache_hit": None,
+        "resp_codes": ({"200": resp_ok} if resp_ok else {}),
+    }
+
+
+def _apply_ts_overlay(points: list[dict], err_bucket: dict[int, dict[str, int]],
+                      cache_hits: dict, bucket: float) -> list[dict]:
+    """时序点按桶号补失败码计数与缓存命中率（全量/增量两路共用）。"""
+    for pt in points:
+        idx = round(pt["t"] / bucket)
+        codes = pt["resp_codes"] or {}
+        codes.update(err_bucket.get(idx, {}))
+        pt["resp_codes"] = codes
+        pt["cache_hit"] = cache_hits.get(idx)
+    return points
+
+
 def _bucket_stat_points(buckets: dict[int, dict], bucket: float,
-                        db_path: Path, t0: float,
-                        live: bool = False) -> list[dict]:
+                        db_path: Path, t0: float, live: bool = False,
+                        opened: tuple | None = None) -> list[dict]:
     """桶 → 时序点：TTFT/延迟/TPOT/ITL 分位均值 + rps/tok_s/错误数，并补
     响应码计数（resp_ok/resp_codes，失败码从 response_messages 提取，旧版
     引擎归 "error"）与缓存命中率（cache_hit，timeline 累计差分，无数据为 None）。"""
     err_bucket: dict[int, dict[str, int]] = {}
-    for completed, code in _error_status_map(db_path, live=live).items():
+    for completed, code in _error_status_map(db_path, live=live,
+                                             opened=opened).items():
         idx_e = int(max(completed - t0, 0.0) // bucket)
         cell = err_bucket.setdefault(idx_e, {})
         cell[code] = cell.get(code, 0) + 1
     cache_hits = _timeline_cache_buckets(db_path, bucket) or {}
-    series = []
-    for idx in sorted(buckets):
-        b = buckets[idx]
-        resp_ok = b["n"] - b["errors"]
-        codes: dict[str, int] = {"200": resp_ok} if resp_ok else {}
-        codes.update(err_bucket.get(idx, {}))
-        series.append({
-            "t": round(idx * bucket, 3),
-            "ttft_avg": _ms(b["ttft"], avg=True),
-            "ttft_p95": _ms(b["ttft"], avg=False),
-            "latency_avg": _ms(b["latency"], avg=True),
-            "latency_p95": _ms(b["latency"], avg=False),
-            # tpot/itl 失真门槛：<1ms 为读缓冲批量到达（观测失真），置 None
-            "tpot_avg": _gated(_ms(b["tpot"], avg=True)),
-            "tpot_p95": _gated(_ms(b["tpot"], avg=False)),
-            "itl_avg": _gated(_ms(b["itl"], avg=True)),
-            "itl_p95": _gated(_ms(b["itl"], avg=False)),
-            "rps": round(b["n"] / bucket, 3),
-            "tok_s": round(b["tokens"] / bucket, 1),
-            "errors": b["errors"],
-            "resp_ok": resp_ok,
-            "cache_hit": cache_hits.get(idx),
-            "resp_codes": codes,
-        })
-    return series
+    series = [_bucket_point(buckets[idx], bucket, idx) for idx in sorted(buckets)]
+    return _apply_ts_overlay(series, err_bucket, cache_hits, bucket)
 
 
-def _aggregate_level_db(db_path: Path, bucket: float,
-                        live: bool = False) -> tuple[list[dict], float] | None:
+def _aggregate_level_db(db_path: Path, bucket: float, live: bool = False,
+                        opened: tuple | None = None
+                        ) -> tuple[list[dict], float] | None:
     """单档 benchmark_data.db → 桶级时序点（大屏曲线数据源）。
 
     逐请求记录（evalscope perf 子进程流式写入）事后聚合：按 completed_time 落桶，
     t = 桶起点相对该档首个请求开始的秒数。成功请求计 TTFT/延迟分位，失败计错误数；
     rps/tok_s = 桶内完成请求数 / completion_tokens 和 ÷ 桶时长。响应码计数与缓存
     命中率同桶落点（见 _bucket_stat_points）。live 语义见 _open_db_readable
-    （运行中库快照打开）。返回 (点列表, raw_t0)——raw_t0 为同源原始时钟
-    （perf 进程相对秒），供 combined 跨档拼接与 epoch 换算。
+    （运行中库快照打开）；opened=外部共享快照连接（conn, tmp_dir，调用方
+    负责关闭与清理），缺省自开自清。返回 (点列表, raw_t0)——raw_t0 为同源
+    原始时钟（perf 进程相对秒），供 combined 跨档拼接与 epoch 换算。
     """
-    opened = _open_db_readable(db_path, live=live)
+    shared = opened is not None
     if opened is None:
-        return None
+        opened = _open_db_readable(db_path, live=live)
+        if opened is None:
+            return None
     conn, tmp_dir = opened
     try:
         rows = conn.execute(
@@ -610,9 +646,10 @@ def _aggregate_level_db(db_path: Path, bucket: float,
     except sqlite3.Error:
         return None
     finally:
-        conn.close()
-        if tmp_dir is not None:
-            shutil.rmtree(tmp_dir, ignore_errors=True)
+        if not shared:   # 共享连接由调用方统一关闭（后续消费还要用）
+            conn.close()
+            if tmp_dir is not None:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
     if not rows:
         return None
     t0 = rows[0][0]
@@ -921,20 +958,21 @@ def _pct_rows_from_vals(vals_by_col: dict[str, list[float]]) -> dict:
     return rows
 
 
-def _db_level_stats(db_path: Path, live: bool = False) -> tuple[dict, dict] | None:
+def _db_level_stats(db_path: Path, live: bool = False,
+                    opened: tuple | None = None
+                    ) -> tuple[dict, dict] | None:
     """逐请求库 → (evalscope benchmark_summary 同键位合成, 分位行)（强停截断
-    /运行中兜底）。
-
-    未提交的请求不落库（上游按 db_commit_interval 批量提交，_assemble_args
-    已压到 10），强停丢失的只有尾部未提交批次。列缺失
-    （上游版本差异）→ None 宁缺毋错；0 行（该档无任何请求完成）→ None。
-    分位行同 benchmark_percentile.json 形状（Latency 秒、TTFT/TPOT/ITL 毫秒）：
-    该类档位没有分位文件，从同一批已提交行现算；TPOT/ITL 失真门槛由
-    _level_metrics 统一施加。live 语义见 _open_db_readable（运行中库快照打开）。
+    /运行中兜底）。未提交批次不落库（_assemble_args 已压 commit 间隔），强停
+    只丢尾部未提交行。列缺失（上游版本差异）→ None 宁缺毋错；0 行 → None。
+    分位行同 benchmark_percentile.json 形状（无分位文件的档从已提交行现算，
+    TPOT/ITL 失真门槛由 _level_metrics 统一施加）。live 语义见
+    _open_db_readable；opened=外部共享快照连接，关闭与清理归调用方，缺省自开自清。
     """
-    opened = _open_db_readable(db_path, live=live)
+    shared = opened is not None
     if opened is None:
-        return None
+        opened = _open_db_readable(db_path, live=live)
+        if opened is None:
+            return None
     conn, tmp_dir = opened
     try:
         rows = conn.execute(
@@ -944,9 +982,10 @@ def _db_level_stats(db_path: Path, live: bool = False) -> tuple[dict, dict] | No
     except sqlite3.Error:
         return None
     finally:
-        conn.close()
-        if tmp_dir is not None:
-            shutil.rmtree(tmp_dir, ignore_errors=True)
+        if not shared:   # 共享连接由调用方统一关闭（后续消费还要用）
+            conn.close()
+            if tmp_dir is not None:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
     if not rows:
         return None
     total = len(rows)
@@ -1011,13 +1050,14 @@ def _resolve_bucket(cfg: dict) -> float:
     return DEFAULT_BUCKET_SECONDS
 
 
-def _level_metrics(items: list[tuple[dict, dict, Path, int]],
-                   live: bool = False) -> tuple[dict, int]:
+def _level_metrics(items: list[tuple[dict, dict, Path, int]], live: bool = False,
+                   opened_map: dict | None = None) -> tuple[dict, int]:
     """同并发多 run 聚合 → (指标名→值, 总请求数)。
 
     均值/分位档跨 run 取均值；max 档从逐请求 db 取并跨 run 取最大（均值会
     低估尾部）。db 无缓存明细列 → cache_hit_rate 不产出（locust/自研引擎可测）。
-    live 语义见 _open_db_readable（运行中库快照打开）。
+    live 语义见 _open_db_readable（运行中库快照打开）；opened_map={db 路径:
+    共享快照连接}，运行中轮询多消费共用一次拷贝（关闭与清理归调用方）。
     """
     def mean(display_key: str, source: str = "summary") -> float | None:
         vals = []
@@ -1038,8 +1078,9 @@ def _level_metrics(items: list[tuple[dict, dict, Path, int]],
         metrics[name] = v * scale if v is not None else None
     # 最大值：分位文件无 max 档，逐请求 db 取（多 run 取最大；无 db 跳过）
     for _data, _pct, summary_path, _users in items:
-        db_max = _db_level_max(summary_path.parent / "benchmark_data.db",
-                               live=live)
+        max_db = summary_path.parent / "benchmark_data.db"
+        db_max = _db_level_max(max_db, live=live,
+                               opened=(opened_map or {}).get(max_db))
         if not db_max:
             continue
         for base, value in db_max.items():
@@ -1739,15 +1780,18 @@ def rebuild_timeseries(work_dir: Path, bucket: float) -> dict | None:
         return None
 
 
-def _partial_summaries(grouped: dict, live: bool = False) -> list[dict]:
+def _partial_summaries(grouped: dict, live: bool = False,
+                       opened_map: dict | None = None) -> list[dict]:
     """运行中部分统计行（partial summaries）：overall（count 加权）+ 逐档行。
 
-    overall 供前端统计矩阵运行中实时出值，加权函数与终态
-    attach_threshold_verdict 同源（overall_metrics_map）；阈值/达标语义要等
-    收口产物（append_metric_rows/attach_threshold_verdict 在 collect 内、
-    依赖 spec 规则），运行中给不出就置 None 宁缺毋错；统计口径与终态一致
-    （未返回的请求不计入）。live 语义见 _open_db_readable（运行中库快照打开）。"""
-    levels = [(label, _level_metrics(items, live=live))
+    opened_map={db 路径: 共享快照连接}——运行中轮询多消费共用一次拷贝，
+    关闭与清理归调用方（见 _level_metrics）。overall 供前端统计矩阵运行中
+    实时出值，加权函数与终态 attach_threshold_verdict 同源（overall_metrics_map）；
+    阈值/达标语义要等收口产物（append_metric_rows/attach_threshold_verdict 在
+    collect 内、依赖 spec 规则），运行中给不出就置 None 宁缺毋错；统计口径与
+    终态一致（未返回的请求不计入）。live 语义见 _open_db_readable（运行中库
+    快照打开）。"""
+    levels = [(label, _level_metrics(items, live=live, opened_map=opened_map))
               for label, items in sorted(grouped.items(), key=_level_sort_key)]
     total_all = sum(total for _lb, (_m, total) in levels)
     rows: list[dict] = []
@@ -1766,28 +1810,201 @@ def _partial_summaries(grouped: dict, live: bool = False) -> list[dict]:
     return rows
 
 
+# --- 运行中部分时序增量缓存（2026-11-28）：此前每轮询每档 5 次整库快照拷贝
+# --- + 全量重算；数据源是引擎流式追加的逐请求库（rowid 单调 = 完成序），已
+# --- 冻结桶的点永不变化 → 缓存只存「已冻结点 + 开放桶累计态」，签名不变零
+# --- 拷贝、签名变更共享一次拷贝 + O(增量) 折叠。
+
+_TS_ROWS_SQL = (
+    "SELECT rowid, completed_time, latency, first_chunk_latency, success,"
+    " completion_tokens, time_per_output_token, inter_token_latencies"
+    " FROM result WHERE rowid > ? ORDER BY rowid")
+_TS_ERRS_SQL = (
+    "SELECT completed_time, response_messages FROM result"
+    " WHERE NOT success AND rowid > ?")
+
+
+def _ts_sig(out_dir: Path, bucket: float) -> dict:
+    """部分时序缓存签名：各档 db / timeline 文件 mtime_ns+size + 桶秒。引擎
+    每批提交都会改动这些文件 → 签名不变 = 无新数据，调用方直接复用缓存响应。"""
+    sig: dict = {"bucket": bucket}
+    files = sorted(out_dir.glob("**/benchmark_data.db"))
+    files += sorted(out_dir.glob("**/workload_timeline.json"))
+    for f in files:
+        st = f.stat()
+        sig[f.relative_to(out_dir).as_posix()] = [st.st_mtime_ns, st.st_size]
+    return sig
+
+
+def _ts_new_state() -> dict:
+    """单档增量折叠状态：last_rowid 水位 / t0 同源原始时钟 / 已冻结点 /
+    开放桶累计值 / 失败码 (completed, code) 列表。"""
+    return {"last_rowid": 0, "t0": None, "frozen": [], "open_idx": None,
+            "open": None, "errs": []}
+
+
+def _ts_fold(state: dict, rows: list[tuple], bucket: float) -> bool:
+    """新行折叠进桶状态（rowid 升序 = 完成序；乱序落桶返回 False，调用方
+    整档回退全量）。取值语义与 _aggregate_level_db 逐字段一致（秒→毫秒、
+    失败只计数、itl JSON 逐段展开、completed 空值兜 0）。"""
+    for rowid, completed, latency, ttft, ok, tokens, tpot, itl_json in rows:
+        if state["t0"] is None:
+            state["t0"] = float(completed or 0.0)
+        idx = int(max((completed or 0.0) - state["t0"], 0.0) // bucket)
+        prev = state["open_idx"]
+        if prev is not None and idx < prev:
+            return False
+        if prev is None or idx > prev:
+            if state["open"] is not None:
+                state["frozen"].append(_bucket_point(state["open"], bucket,
+                                                     prev))
+            state["open"] = {"n": 0, "errors": 0, "tokens": 0.0,
+                             "ttft": [], "latency": [], "tpot": [], "itl": []}
+            state["open_idx"] = idx
+        b = state["open"]
+        b["n"] += 1
+        b["tokens"] += float(tokens or 0)
+        if ok:
+            if ttft is not None:
+                b["ttft"].append(float(ttft) * 1000.0)
+            if latency is not None:
+                b["latency"].append(float(latency) * 1000.0)
+            if tpot is not None:
+                b["tpot"].append(float(tpot) * 1000.0)
+            if itl_json:
+                try:
+                    for iv in json.loads(itl_json):
+                        b["itl"].append(float(iv) * 1000.0)
+                except ValueError:
+                    pass
+        else:
+            b["errors"] += 1
+        state["last_rowid"] = rowid
+    return True
+
+
+def _ts_state_points(state: dict, db_path: Path, bucket: float) -> list[dict]:
+    """桶状态 → 时序点：已冻结点 + 开放桶，补失败码与缓存命中率 overlay
+    （errs 为增量累计；timeline 文件纯文本无 blob，直接全量差分代价小）。"""
+    raw = list(state["frozen"])
+    if state["open"] is not None:
+        raw.append(_bucket_point(state["open"], bucket, state["open_idx"]))
+    err_bucket: dict[int, dict[str, int]] = {}
+    t0 = state["t0"] or 0.0
+    for completed, code in state["errs"]:
+        idx_e = int(max(completed - t0, 0.0) // bucket)
+        cell = err_bucket.setdefault(idx_e, {})
+        cell[code] = cell.get(code, 0) + 1
+    cache_hits = _timeline_cache_buckets(db_path, bucket) or {}
+    return _apply_ts_overlay(raw, err_bucket, cache_hits, bucket)
+
+
+def _ts_level_points(cache: dict, db_path: Path, opened: tuple,
+                     bucket: float) -> tuple[list[dict], float] | None:
+    """单档部分时序点：rowid 水位增量折叠；状态缺失从 rowid 0 整扫初始化
+    （O(N) 一次）；乱序/异常整档状态作废并回退全量管线（同一共享拷贝）。
+    返回 (点列表, raw_t0)；档位无任何已提交行 → None（与全量管线同语义）。"""
+    levels = cache.setdefault("levels", {})
+    key = str(db_path)
+    st = levels.get(key)
+    conn = opened[0]
+    water = st["last_rowid"] if st else 0
+    try:
+        rows = conn.execute(_TS_ROWS_SQL, (water,)).fetchall()
+    except sqlite3.Error:
+        return None
+    if st is None:
+        st = levels[key] = _ts_new_state()
+    if rows and not _ts_fold(st, rows, bucket):
+        levels.pop(key, None)
+        return _aggregate_level_db(db_path, bucket, opened=opened)
+    try:
+        errs = conn.execute(_TS_ERRS_SQL, (water,)).fetchall()
+    except sqlite3.Error:
+        errs = []
+    st["errs"] += [(float(completed or 0.0), _error_code_from_blob(blob))
+                   for completed, blob in errs]
+    pts = _ts_state_points(st, db_path, bucket)
+    return (pts, st["t0"]) if pts else None
+
+
+def _ts_resp_from_cache(cache: dict, bucket: float) -> dict:
+    """签名命中快速路径：缓存序列重建响应——combined/ts 用当前时刻重锚
+    （锚公式同实时管线：最新点≈现在），summaries/errors 原样复用，全程
+    零拷贝零查询。"""
+    resp = cache["resp"]
+    series: list[dict] = []
+    combined: list[dict] = []
+    t0s = [lv["t0"] for lv in cache.get("levels", {}).values()
+           if lv.get("t0") is not None]
+    min_raw = min(t0s) if t0s else None
+    max_raw = max((e["t0"] + e["points"][-1]["t"] + bucket
+                   for e in resp["series"] if e["points"]), default=0.0)
+    epoch_base = (time.time() - max_raw - 1.0) if max_raw else 0.0
+    for entry in resp["series"]:
+        users, raw_t0 = entry["users"], entry["t0"]
+        spts = [{**pt, "ts": round(epoch_base + raw_t0 + pt["t"], 3)}
+                for pt in entry["points"]]
+        series.append({"users": users, "run": 0, "label": entry["label"],
+                       "points": spts})
+        combined.extend({**pt, "t": round(raw_t0 + pt["t"] - (min_raw or 0), 3),
+                         "users": users} for pt in spts)
+    return {"engine": "evalscope-perf", "run_name": resp["run_name"],
+            "bucket_seconds": bucket, "version": 3, "partial": True,
+            "series": series, "combined": combined,
+            "errors": resp["errors"], "sla": None, "stop": None,
+            "load": None, "summaries": resp["summaries"]}
+
+
 def partial_timeseries(work_dir: Path, bucket: float) -> dict | None:
     """运行中部分时序合成（实时曲线数据源）：timeseries.json 只在 collect 收口
-    写盘，运行中据 perf_raw 下流式落库的逐请求 benchmark_data.db（完成一条写
-    一条）现算部分曲线——已完成请求全部计入、未返回不计（与终态统计口径一致）。
+    写盘，运行中据 perf_raw 下流式落库的逐请求 benchmark_data.db 现算部分曲线
+    ——已完成请求全部计入、未返回不计（与终态统计口径一致）。
 
-    与 collect 同款管线：_group_summaries（有 db 无 summary 的档自动按库兜底
-    合成）→ _level_timeseries_points → combined 拼接；epoch 基准同款公式
-    （time.time() - max_raw - 1.0），轮询逐次整条重算（幂等，天然随进度增长）。
-    响应带 partial=True 标记；summaries 为 overall（count 加权）+ 逐档行
-    （threshold/passed=None——收口后终态产物接替）。非 evalscope-perf 布局 /
-    无已完成请求 / 读库撞写锁 → None（调用方保持 404 语义，下一轮轮询自然重试）。
-    运行中库一律 live=True（_open_db_readable 快照打开，绝不持锁读 live db）。
+    三级成本控制（2026-11-28 增量缓存，此前每轮询每档 5 次整库快照拷贝）：
+    ①签名命中（无新提交）→ 缓存响应重锚 ts 直接返回，零拷贝零查询；②签名
+    变更 → 每档共享一次快照拷贝，点/失败码/统计/max 多消费复用；③点序列按
+    rowid 水位增量折叠（已冻结桶不重算），乱序整档回退全量管线。epoch 基准
+    同款公式（最新点≈现在）；summaries 为 overall + 逐档行（threshold/passed
+    =None，收口后终态产物接替）。非 perf 布局 / 无已完成请求 / 撞写锁 →
+    None（404 语义，下轮自然重试）；缓存侧车损坏自动全量重建（纯加速层）。
     """
     out_dir = work_dir / "perf_raw"
     if not out_dir.is_dir():
         return None
+    cache_path = ts_cache_path(work_dir)
     try:
+        sig = _ts_sig(out_dir, bucket)
+        cached = ts_cache_load(cache_path, sig)
+        if cached is not None and cached.get("resp"):
+            return _ts_resp_from_cache(cached, bucket)
         grouped, _truncated = _group_summaries(out_dir, live=True)
-        level_points, min_raw, max_raw = _level_timeseries_points(
-            grouped, bucket, live=True)
+        opened_map: dict[Path, tuple] = {}
+        level_points: list[tuple] = []
+        cache: dict = {"levels": {}, "resp": None}
+        try:
+            for label, items in sorted(grouped.items(), key=_level_sort_key):
+                for _d, _p, summary_path, users in items:
+                    db_path = summary_path.parent / "benchmark_data.db"
+                    opened = _open_db_readable(db_path, live=True)
+                    if opened is None:
+                        continue
+                    opened_map[db_path] = opened
+                    pts = _ts_level_points(cache, db_path, opened, bucket)
+                    if pts is not None:
+                        level_points.append((label, users, pts[0], pts[1]))
+            summaries = _partial_summaries(grouped, live=True,
+                                           opened_map=opened_map)
+        finally:
+            for conn, tmp_dir in opened_map.values():   # 共享拷贝统一关闭清理
+                conn.close()
+                if tmp_dir is not None:
+                    shutil.rmtree(tmp_dir, ignore_errors=True)
         if not level_points:
             return None
+        min_raw = min(t0 for _lb, _u, _pts, t0 in level_points)
+        max_raw = max(t0 + pts[-1]["t"] + bucket
+                      for _lb, _u, pts, t0 in level_points)
         epoch_base = (time.time() - max_raw - 1.0) if max_raw else 0.0
         data: dict = {
             "engine": "evalscope-perf", "run_name": work_dir.name,
@@ -1795,7 +2012,7 @@ def partial_timeseries(work_dir: Path, bucket: float) -> dict | None:
             "series": [{"users": u, "run": 0, "label": lb, "points": pts}
                        for lb, u, pts, _t0 in level_points],
             "combined": [], "errors": [], "sla": None, "stop": None,
-            "load": None, "summaries": _partial_summaries(grouped, live=True),
+            "load": None, "summaries": summaries,
         }
         for _label, users, points, raw_t0 in level_points:
             for pt in points:
@@ -1808,6 +2025,13 @@ def partial_timeseries(work_dir: Path, bucket: float) -> dict | None:
                            for d, _p, _path, _u in items)
         if total_failed:
             data["errors"] = [{"key": "failed", "count": total_failed}]
+        cache["resp"] = {
+            "run_name": work_dir.name, "errors": data["errors"],
+            "summaries": summaries,
+            "series": [{"label": lb, "users": u, "t0": t0, "points": pts}
+                       for lb, u, pts, t0 in level_points],
+        }
+        ts_cache_save(cache_path, sig, cache)
         return data
     except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
         logger.warning("运行中部分时序合成跳过（%s）：%s", work_dir, exc)

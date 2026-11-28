@@ -591,6 +591,27 @@ class TestPartialTimeseries:
         assert ov["latency_avg_ms"]["value"] == pytest.approx(
             by_metric["latency_avg_ms"]["value"])
 
+    def test_response_cache_hit(self, tmp_path, monkeypatch):
+        """响应级签名缓存：jsonl 无新行（签名不变）→ 直接复用缓存响应，
+        不重读不重算；jsonl 追加新行 → 签名失效走重算。"""
+        from aite.tools import locust_adapter
+
+        raw = tmp_path / "locust_raw"
+        _write_metrics(raw / "locust_u4_metrics.jsonl",
+                       [_ok_rec(t=100.0 + i) for i in range(3)])
+        first = partial_timeseries(tmp_path)
+        assert first is not None
+
+        def _boom(*_a, **_k):
+            raise AssertionError("签名命中不应重读 jsonl")
+
+        monkeypatch.setattr(locust_adapter.LocustAdapter, "_read_recs",
+                            staticmethod(_boom))
+        again = partial_timeseries(tmp_path)
+        assert again is not None and again["partial"] is True
+        assert again["series"] == first["series"]
+        assert again["summaries"] == first["summaries"]
+
     def test_empty_and_missing(self, tmp_path):
         assert partial_timeseries(tmp_path) is None          # 无 jsonl → 404 语义
         raw = tmp_path / "locust_raw"

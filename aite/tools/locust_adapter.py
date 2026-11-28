@@ -59,6 +59,9 @@ from aite.tools.perf_common import (
     resolve_load,
     resolve_mode_parallel,
     resolve_sla,
+    ts_cache_load,
+    ts_cache_path,
+    ts_cache_save,
     write_timeseries,
 )
 from aite.tools.subproc import glob_report_files, run_tool_subprocess, which_or_fail
@@ -945,6 +948,17 @@ def rebuild_timeseries(work_dir: Path) -> dict | None:
     return merged
 
 
+def _metrics_sig(work_dir: Path) -> dict:
+    """partial 时序缓存签名：各档 metrics jsonl 的 mtime_ns+size。采集端每完成
+    一请求追加一行即改动文件 → 签名不变 = 无新数据（响应级缓存直接复用，
+    免重复全量重读重算）。"""
+    sig: dict = {}
+    for mf in sorted(work_dir.glob("locust_raw/locust_u*_metrics.jsonl")):
+        st = mf.stat()
+        sig[mf.name] = [st.st_mtime_ns, st.st_size]
+    return sig
+
+
 def partial_timeseries(work_dir: Path) -> dict | None:
     """运行中部分时序合成（locust 实时曲线数据源）：timeseries.json 只在
     collect 收口写盘，运行中据 locust_raw 下逐请求 metrics jsonl（采集端
@@ -954,11 +968,17 @@ def partial_timeseries(work_dir: Path) -> dict | None:
     与 collect 同款管线：_read_recs（跳损坏行）→ 缓冲门禁（与 _collect_level
     同款：TTFT≈延迟 ≥90% 剔除假流式 TPOT/ITL）→ _series_from_recs →
     _errors_summary；点 ts 即采集端完成时刻 epoch（jsonl t 键，与终态产物
-    同源），轮询逐次整条重算（幂等，天然随进度增长）。响应带 partial=True
-    标记；summaries 为 overall（count 加权）+ 逐档行（threshold/passed=None
-    ——收口后终态产物接替）。无 jsonl / 无有效点 → None（调用方保持 404 语义，
-    下一轮轮询自然重试）。
+    同源），轮询逐次整条重算（幂等，天然随进度增长）。响应级签名缓存
+    （2026-11-28，纯加速层：jsonl 追加型文本无 sqlite 锁问题，不需快照拷贝，
+    只省无新数据轮询的重复重算）：签名命中直接复用缓存响应。响应带
+    partial=True 标记；summaries 为 overall（count 加权）+ 逐档行
+    （threshold/passed=None——收口后终态产物接替）。无 jsonl / 无有效点 →
+    None（调用方保持 404 语义，下一轮轮询自然重试）。
     """
+    sig = _metrics_sig(work_dir)
+    cached = ts_cache_load(ts_cache_path(work_dir), sig)
+    if cached is not None and cached.get("resp"):
+        return {**cached["resp"], "partial": True}
     adapter = LocustAdapter()
     recs: list[dict] = []
     levels: list[tuple[str, list[dict]]] = []
@@ -1003,12 +1023,14 @@ def partial_timeseries(work_dir: Path) -> dict | None:
                               "value": float(v), "count": int(total),
                               "threshold": None, "passed": None,
                               "higher_is_better": name not in LOWER_IS_BETTER})
-    return {"engine": "locust", "run_name": work_dir.name,
+    resp = {"engine": "locust", "run_name": work_dir.name,
             "bucket_seconds": 1.0, "version": 3, "partial": True,
             "series": series, "combined": combined,
             "errors": adapter._errors_summary(recs),
             "sla": None, "stop": None, "load": None,
             "summaries": summaries}
+    ts_cache_save(ts_cache_path(work_dir), sig, {"resp": resp})
+    return resp
 
 
 def read_request_trace(work_dir: Path, *, level: str | None = None,

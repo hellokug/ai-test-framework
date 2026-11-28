@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import csv
 import json
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -640,3 +641,34 @@ def collapse_stream_chunks(chunks: list) -> list:
     return [mask_payload(chunks[0]),
             {"_collapsed": f"{len(chunks) - 2} chunks"},
             mask_payload(chunks[-1])]
+
+
+def ts_cache_path(work_dir: Path) -> Path:
+    """运行中部分时序缓存侧车路径（perf/locust 两适配器共用）。"""
+    return Path(work_dir) / "timeseries_partial_cache.json"
+
+
+def ts_cache_load(path: Path, sig: dict) -> dict | None:
+    """读部分时序缓存并校验版本/签名；缺失/损坏/签名不符 → None（调用方
+    全量重算）。签名 = 数据源文件 mtime_ns+size 快照：引擎无新提交 → 签名
+    不变 → 调用方直接复用缓存响应，免重复快照拷贝与全量重算。"""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or data.get("v") != 1 or data.get("sig") != sig:
+        return None
+    return data
+
+
+def ts_cache_save(path: Path, sig: dict, payload: dict) -> bool:
+    """原子写缓存（temp + os.replace，防轮询读到半截缓存）；失败仅返回
+    False 不影响主结果（缓存是纯加速层，宁缺毋错）。"""
+    try:
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps({"v": 1, "sig": sig, **payload},
+                                  ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, path)
+        return True
+    except OSError:
+        return False
