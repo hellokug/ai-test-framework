@@ -292,6 +292,8 @@ interface MetricDef {
   sub: (bucket: number) => string;
   avgKey?: string;
   p95Key?: string;
+  p99Key?: string;
+  maxKey?: string;
   colorIdx?: number;
   avgName?: string;
   pct?: boolean;
@@ -304,23 +306,23 @@ const CHART_DEFS: MetricDef[] = [
     sub: () => "桶内并发阶梯 · 并发爬坡（ramp）呈台阶、固定并发呈平线",
     avgKey: "users", step: true, colorIdx: 1, avgName: "并发" },
   { id: "ttft", title: "TTFT（ms）",
-    sub: (b) => `${b}s 桶 · avg/p95 · 逐档对比见「结果统计」档级明细`,
-    avgKey: "ttft_avg", p95Key: "ttft_p95", colorIdx: 1 },
+    sub: (b) => `${b}s 桶 · avg/p95/p99/max · 逐档对比见「结果统计」档级明细`,
+    avgKey: "ttft_avg", p95Key: "ttft_p95", p99Key: "ttft_p99", maxKey: "ttft_max", colorIdx: 1 },
   { id: "rps", title: "RPS（请求/秒）",
     sub: (b) => `${b}s 桶 · 桶内完成请求数 / 桶时长`,
     avgKey: "rps", colorIdx: 2 },
   { id: "latency", title: "端到端时延（ms）",
-    sub: (b) => `${b}s 桶 · avg/p95`,
-    avgKey: "latency_avg", p95Key: "latency_p95", colorIdx: 4 },
+    sub: (b) => `${b}s 桶 · avg/p95/p99/max`,
+    avgKey: "latency_avg", p95Key: "latency_p95", p99Key: "latency_p99", maxKey: "latency_max", colorIdx: 4 },
   { id: "tok_s", title: "输出吞吐（tokens/s）",
     sub: (b) => `${b}s 桶 · completion_tokens 之和 / 桶时长`,
     avgKey: "tok_s", colorIdx: 5 },
   { id: "tpot", title: "TPOT（ms）",
-    sub: () => "avg/p95 · <1ms 读缓冲批量到达（观测失真）时缺测",
-    avgKey: "tpot_avg", p95Key: "tpot_p95", colorIdx: 0 },
+    sub: () => "avg/p95/p99/max · <1ms 读缓冲批量到达（观测失真）时缺测",
+    avgKey: "tpot_avg", p95Key: "tpot_p95", p99Key: "tpot_p99", maxKey: "tpot_max", colorIdx: 0 },
   { id: "itl", title: "ITL（ms）",
-    sub: () => "avg/p95 · <1ms 读缓冲批量到达（观测失真）时缺测",
-    avgKey: "itl_avg", p95Key: "itl_p95", colorIdx: 3 },
+    sub: () => "avg/p95/p99/max · <1ms 读缓冲批量到达（观测失真）时缺测",
+    avgKey: "itl_avg", p95Key: "itl_p95", p99Key: "itl_p99", maxKey: "itl_max", colorIdx: 3 },
   { id: "cache_hit", title: "缓存命中率（%）",
     sub: () => "桶内 cached / 总 prompt tokens（引擎 timeline 无缓存字段时缺测）",
     avgKey: "cache_hit", colorIdx: 2, avgName: "命中率", pct: true },
@@ -342,16 +344,28 @@ function lineOpt(def: MetricDef, t: ChartTheme): ChartOption | null {
   const avg = data.map((p) => pick(p, avgKey) ?? pick(p, def.id) ?? null);
   if (!avg.some((v) => v != null)) return null;
   const p95Key = def.p95Key;
+  const p99Key = def.p99Key;
+  const maxKey = def.maxKey;
   const color = t.palette[(def.colorIdx ?? 0) % t.palette.length];
   const series: ChartOption[] = [
-    { name: def.avgName ?? "avg", type: "line", symbol: "none",
+    { name: def.avgName ?? "avg", type: "line", symbol: "none", connectNulls: true,
       ...(def.step ? { step: "end", areaStyle: { opacity: 0.1, color } } : {}),
       lineStyle: { width: 2, color }, data: avg },
   ];
   if (p95Key && data.some((p) => pick(p, p95Key) != null)) {
-    series.push({ name: "p95", type: "line", symbol: "none",
+    series.push({ name: "p95", type: "line", symbol: "none", connectNulls: true,
       lineStyle: { width: 1.4, type: "dashed", color },
       data: data.map((p) => pick(p, p95Key)) });
+  }
+  if (p99Key && data.some((p) => pick(p, p99Key) != null)) {
+    series.push({ name: "p99", type: "line", symbol: "none", connectNulls: true,
+      lineStyle: { width: 1.1, type: "dashed", opacity: 0.8, color },
+      data: data.map((p) => pick(p, p99Key)) });
+  }
+  if (maxKey && data.some((p) => pick(p, maxKey) != null)) {
+    series.push({ name: "max", type: "line", symbol: "none", connectNulls: true,
+      lineStyle: { width: 1, type: "dotted", opacity: 0.7, color },
+      data: data.map((p) => pick(p, maxKey)) });
   }
   return {
     animation: false,
@@ -712,15 +726,15 @@ const PCT_HEADS = ["avg", "p50", "p90", "p95", "p99", "max"];
         <CardPanel v-if="levelRows.length" title="档级明细">
           <template #extra><span class="sub">逐档指标阈值与达标（原压测大屏档级表并入；overall 汇总看上方统计矩阵）</span></template>     <table>
             <thead>
-              <tr><th>档级</th><th>指标</th><th style="text-align: right">值</th><th style="text-align: right">阈值</th><th style="text-align: right">N</th><th>结果</th></tr>
+              <tr><th>档级</th><th>指标</th><th class="r">值</th><th class="r">阈值</th><th class="r">N</th><th>结果</th></tr>
             </thead>
             <tbody>
               <tr v-for="(r, i) in levelRows" :key="i">
                 <td v-if="r.span" class="mono" :rowspan="r.span">{{ r.s.dataset }}</td>
                 <td class="mono dim">{{ r.s.metric }}</td>
-                <td class="num mono">{{ fmtNum(r.s.value) ?? "—" }}</td>
-                <td class="num dim">{{ r.s.threshold ?? "—" }}</td>
-                <td class="num">{{ r.s.count ?? "—" }}</td>
+                <td class="num mono r">{{ fmtNum(r.s.value) ?? "—" }}</td>
+                <td class="num r dim">{{ r.s.threshold ?? "—" }}</td>
+                <td class="num r">{{ r.s.count ?? "—" }}</td>
                 <td>
                   <span v-if="r.s.passed == null" class="faint">—</span>
                   <span v-else class="lamp" :class="r.s.passed ? 'ok' : 'bad'"><i></i>{{ r.s.passed ? "达标" : "未达标" }}</span>
@@ -841,7 +855,7 @@ const PCT_HEADS = ["avg", "p50", "p90", "p95", "p99", "max"];
             <thead>
               <tr>
                 <th>#</th><th>触发</th><th>状态</th><th>开始</th><th>耗时</th>
-                <th style="text-align: right">得分</th><th>run</th><th>错误</th>
+                <th class="r">得分</th><th>run</th><th>错误</th>
               </tr>
             </thead>
             <tbody>
@@ -858,7 +872,7 @@ const PCT_HEADS = ["avg", "p50", "p90", "p95", "p99", "max"];
                 <td>{{ roundMark(r) }}{{ r.status || "—" }}</td>
                 <td class="mono">{{ shortTime(r.started_at) || "—" }}</td>
                 <td class="mono">{{ roundDur(r) ?? "—" }}</td>
-                <td class="num mono">{{ r.pass_rate != null ? `${(r.pass_rate * 100).toFixed(1)}%` : "—" }}</td>
+                <td class="num mono r">{{ r.pass_rate != null ? `${(r.pass_rate * 100).toFixed(1)}%` : "—" }}</td>
                 <td class="mono">{{ r.run_id ?? "—" }}</td>
                 <td class="err-cell" :title="r.error || ''">{{ shortErr(r.error) }}</td>
               </tr>
