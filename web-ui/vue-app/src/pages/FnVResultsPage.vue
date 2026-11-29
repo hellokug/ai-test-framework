@@ -13,6 +13,8 @@ import { shortTime } from "../utils/format";
 import type { VersionResult } from "../types";
 import ScoreBar from "../components/ScoreBar.vue";
 import PageHead from "../components/PageHead.vue";
+import EmptyState from "../components/EmptyState.vue";
+import CardPanel from "../components/CardPanel.vue";
 
 const router = useRouter();
 const items = ref<VersionResult[]>([]);
@@ -74,7 +76,7 @@ function dimsOf(v: VersionResult): string {
       <template #right><button class="btn" :disabled="loading" @click="load">↻ 刷新</button>
         <button class="btn" @click="router.push('/functional/board')">质量大屏 →</button></template>
     </PageHead>
-    <section class="card">
+    <CardPanel>
       <div class="toolbar">
         <span class="pginfo">版本</span>
         <span class="chip" :class="{ on: !verFilter }" style="cursor: pointer" @click="verFilter = ''">
@@ -99,9 +101,7 @@ function dimsOf(v: VersionResult): string {
           </tr>
         </thead>
         <tbody>
-          <tr v-if="!filtered.length">
-            <td colspan="8" class="empty">{{ loading ? "加载中…" : "后端暂无归档 —— 功能任务 spec 带 version 执行后自动归档" }}</td>
-          </tr>
+ <EmptyState v-if="!filtered.length" colspan="8">{{ loading ? "加载中…" : "后端暂无归档 —— 功能任务 spec 带 version 执行后自动归档" }}</EmptyState>
           <tr v-for="v in filtered" :key="`${v.model}/${v.version}`">
             <td class="mono">{{ v.version }}</td>
             <td class="dim">{{ v.model }}</td>
@@ -117,6 +117,6 @@ function dimsOf(v: VersionResult): string {
         </tbody>
       </table>
       <div class="footnote">{{ live ? "真实后端" : "mock 演示" }} · 共 {{ filtered.length }} 条归档 · 分析口径只读本库</div>
-    </section>
+        </CardPanel>
   </div>
 </template>

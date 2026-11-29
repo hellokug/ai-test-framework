@@ -10,6 +10,7 @@ import type { RunLogs } from "../types";
 import { extractKeyLines, stripAnsi } from "../utils/logLines";
 import { pageSlice, totalPages } from "../composables/usePager";
 import PaginationBar from "./PaginationBar.vue";
+import EmptyState from "./EmptyState.vue";
 
 const props = defineProps<{
   logs: RunLogs | null;
@@ -98,9 +99,7 @@ const fmtSize = (n: number): string =>
           {{ active.path }} · {{ fmtSize(active.size) }}
         </div>
         <pre v-if="active.key" class="dump mono">{{ active.key }}</pre>
-        <div v-else-if="keylines && active.group === 'logs'" class="empty" style="padding: 8px">
-          未提取到关键行——下方全文可直接查看
-        </div>
+        <EmptyState v-else-if="keylines && active.group === 'logs'" style="padding: 8px">未提取到关键行——下方全文可直接查看</EmptyState>
         <!-- RISK: 全文展开渲染经 pageLines 分页限量（全部档除外） -->
         <pre class="dump mono">{{ pageLines.join("\n") }}</pre>
         <PaginationBar
@@ -114,9 +113,7 @@ const fmtSize = (n: number): string =>
         />
       </template>
     </template>
-    <div v-else class="empty">
-      该轮无任何产物存档——通常 fail-fast 在场景启动前（原因见「执行错误」横幅）；旧版本运行无产物同理
-    </div>
+    <EmptyState v-else>该轮无任何产物存档——通常 fail-fast 在场景启动前（原因见「执行错误」横幅）；旧版本运行无产物同理</EmptyState>
   </div>
 </template>
 

@@ -14,6 +14,8 @@ import FilterSearchBox from "../components/FilterSearchBox.vue";
 import { hit } from "../utils/search";
 import type { FilterField } from "../utils/search";
 import PageHead from "../components/PageHead.vue";
+import EmptyState from "../components/EmptyState.vue";
+import CardPanel from "../components/CardPanel.vue";
 
 type PerfSec = Record<string, unknown>;
 
@@ -158,7 +160,7 @@ async function delScript(s: PerfScript): Promise<void> {
       <template #right><button class="btn" :disabled="loading" @click="load">↻ 刷新</button>
         <button class="btn primary" @click="needLive() && (drawer = { mode: 'new', target: 'script', task: null })">＋ 新建脚本</button></template>
     </PageHead>
-    <section class="card">
+    <CardPanel>
       <div class="toolbar">
         <select v-model="fEngine" class="in" style="width: auto; min-width: 150px">
           <option value="">全部引擎</option>
@@ -181,9 +183,7 @@ async function delScript(s: PerfScript): Promise<void> {
           </tr>
         </thead>
         <tbody>
-          <tr v-if="!filtered.length">
-            <td colspan="6" class="empty">{{ loading ? "加载中…" : live ? "还没有脚本 —— 点「＋ 新建脚本」把常用编排沉淀为快照" : "脚本库需 live 模式（后端启动后可用）" }}</td>
-          </tr>
+ <EmptyState v-if="!filtered.length" colspan="6">{{ loading ? "加载中…" : live ? "还没有脚本 —— 点「＋ 新建脚本」把常用编排沉淀为快照" : "脚本库需 live 模式（后端启动后可用）" }}</EmptyState>
           <tr v-for="s in filtered" :key="s.id">
             <td>
               <div class="tname"><b>{{ s.name }}</b><span class="sub mono">{{ s.id.slice(0, 8) }}</span></div>
@@ -204,7 +204,7 @@ async function delScript(s: PerfScript): Promise<void> {
         </tbody>
       </table>
       <div class="footnote">共 {{ filtered.length }} 个脚本（domain=perf · scripts）· 复制/编辑只动快照，发起压测走任务链路（任务持有独立 spec 副本）</div>
-    </section>
+        </CardPanel>
   </div>
 
   <PerfFormDrawer

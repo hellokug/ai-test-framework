@@ -15,6 +15,8 @@ import ScriptImportDrawer from "../components/ScriptImportDrawer.vue";
 import TaskFormDrawer from "../components/TaskFormDrawer.vue";
 import DrawerShell from "../components/DrawerShell.vue";
 import PageHead from "../components/PageHead.vue";
+import EmptyState from "../components/EmptyState.vue";
+import CardPanel from "../components/CardPanel.vue";
 
 const scenarios = ref<Scenario[]>([]);
 const dimTags = ref<string[]>([]);
@@ -147,11 +149,9 @@ function coverOf(s: Scenario): string {
         <button class="btn" @click="importDrawer = { presetScenario: '' }">从数据集导入</button>
         <button class="btn primary" @click="showNew = true">＋ 新建评估场景</button></template>
     </PageHead>
-    <section class="card">
+    <CardPanel>
       <div class="scene-grid">
-        <div v-if="!scenarios.length" class="empty" style="grid-column: 1 / -1">
-          {{ loading ? "加载中…" : "后端暂无场景 —— 点右上「＋ 新建评估场景」创建" }}
-        </div>
+        <EmptyState v-if="!scenarios.length" style="grid-column: 1 / -1">{{ loading ? "加载中…" : "后端暂无场景 —— 点右上「＋ 新建评估场景」创建" }}</EmptyState>
         <div v-for="s in scenarios" :key="s.id" class="scene-card">
           <b>{{ s.display_name }}</b>
           <div class="rid mono">{{ s.id }}</div>
@@ -172,7 +172,7 @@ function coverOf(s: Scenario): string {
         </div>
       </div>
       <div class="footnote">共 {{ scenarios.length }} 个场景（domain=functional）</div>
-    </section>
+        </CardPanel>
   </div>
 
   <ScenarioFormDrawer
@@ -206,9 +206,7 @@ function coverOf(s: Scenario): string {
             <tr><th>脚本</th><th>行数</th><th>来源</th><th style="text-align: right">操作</th></tr>
           </thead>
           <tbody>
-            <tr v-if="!mgr.scripts.length">
-              <td colspan="4" class="empty">场景内暂无脚本 —— 「＋ 脚本」或「从数据集导入」</td>
-            </tr>
+ <EmptyState v-if="!mgr.scripts.length" colspan="4">场景内暂无脚本 —— 「＋ 脚本」或「从数据集导入」</EmptyState>
             <tr v-for="s in mgr.scripts" :key="s.id">
               <td><b>{{ s.name }}</b> <div class="rid mono">{{ s.id }}</div></td>
               <td class="num mono">{{ s.row_count ?? "—" }}</td>

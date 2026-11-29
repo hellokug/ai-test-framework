@@ -6,6 +6,7 @@ import { onMounted, ref } from "vue";
 import { toast } from "../stores/toast";
 import DrawerShell from "./DrawerShell.vue";
 import FormSection from "./FormSection.vue";
+import FormField from "./FormField.vue";
 
 const props = defineProps<{
   domainLabel: string;
@@ -64,17 +65,11 @@ async function submit(): Promise<void> {
     <template #title>新建评估场景 · {{ domainLabel }}</template>
       <div class="d-body">
         <FormSection num="1" title="基础信息" sub="标识与归属">
-          <div class="p-row">
-            <span class="p-label">场景中文名<i class="req">*</i></span>
-            <input v-model="form.display_name" class="in" placeholder="卡片标题 / 场景树 / 大屏维度行名" style="max-width: 380px" />
-          </div>
-          <div class="p-row">
-            <span class="p-label">场景编号<i class="req">*</i></span>
-            <input v-model="form.id" class="in mono" placeholder="如 api_params（小写字母开头，创建后不可改）" style="max-width: 380px" />
-          </div>
-          <div class="p-row">
-            <span class="p-label">维度标签</span>
-            <div>
+          <FormField req label="场景中文名">            <input v-model="form.display_name" class="in" placeholder="卡片标题 / 场景树 / 大屏维度行名" style="max-width: 380px" />
+                    </FormField>
+          <FormField req label="场景编号">            <input v-model="form.id" class="in mono" placeholder="如 api_params（小写字母开头，创建后不可改）" style="max-width: 380px" />
+                    </FormField>
+          <FormField label="维度标签">            <div>
               <div class="chips-edit">
                 <span
                   v-for="t in tags"
@@ -90,11 +85,9 @@ async function submit(): Promise<void> {
                 <input v-model="form.dimension" class="in" placeholder="或手填自定义标签（保存时登记进共享标签库）" style="max-width: 380px" />
               </div>
             </div>
-          </div>
-          <div class="p-row">
-            <span class="p-label">一句话说明</span>
-            <input v-model="form.description" class="in" placeholder="该场景测什么" style="max-width: 380px" />
-          </div>
+                    </FormField>
+          <FormField label="一句话说明">            <input v-model="form.description" class="in" placeholder="该场景测什么" style="max-width: 380px" />
+                    </FormField>
         </FormSection>
       </div>
       <div class="d-foot">

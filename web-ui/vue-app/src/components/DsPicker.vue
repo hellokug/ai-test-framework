@@ -7,6 +7,7 @@ import type { BenchmarkEntry } from "../types";
 import FilterSearchBox from "./FilterSearchBox.vue";
 import { hit } from "../utils/search";
 import type { FilterField } from "../utils/search";
+import EmptyState from "./EmptyState.vue";
 
 const props = defineProps<{ items: BenchmarkEntry[] }>();
 const selected = defineModel<string[]>({ default: () => [] });
@@ -61,7 +62,7 @@ function toggle(name: string): void {
       >{{ t }}</span>
     </div>
     <div class="ds-pick-list">
-      <div v-if="!items.length" class="empty">基准目录为空（后端未装 evalscope 引擎或加载失败）</div>
+      <EmptyState v-if="!items.length">基准目录为空（后端未装 evalscope 引擎或加载失败）</EmptyState>
       <div
         v-for="b in filtered"
         :key="b.name"
@@ -81,7 +82,7 @@ function toggle(name: string): void {
           <span v-for="t in (b.tags || []).slice(0, 3)" :key="t" class="tag">{{ t }}</span>
         </span>
       </div>
-      <div v-if="items.length && !filtered.length" class="empty">无匹配基准</div>
+      <EmptyState v-if="items.length && !filtered.length">无匹配基准</EmptyState>
     </div>
     <div class="pginfo">
       已选 <b>{{ selected.length }}</b> 个数据集<span v-if="selected.length">：{{ selected.join("、") }}</span>

@@ -7,6 +7,8 @@ import * as C from "../api/common";
 import { toast } from "../stores/toast";
 import type { SecretEntry } from "../types";
 import PageHead from "../components/PageHead.vue";
+import CardPanel from "../components/CardPanel.vue";
+import EmptyState from "../components/EmptyState.vue";
 
 const secrets = ref<SecretEntry[]>([]);
 const loading = ref(true);
@@ -83,7 +85,7 @@ async function del(s: SecretEntry): Promise<void> {
     <PageHead title="密钥管理" crumb="密钥仓（api_key_env 引用名）· 掩码回显 · 明文不回传">
       <template #right><button class="btn" :disabled="loading" @click="load">↻ 刷新</button></template>
     </PageHead>
-    <section class="card">
+    <CardPanel>
       <div class="toolbar">
         <input v-model="form.name" class="in mono" placeholder="密钥名（环境变量名，如 OPENAI_API_KEY）" style="width: 300px" />
         <input v-model="form.value" class="in" type="password" placeholder="密钥值（密文落盘）" style="width: 320px" />
@@ -92,7 +94,7 @@ async function del(s: SecretEntry): Promise<void> {
       <table>
         <thead><tr><th>密钥名</th><th>掩码</th><th style="text-align: right">操作</th></tr></thead>
         <tbody>
-          <tr v-if="!secrets.length"><td colspan="3" class="empty">{{ loading ? "加载中…" : "密钥仓为空 —— 上方录入第一条" }}</td></tr>
+ <EmptyState v-if="!secrets.length" colspan="3">{{ loading ? "加载中…" : "密钥仓为空 —— 上方录入第一条" }}</EmptyState>
           <tr v-for="s in secrets" :key="s.name">
             <td class="mono"><b>{{ s.name }}</b></td>
             <td class="mono dim">{{ s.mask || "****" }}</td>
@@ -101,6 +103,6 @@ async function del(s: SecretEntry): Promise<void> {
         </tbody>
       </table>
       <div class="footnote">共 {{ secrets.length }} 条 · 模型注册/任务抽屉按名引用</div>
-    </section>
+        </CardPanel>
   </div>
 </template>

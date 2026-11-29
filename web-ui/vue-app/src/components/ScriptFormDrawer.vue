@@ -11,6 +11,7 @@ import { toast } from "../stores/toast";
 import type { CommonModel, Scenario, ScriptRow, ToolEntry } from "../types";
 import DrawerShell from "./DrawerShell.vue";
 import FormSection from "./FormSection.vue";
+import FormField from "./FormField.vue";
 
 const props = defineProps<{
   /** 编辑模式：脚本 id（PATCH，场景/脚本 id 不可改） */
@@ -678,31 +679,21 @@ async function submit(): Promise<void> {
   <DrawerShell :title='isEdit ? `编辑脚本 · ${editScriptId}` : "新建脚本（从 0）"' size="xl" crumb="1 脚本 = 1 jsonl 文件 · N 行 = 变体 · 保存时逐行过 harness.Case 真实校验 · 执行 = 任务选场景或行内定向执行" @close="$emit('close')">
       <div class="d-body">
         <FormSection num="1" title="归属与标识">
-          <div class="p-row">
-            <span class="p-label">评估场景<i class="req">*</i></span>
-            <select v-model="head.scenarioId" class="in" style="max-width: 380px" :disabled="isEdit">
+          <FormField req label="评估场景">            <select v-model="head.scenarioId" class="in" style="max-width: 380px" :disabled="isEdit">
               <option value="">请选择评估场景…</option>
               <option v-for="s in scenarios" :key="s.id" :value="s.id">{{ s.id }} · {{ s.display_name }}</option>
             </select>
-          </div>
-          <div class="p-row">
-            <span class="p-label">脚本 id<i class="req">*</i></span>
-            <input v-model="head.scriptId" class="in mono" placeholder="英文编号（= jsonl 文件名，全平台唯一）" style="max-width: 380px" :disabled="isEdit" />
-          </div>
-          <div class="p-row">
-            <span class="p-label">脚本名称<i class="req">*</i></span>
-            <input v-model="head.name" class="in" placeholder="中文名称（测试意图）" style="max-width: 380px" />
-          </div>
-          <div class="p-row">
-            <span class="p-label">类型标签</span>
-            <select v-model="head.caseType" class="in" style="max-width: 200px">
+                    </FormField>
+          <FormField req label="脚本 id">            <input v-model="head.scriptId" class="in mono" placeholder="英文编号（= jsonl 文件名，全平台唯一）" style="max-width: 380px" :disabled="isEdit" />
+                    </FormField>
+          <FormField req label="脚本名称">            <input v-model="head.name" class="in" placeholder="中文名称（测试意图）" style="max-width: 380px" />
+                    </FormField>
+          <FormField label="类型标签">            <select v-model="head.caseType" class="in" style="max-width: 200px">
               <option>基础</option><option>边界</option><option>异常</option><option>兼容</option><option>迁移</option>
             </select>
-          </div>
-          <div class="p-row">
-            <span class="p-label">外部用例编号</span>
-            <input v-model="head.externalRef" class="in mono" placeholder="外部用例平台编号（映射键，可留空）" style="max-width: 380px" />
-          </div>
+                    </FormField>
+          <FormField label="外部用例编号">            <input v-model="head.externalRef" class="in mono" placeholder="外部用例平台编号（映射键，可留空）" style="max-width: 380px" />
+                    </FormField>
         </FormSection>
 
         <FormSection>

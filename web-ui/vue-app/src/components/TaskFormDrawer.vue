@@ -15,6 +15,7 @@ import type { ModelSource, Scenario, SecretEntry, Task, TaskSpec, TargetSpec } f
 import ScenarioPicker, { type PickerSelection } from "./ScenarioPicker.vue";
 import DrawerShell from "./DrawerShell.vue";
 import FormSection from "./FormSection.vue";
+import FormField from "./FormField.vue";
 
 const props = defineProps<{
   mode: "new" | "edit" | "copy";
@@ -316,29 +317,19 @@ async function submit(runAfter: boolean): Promise<void> {
   <DrawerShell :title='mode === "new" ? "新建功能运行" : mode === "copy" ? "复制任务（草稿）" : "编辑任务"' size="lg" :crumb='mode === "new" ? "选评估场景（全选 / 多选 / 散选子用例），后台生成 pytest 执行配置；结果按被测版本自动归档" : mode === "copy" ? "以源任务 spec 打底；点「创建副本」才真建任务，取消不复制" : "非运行中可改；终态任务「保存并运行」= 同一任务追加历史轮次"' @close="$emit('close')">
       <div class="d-body">
         <FormSection num="1" title="基础配置" sub="任务标识与被测对象">
-          <div class="p-row">
-            <span class="p-label">任务名称</span>
-            <input v-model="form.name" class="in" placeholder="如 ft-regression-0930（必填，同域唯一）" />
-          </div>
-          <div class="p-row">
-            <span class="p-label">目标模型</span>
-            <select v-model="form.modelKey" class="in">
+          <FormField label="任务名称">            <input v-model="form.name" class="in" placeholder="如 ft-regression-0930（必填，同域唯一）" />
+                    </FormField>
+          <FormField label="目标模型">            <select v-model="form.modelKey" class="in">
               <option v-for="m in modelSources" :key="m.key" :value="m.key">{{ m.label }}</option>
               <option value="__custom__">自定义（手填端点）</option>
             </select>
-          </div>
+                    </FormField>
           <div v-if="form.modelKey === '__custom__'" class="subpane">
-            <div class="p-row">
-              <span class="p-label">模型访问 url</span>
-              <input v-model="custom.baseUrl" class="in" placeholder="如 http://10.1.2.3:8000/v1" />
-            </div>
-            <div class="p-row">
-              <span class="p-label">模型名称</span>
-              <input v-model="custom.modelName" class="in" placeholder="请求体 model 字段" />
-            </div>
-            <div class="p-row">
-              <span class="p-label">鉴权密钥</span>
-              <div class="keyrow">
+            <FormField label="模型访问 url">              <input v-model="custom.baseUrl" class="in" placeholder="如 http://10.1.2.3:8000/v1" />
+                        </FormField>
+            <FormField label="模型名称">              <input v-model="custom.modelName" class="in" placeholder="请求体 model 字段" />
+                        </FormField>
+            <FormField label="鉴权密钥">              <div class="keyrow">
                 <select v-model="custom.keySel" class="in">
                   <option v-for="s in secrets" :key="s.name" :value="s.name">
                     {{ s.name }}{{ s.mask ? ` 🔑 ${s.mask}` : "" }}
@@ -352,11 +343,9 @@ async function submit(runAfter: boolean): Promise<void> {
                   placeholder="本机已有变量名，如 OPENAI_API_KEY"
                 />
               </div>
-            </div>
+                        </FormField>
           </div>
-          <div class="p-row">
-            <span class="p-label">被测版本<i class="req">*</i></span>
-            <div class="keyrow">
+          <FormField req label="被测版本">            <div class="keyrow">
               <select v-model="form.version" class="in">
                 <option v-for="v in versions" :key="v" :value="v">{{ v }}</option>
                 <option v-if="!versions.length" value="">暂无版本 —— 点「＋ 新版本」创建</option>
@@ -365,11 +354,9 @@ async function submit(runAfter: boolean): Promise<void> {
                 ＋ 新版本
               </button>
             </div>
-          </div>
-          <div class="p-row">
-            <span class="p-label">超时（秒）</span>
-            <input v-model="form.timeout" class="in" placeholder="缺省用引擎默认" />
-          </div>
+                    </FormField>
+          <FormField label="超时（秒）">            <input v-model="form.timeout" class="in" placeholder="缺省用引擎默认" />
+                    </FormField>
         </FormSection>
         <FormSection num="2" title="评估场景选择" :sub='mode === "new" ? "全选 / 多选场景 · 勾场景 = 选中其全部子用例 · 展开可散选单条" : "场景 chips 增删 + 用例过滤（每行一条，不带场景前缀）"'>
           <ScenarioPicker
@@ -393,13 +380,10 @@ async function submit(runAfter: boolean): Promise<void> {
             <datalist id="scene-ids">
               <option v-for="sc in scenarios" :key="sc.id" :value="sc.id">{{ sc.display_name }}</option>
             </datalist>
-            <div class="p-row" style="margin-top: 10px">
-              <span class="p-label">
-                用例过滤
-                <small class="faint">每行一条，不带场景前缀；留空 = 场景全量</small>
-              </span>
-              <textarea v-model="casesText" class="in" rows="4" placeholder="如 greet_basic&#10;role_follow" />
-            </div>
+            <FormField style="margin-top: 10px">
+              <template #label>用例过滤
+                <small class="faint">每行一条，不带场景前缀；留空 = 场景全量</small></template>              <textarea v-model="casesText" class="in" rows="4" placeholder="如 greet_basic&#10;role_follow" />
+                        </FormField>
           </template>
         </FormSection>
       </div>

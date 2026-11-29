@@ -7,6 +7,7 @@ import { toast } from "../stores/toast";
 import type { Scenario } from "../types";
 import DrawerShell from "./DrawerShell.vue";
 import FormSection from "./FormSection.vue";
+import FormField from "./FormField.vue";
 
 const props = defineProps<{ scenarios: Scenario[]; presetScenario?: string }>();
 const emit = defineEmits<{ close: []; saved: [] }>();
@@ -69,41 +70,29 @@ async function submit(): Promise<void> {
   <DrawerShell title="从数据集导入脚本" crumb="平台数据集 / 粘贴 jsonl 二选一 · 保存时逐行过 harness.Case 真实校验" @close="$emit('close')">
       <div class="d-body">
         <FormSection num="1" title="归属与标识">
-          <div class="p-row">
-            <span class="p-label">目标场景<i class="req">*</i></span>
-            <select v-model="form.scenarioId" class="in" style="max-width: 380px" :disabled="!!presetScenario">
+          <FormField req label="目标场景">            <select v-model="form.scenarioId" class="in" style="max-width: 380px" :disabled="!!presetScenario">
               <option value="">请选择评估场景…</option>
               <option v-for="s in scenarios" :key="s.id" :value="s.id">{{ s.id }} · {{ s.display_name }}</option>
             </select>
-          </div>
-          <div class="p-row">
-            <span class="p-label">脚本名称<i class="req">*</i></span>
-            <input v-model="form.name" class="in" placeholder="脚本中文名称（测试意图）" style="max-width: 380px" />
-          </div>
-          <div class="p-row">
-            <span class="p-label">脚本 id<i class="req">*</i></span>
-            <input v-model="form.scriptId" class="in mono" placeholder="英文编号（= jsonl 文件名，全平台唯一）" style="max-width: 380px" />
-          </div>
-          <div class="p-row">
-            <span class="p-label">类型标签</span>
-            <select v-model="form.caseType" class="in" style="max-width: 200px">
+                    </FormField>
+          <FormField req label="脚本名称">            <input v-model="form.name" class="in" placeholder="脚本中文名称（测试意图）" style="max-width: 380px" />
+                    </FormField>
+          <FormField req label="脚本 id">            <input v-model="form.scriptId" class="in mono" placeholder="英文编号（= jsonl 文件名，全平台唯一）" style="max-width: 380px" />
+                    </FormField>
+          <FormField label="类型标签">            <select v-model="form.caseType" class="in" style="max-width: 200px">
               <option>基础</option><option>边界</option><option>异常</option><option>兼容</option><option>迁移</option>
             </select>
-          </div>
+                    </FormField>
         </FormSection>
         <FormSection num="2" title="数据来源" sub="二选一">
           <div class="chips-edit" style="margin-bottom: 10px">
             <span class="chip" :class="{ on: form.useDs }" style="cursor: pointer" @click="form.useDs = true">平台数据集</span>
             <span class="chip" :class="{ on: !form.useDs }" style="cursor: pointer" @click="form.useDs = false">粘贴 jsonl</span>
           </div>
-          <div v-if="form.useDs" class="p-row">
-            <span class="p-label">数据集<i class="req">*</i></span>
-            <input v-model="form.dataset" class="in mono" placeholder="平台数据集名（如 my_cases；P4 数据集目录页可点选）" style="max-width: 380px" />
-          </div>
-          <div v-else class="p-row">
-            <span class="p-label">jsonl 文本<i class="req">*</i></span>
-            <textarea v-model="form.jsonl" class="in" rows="10" spellcheck="false" placeholder='{"id": "case_1", "desc": "…", "messages": […], "expect": {…}}' />
-          </div>
+          <FormField v-if="form.useDs" req label="数据集">            <input v-model="form.dataset" class="in mono" placeholder="平台数据集名（如 my_cases；P4 数据集目录页可点选）" style="max-width: 380px" />
+                    </FormField>
+          <FormField v-else req label="jsonl 文本">            <textarea v-model="form.jsonl" class="in" rows="10" spellcheck="false" placeholder='{"id": "case_1", "desc": "…", "messages": […], "expect": {…}}' />
+                    </FormField>
         </FormSection>
       </div>
       <div class="d-foot">

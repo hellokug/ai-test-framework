@@ -11,6 +11,7 @@ import type { HfSearchItem } from "../types";
 import FilterSearchBox from "./FilterSearchBox.vue";
 import DrawerShell from "./DrawerShell.vue";
 import FormSection from "./FormSection.vue";
+import FormField from "./FormField.vue";
 
 const props = defineProps<{
   /** 预填（基准行「导入」）：hf_id + name + capabilities */
@@ -185,27 +186,21 @@ async function submit(): Promise<void> {
           </div>
 
           <template v-if="mode === 'upload'">
-            <div class="p-row" style="margin-top: 12px">
-              <span class="p-label">类型</span>
-              <select v-model="form.type" class="in" style="max-width: 200px">
+            <FormField style="margin-top: 12px" label="类型">              <select v-model="form.type" class="in" style="max-width: 200px">
                 <option>accuracy</option><option>functional</option><option>judge_calibration</option><option>perf</option>
               </select>
-            </div>
-            <div class="p-row">
-              <span class="p-label">文件<i class="req">*</i></span>
-              <input class="in" type="file" accept=".jsonl,.json,.csv" style="max-width: 380px" @change="onFile" />
-            </div>
+                        </FormField>
+            <FormField req label="文件">              <input class="in" type="file" accept=".jsonl,.json,.csv" style="max-width: 380px" @change="onFile" />
+                        </FormField>
           </template>
 
           <template v-else-if="mode === 'hf'">
-            <div class="p-row" style="margin-top: 12px">
-              <span class="p-label">HF dataset id<i class="req">*</i></span>
-              <div class="keyrow">
+            <FormField style="margin-top: 12px" req label="HF dataset id">              <div class="keyrow">
                 <!-- HF 远程搜索是单关键词查询：FilterSearchBox 纯壳形态（fields=[]，无条件菜单） -->
                 <FilterSearchBox v-model:kw="form.hfId" :fields="[]" kw-ph="如 openai/gsm8k（或关键词搜索）" @enter="searchHf" />
                 <button class="btn sm" type="button" :disabled="hfSearching" @click="searchHf">搜索</button>
               </div>
-            </div>
+                        </FormField>
             <div v-if="hfResults.length" class="ds-pick-list" style="margin: 4px 0 10px 124px; max-height: 160px">
               <div v-for="r in hfResults" :key="String(r.hf_id || r.id)" class="ds-row" @click="pickHf(r)">
                 <span class="ds-name mono">{{ r.hf_id || r.id }}</span>
@@ -226,52 +221,36 @@ async function submit(): Promise<void> {
           </template>
 
           <template v-else-if="mode === 'remote'">
-            <div class="p-row" style="margin-top: 12px">
-              <span class="p-label">类型</span>
-              <select v-model="form.remoteType" class="in" style="max-width: 200px">
+            <FormField style="margin-top: 12px" label="类型">              <select v-model="form.remoteType" class="in" style="max-width: 200px">
                 <option>accuracy</option><option>functional</option><option>perf</option>
               </select>
-            </div>
-            <div class="p-row">
-              <span class="p-label">直链 url<i class="req">*</i></span>
-              <input v-model="form.remoteUrl" class="in mono" placeholder="https://…/data.jsonl（覆盖全局 remote_url）" style="max-width: 420px" />
-            </div>
+                        </FormField>
+            <FormField req label="直链 url">              <input v-model="form.remoteUrl" class="in mono" placeholder="https://…/data.jsonl（覆盖全局 remote_url）" style="max-width: 420px" />
+                        </FormField>
           </template>
 
           <template v-else>
-            <div class="p-row" style="margin-top: 12px">
-              <span class="p-label">jsonl 文本<i class="req">*</i></span>
-              <textarea v-model="form.jsonl" class="in" rows="8" spellcheck="false" placeholder='{"id": "case_1", "desc": "…", "messages": […], "expect": {…}}（逐行过 harness.Case 校验）' />
-            </div>
+            <FormField style="margin-top: 12px" req label="jsonl 文本">              <textarea v-model="form.jsonl" class="in" rows="8" spellcheck="false" placeholder='{"id": "case_1", "desc": "…", "messages": […], "expect": {…}}（逐行过 harness.Case 校验）' />
+                        </FormField>
           </template>
         </FormSection>
 
         <FormSection num="2" title="登记信息">
-          <div class="p-row">
-            <span class="p-label">数据集名<i class="req">*</i></span>
-            <input v-model="form.name" class="in mono" placeholder="类型下唯一" style="max-width: 380px" />
-          </div>
-          <div class="p-row">
-            <span class="p-label">能力维度</span>
-            <div class="chips-edit">
+          <FormField req label="数据集名">            <input v-model="form.name" class="in mono" placeholder="类型下唯一" style="max-width: 380px" />
+                    </FormField>
+          <FormField label="能力维度">            <div class="chips-edit">
               <span v-for="(label, cap) in DS_CAP_LABELS" :key="cap" class="chip" :class="{ on: form.caps.includes(cap) }" style="cursor: pointer" @click="toggleCap(cap)">{{ label }}</span>
             </div>
-          </div>
-          <div class="p-row">
-            <span class="p-label">私有性</span>
-            <div class="chips-edit">
+                    </FormField>
+          <FormField label="私有性">            <div class="chips-edit">
               <span class="chip" :class="{ on: form.own === 'self' }" style="cursor: pointer" @click="form.own = 'self'">自建</span>
               <span class="chip" :class="{ on: form.own === 'open' }" style="cursor: pointer" @click="form.own = 'open'">开源</span>
             </div>
-          </div>
-          <div class="p-row">
-            <span class="p-label">notes</span>
-            <input v-model="form.notes" class="in" placeholder="一句话说明（可空）" style="max-width: 380px" />
-          </div>
-          <div class="p-row">
-            <span class="p-label">覆盖同名</span>
-            <label class="fitem"><input v-model="form.force" type="checkbox" />同名强制覆盖（默认 409 拒绝）</label>
-          </div>
+                    </FormField>
+          <FormField label="notes">            <input v-model="form.notes" class="in" placeholder="一句话说明（可空）" style="max-width: 380px" />
+                    </FormField>
+          <FormField label="覆盖同名">            <label class="fitem"><input v-model="form.force" type="checkbox" />同名强制覆盖（默认 409 拒绝）</label>
+                    </FormField>
         </FormSection>
       </div>
       <div class="d-foot">

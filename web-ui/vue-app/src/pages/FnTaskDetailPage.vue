@@ -33,6 +33,8 @@ import FilterSearchBox from "../components/FilterSearchBox.vue";
 import { hit } from "../utils/search";
 import type { FilterField } from "../utils/search";
 import PageHead from "../components/PageHead.vue";
+import EmptyState from "../components/EmptyState.vue";
+import CardPanel from "../components/CardPanel.vue";
 
 type TabKey = "summary" | "cases" | "logs" | "record";
 const TABS: { key: TabKey; label: string }[] = [
@@ -397,14 +399,14 @@ async function onAction(action: "run" | "stop" | "retry" | "delete" | "edit" | "
       <PageHead title="加载中…">
         <template #crumb>task {{ taskId }}</template>
       </PageHead>
-      <section class="card"><div class="empty">正在加载任务详情…</div></section>
+      <CardPanel><EmptyState>正在加载任务详情…</EmptyState>      </CardPanel>
     </template>
     <template v-else-if="loadError">
       <PageHead crumb="任务详情加载失败">
         <template #title>{{ shortId(taskId) }} <span class="lamp bad"><i></i>加载失败</span></template>
         <template #right><button class="btn" @click="router.push('/functional/runs')">← 任务列表</button></template>
       </PageHead>
-      <section class="card"><div class="empty">加载失败：{{ loadError }}（后端未启动或网络异常？）</div></section>
+      <CardPanel><EmptyState>加载失败：{{ loadError }}（后端未启动或网络异常？）</EmptyState>      </CardPanel>
     </template>
     <template v-else-if="task">
       <PageHead h1-class="dh">
@@ -440,12 +442,11 @@ async function onAction(action: "run" | "stop" | "retry" | "delete" | "edit" | "
 
       <div v-if="curNote" class="pginfo live-note">⚙ {{ curNote }}（运行中 · 页面 5s 自动刷新）</div>
 
-      <section v-if="roundError" class="card">
-        <div class="card-head"><h3>该轮错误</h3><span class="sub">引擎/环境层失败原因（当轮历史 → 任务级 → run 级）</span></div>
-        <div style="padding: 10px 14px 14px">
+      <CardPanel v-if="roundError" title="该轮错误">
+        <template #extra><span class="sub">引擎/环境层失败原因（当轮历史 → 任务级 → run 级）</span></template>   <div style="padding: 10px 14px 14px">
           <pre class="dump">{{ roundError }}</pre>
         </div>
-      </section>
+            </CardPanel>
 
       <DetailTabs v-model="activeTab" :tabs="TABS" :hint="tabHint" />
 
@@ -475,17 +476,13 @@ async function onAction(action: "run" | "stop" | "retry" | "delete" | "edit" | "
           </div>
         </section>
 
-        <section class="card">
-          <div class="card-head">
-            <h3>场景汇总</h3>
-            <span class="sub">每场景一行 pass_rate · junit-xml 留档 work_dir（全文见「日志」标签页）</span>
-          </div>
-          <table>
+        <CardPanel title="场景汇总">
+          <template #extra><span class="sub">每场景一行 pass_rate · junit-xml 留档 work_dir（全文见「日志」标签页）</span></template>     <table>
             <thead>
               <tr><th>场景</th><th>用例数</th><th style="text-align: right">PASS RATE</th></tr>
             </thead>
             <tbody>
-              <tr v-if="!summaries.length"><td colspan="3" class="empty">该轮暂无场景级汇总（可能 fail-fast：整轮未产出）</td></tr>
+ <EmptyState v-if="!summaries.length" colspan="3">该轮暂无场景级汇总（可能 fail-fast：整轮未产出）</EmptyState>
               <tr v-for="s in summaries" :key="s.dataset">
                 <td class="mono">{{ (s.dataset || "").replace(/^pytest:/, "") }}</td>
                 <td class="num mono">{{ s.count ?? "—" }}</td>
@@ -493,21 +490,16 @@ async function onAction(action: "run" | "stop" | "retry" | "delete" | "edit" | "
               </tr>
             </tbody>
           </table>
-        </section>
+                </CardPanel>
       </template>
 
       <template v-else-if="activeTab === 'cases'">
-        <section class="card">
-          <div class="card-head">
-            <h3>用例结果（原始输入输出）<span class="faint">（{{ casesView.length }}<template v-if="liveStats"> · 运行中实时</template>）</span></h3>
-            <FilterSearchBox v-model:kw="caseKw" v-model:vals="caseVals" :fields="CASE_FIELDS" kw-ph="按 case id / 错误摘要过滤…" />
-          </div>
-          <div style="padding: 10px 14px 14px">
-            <div v-if="!filteredCases.length" class="empty">
-              {{ casesView.length ? "无匹配用例"
+        <CardPanel>
+          <template #title>用例结果（原始输入输出）<span class="faint">（{{ casesView.length }}<template v-if="liveStats"> · 运行中实时</template>）</span></template>
+          <template #extra><FilterSearchBox v-model:kw="caseKw" v-model:vals="caseVals" :fields="CASE_FIELDS" kw-ph="按 case id / 错误摘要过滤…" /></template>     <div style="padding: 10px 14px 14px">
+            <EmptyState v-if="!filteredCases.length">{{ casesView.length ? "无匹配用例"
                 : liveStats ? "运行中：还没有已完成的用例——跑完一个就出现在这里（页面 5s 自动刷新）"
-                : "该轮无用例级记录（旧版本运行）—— 场景级结果见「汇总」标签页" }}
-            </div>
+                : "该轮无用例级记录（旧版本运行）—— 场景级结果见「汇总」标签页" }}</EmptyState>
             <template v-else>
               <div v-if="failedList.length" class="sec-title" style="margin-top: 0">失败用例（{{ failedList.length }}）</div>
               <CaseDetailBlock
@@ -528,23 +520,18 @@ async function onAction(action: "run" | "stop" | "retry" | "delete" | "edit" | "
             </template>
           </div>
           <div class="footnote">断言判定（期望 vs 实际）· 请求头/请求体（敏感值引擎打码）· 响应体 · 「编辑」直达脚本行</div>
-        </section>
+                </CardPanel>
       </template>
 
       <template v-else-if="activeTab === 'logs'">
-        <section class="card">
-          <div class="card-head">
-            <h3>执行日志与产物</h3>
-            <span class="sub">work_dir 一层全产物（单文件超 200KB 留尾部并标注）· 运行中随页面 5s 刷新</span>
-          </div>
-          <RunLogsPanel :logs="runLogs" />
-        </section>
+        <CardPanel title="执行日志与产物">
+          <template #extra><span class="sub">work_dir 一层全产物（单文件超 200KB 留尾部并标注）· 运行中随页面 5s 刷新</span></template>     <RunLogsPanel :logs="runLogs" />
+                </CardPanel>
       </template>
 
       <template v-else-if="activeTab === 'record'">
-        <section class="card">
-          <div class="card-head"><h3>任务信息</h3><span class="sub">任务定义快照（spec）与元数据</span></div>
-          <table class="kv">
+        <CardPanel title="任务信息">
+          <template #extra><span class="sub">任务定义快照（spec）与元数据</span></template>     <table class="kv">
             <tbody>
               <tr><th>任务 ID</th><td class="mono">#{{ task.id }}</td></tr>
               <tr><th>创建时间</th><td class="mono">{{ task.created_at || "—" }}</td></tr>
@@ -561,14 +548,10 @@ async function onAction(action: "run" | "stop" | "retry" | "delete" | "edit" | "
               </tr>
             </tbody>
           </table>
-        </section>
+                </CardPanel>
 
-        <section class="card">
-          <div class="card-head">
-            <h3>轮次明细</h3>
-            <span class="sub">全部执行轮次 · 点击行切换到该轮（与右上「执行历史」联动）</span>
-          </div>
-          <table>
+        <CardPanel title="轮次明细">
+          <template #extra><span class="sub">全部执行轮次 · 点击行切换到该轮（与右上「执行历史」联动）</span></template>     <table>
             <thead>
               <tr>
                 <th>#</th><th>触发</th><th>状态</th><th>起止</th><th>耗时</th>
@@ -576,7 +559,7 @@ async function onAction(action: "run" | "stop" | "retry" | "delete" | "edit" | "
               </tr>
             </thead>
             <tbody>
-              <tr v-if="!rounds.length"><td colspan="8" class="empty">尚无执行轮次（任务还没跑过）</td></tr>
+ <EmptyState v-if="!rounds.length" colspan="8">尚无执行轮次（任务还没跑过）</EmptyState>
               <tr
                 v-for="(r, i) in rounds"
                 :key="i"
@@ -595,7 +578,7 @@ async function onAction(action: "run" | "stop" | "retry" | "delete" | "edit" | "
               </tr>
             </tbody>
           </table>
-        </section>
+                </CardPanel>
       </template>
     </template>
   </div>

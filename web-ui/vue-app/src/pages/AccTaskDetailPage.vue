@@ -30,6 +30,8 @@ import DetailTabs from "../components/DetailTabs.vue";
 import RunLogsPanel from "../components/RunLogsPanel.vue";
 import SubsetStatsCard from "../components/SubsetStatsCard.vue";
 import PageHead from "../components/PageHead.vue";
+import CardPanel from "../components/CardPanel.vue";
+import EmptyState from "../components/EmptyState.vue";
 
 type TabKey = "stats" | "detail" | "logs" | "record";
 const TABS: { key: TabKey; label: string }[] = [
@@ -423,14 +425,14 @@ const disRows = computed(() => calReport.value?.disagree_rows || []);
       <PageHead title="加载中…">
         <template #crumb>task {{ taskId }}</template>
       </PageHead>
-      <section class="card"><div class="empty">正在加载任务详情…</div></section>
+      <CardPanel><EmptyState>正在加载任务详情…</EmptyState>      </CardPanel>
     </template>
     <template v-else-if="loadError">
       <PageHead title="加载失败">
         <template #crumb>task {{ taskId.slice(0, 8) }}</template>
         <template #right><button class="btn" @click="router.push('/accuracy/runs')">← 任务列表</button></template>
       </PageHead>
-      <section class="card"><div class="empty">加载失败：{{ loadError }}（后端未启动或网络异常？）</div></section>
+      <CardPanel><EmptyState>加载失败：{{ loadError }}（后端未启动或网络异常？）</EmptyState>      </CardPanel>
     </template>
     <template v-else-if="task">
       <PageHead h1-class="dh">
@@ -470,10 +472,9 @@ const disRows = computed(() => calReport.value?.disagree_rows || []);
 
       <!-- ============ 校准任务：κ 统计 + 混淆矩阵（专有布局，不套标签页） ============ -->
       <template v-if="isCal">
-        <section v-if="task.error" class="card" style="border-color: color-mix(in srgb, var(--bad) 40%, transparent)">
-          <div class="card-head"><h3 style="color: var(--bad)">执行错误</h3></div>
-          <pre class="dump" style="margin: 12px">{{ task.error }}</pre>
-        </section>
+        <CardPanel v-if="task.error" style="border-color: color-mix(in srgb, var(--bad) 40%, transparent)">
+          <template #title><span style="color: var(--bad)">执行错误</span></template>     <pre class="dump" style="margin: 12px">{{ task.error }}</pre>
+                </CardPanel>
         <template v-if="calReport?.metrics">
           <section class="stats">
             <div class="stat" :class="Number(calReport.metrics.kappa) < 0.6 ? 's-bad' : 's-ok'">
@@ -497,15 +498,11 @@ const disRows = computed(() => calReport.value?.disagree_rows || []);
               <div class="foot"><span>误杀 → 精度报告偏低</span></div>
             </div>
           </section>
-          <section v-if="calReport.partial" class="card" style="padding: 10px 16px; background: color-mix(in srgb, var(--warn) 10%, transparent)">
+          <CardPanel v-if="calReport.partial" style="padding: 10px 16px; background: color-mix(in srgb, var(--warn) 10%, transparent)">
             <span style="font-size: 12.5px">⚠ 部分报告（被停止）：有效 {{ calReport.metrics.n_valid }}/{{ calReport.metrics.n }} 行，仅作排查参考</span>
-          </section>
-          <section class="card">
-            <div class="card-head">
-              <h3>混淆矩阵（校准明细）</h3>
-              <span class="sub">行 = 人工分 · 列 = 判官分；对角线 = 判对 · 样本 n={{ calReport.metrics.n }} · 有效 {{ calReport.metrics.n_valid }} · 解析失败 {{ calReport.metrics.parse_failures }}</span>
-            </div>
-            <table style="margin: 12px">
+                    </CardPanel>
+          <CardPanel title="混淆矩阵（校准明细）">
+            <template #extra><span class="sub">行 = 人工分 · 列 = 判官分；对角线 = 判对 · 样本 n={{ calReport.metrics.n }} · 有效 {{ calReport.metrics.n_valid }} · 解析失败 {{ calReport.metrics.parse_failures }}</span></template>       <table style="margin: 12px">
               <thead>
                 <tr><th>人工 ↓ / 判官 →</th><th v-for="j in cmLevels" :key="j" class="num">{{ j }}</th></tr>
               </thead>
@@ -517,13 +514,13 @@ const disRows = computed(() => calReport.value?.disagree_rows || []);
               </tbody>
             </table>
             <div class="footnote">κ ≥0.6 才建议出正式精度报告；漏放/误杀方向见上方统计——调 rubric 措辞或换判官后重新校准</div>
-          </section>
-          <section class="card">
-            <div class="card-head"><h3>不一致行（{{ disRows.length }}）</h3><span class="sub">判官与人工标注不一致的样本，是 rubric 措辞改进的直接输入</span></div>
-            <table>
+                    </CardPanel>
+          <CardPanel>
+            <template #title>不一致行（{{ disRows.length }}）</template>
+            <template #extra><span class="sub">判官与人工标注不一致的样本，是 rubric 措辞改进的直接输入</span></template>       <table>
               <thead><tr><th>#</th><th>题目</th><th>人工分</th><th>判官分</th><th>方向</th></tr></thead>
               <tbody>
-                <tr v-if="!disRows.length"><td colspan="5" class="empty">全部一致 ✓</td></tr>
+ <EmptyState v-if="!disRows.length" colspan="5">全部一致 ✓</EmptyState>
                 <tr v-for="d in disRows" :key="d.i">
                   <td class="mono">{{ d.i }}</td>
                   <td class="dim">{{ d.question }}</td>
@@ -533,30 +530,26 @@ const disRows = computed(() => calReport.value?.disagree_rows || []);
                 </tr>
               </tbody>
             </table>
-          </section>
-          <section class="card">
-            <div class="card-head"><h3>任务配置快照</h3><span class="sub">校准结论只对这份配置（判官 + rubric 指纹）有效</span></div>
-            <div class="kv" style="padding: 12px 16px">
+                    </CardPanel>
+          <CardPanel title="任务配置快照">
+            <template #extra><span class="sub">校准结论只对这份配置（判官 + rubric 指纹）有效</span></template>       <div class="kv" style="padding: 12px 16px">
               <span class="k">校准集</span><span class="v mono">{{ calReport.dataset || task.spec?.dataset || "—" }}</span>
               <span class="k">判官</span><span class="v mono">{{ calReport.judge || task.spec?.judge?.profile || task.spec?.judge?.model || "—" }}</span>
               <span class="k">rubric</span>
               <span class="v mono">id {{ task.spec?.rubric_id || "内联" }} · 指纹 {{ calReport.rubric_sha256_12 || "—" }}{{ task.spec?.limit ? ` · 抽样 ${task.spec.limit} 行` : " · 全量" }}</span>
             </div>
-          </section>
+                    </CardPanel>
         </template>
-        <section v-else class="card">
-          <div class="empty">
-            {{ ["pending", "running", "stopping"].includes(task.status) ? "校准中…（逐行调判官，本页每 5 秒自动刷新）" : "暂无校准结果" }}
-          </div>
-        </section>
+        <CardPanel v-else>
+          <EmptyState>{{ ["pending", "running", "stopping"].includes(task.status) ? "校准中…（逐行调判官，本页每 5 秒自动刷新）" : "暂无校准结果" }}</EmptyState>
+                </CardPanel>
       </template>
 
       <!-- ============ 评测任务：四标签页 ============ -->
       <template v-else>
-        <section v-if="runErr" class="card" style="border-color: color-mix(in srgb, var(--bad) 40%, transparent)">
-          <div class="card-head"><h3 style="color: var(--bad)">执行错误</h3></div>
-          <pre class="dump" style="margin: 12px">{{ runErr }}</pre>
-        </section>
+        <CardPanel v-if="runErr" style="border-color: color-mix(in srgb, var(--bad) 40%, transparent)">
+          <template #title><span style="color: var(--bad)">执行错误</span></template>     <pre class="dump" style="margin: 12px">{{ runErr }}</pre>
+                </CardPanel>
 
         <DetailTabs v-model="activeTab" :tabs="TABS" :hint="tabHint" />
 
@@ -596,17 +589,13 @@ const disRows = computed(() => calReport.value?.disagree_rows || []);
             </div>
           </section>
 
-          <section class="card">
-            <div class="card-head">
-              <h3>指标汇总</h3>
-              <span class="sub">metric × 数据集/分组 · overall 行 = 全 dataset 按 N 加权 · 数据源 run 指标摘要（DB 权威）</span>
-            </div>
-            <table>
+          <CardPanel title="指标汇总">
+            <template #extra><span class="sub">metric × 数据集/分组 · overall 行 = 全 dataset 按 N 加权 · 数据源 run 指标摘要（DB 权威）</span></template>       <table>
               <thead>
                 <tr><th>指标</th><th>数据集 / 分组</th><th>值</th><th>阈值</th><th>N</th><th>结果</th></tr>
               </thead>
               <tbody>
-                <tr v-if="!summaries.length"><td colspan="6" class="empty">暂无指标摘要（运行中或旧版本运行）</td></tr>
+ <EmptyState v-if="!summaries.length" colspan="6">暂无指标摘要（运行中或旧版本运行）</EmptyState>
                 <tr v-for="(s, i) in summaries" :key="i" :style="{ fontWeight: s.dataset ? 400 : 650 }">
                   <td class="mono">{{ s.metric }}</td>
                   <td :class="s.dataset ? 'dim' : ''">{{ s.dataset || "overall" }}{{ s.group ? ` · ${s.group}` : "" }}</td>
@@ -620,19 +609,16 @@ const disRows = computed(() => calReport.value?.disagree_rows || []);
                 </tr>
               </tbody>
             </table>
-          </section>
+                    </CardPanel>
 
           <SubsetStatsCard v-if="subsetStats" :subsets="subsetStats" />
         </template>
 
         <template v-else-if="activeTab === 'detail'">
-          <section class="card">
-            <div class="card-head">
-              <h3>失败样本（{{ failures.length }}）</h3>
-              <span class="sub">完整可追溯 · 详情落盘 failures.jsonl（全文见「日志」标签页）</span>
-            </div>
-            <div style="padding: 10px 14px 14px">
-              <div v-if="!failures.length" class="empty">无失败样本记录</div>
+          <CardPanel>
+            <template #title>失败样本（{{ failures.length }}）</template>
+            <template #extra><span class="sub">完整可追溯 · 详情落盘 failures.jsonl（全文见「日志」标签页）</span></template>       <div style="padding: 10px 14px 14px">
+              <EmptyState v-if="!failures.length">无失败样本记录</EmptyState>
               <details v-for="(f, i) in failures" :key="i" class="exp-card bad">
                 <summary>✕ {{ f.case_id || f.case || f.id || f.sample_id || `#${i + 1}` }}</summary>
                 <div v-if="f.reason || f.error || f.why || f.detail" class="kv" style="margin-top: 8px">
@@ -646,15 +632,12 @@ const disRows = computed(() => calReport.value?.disagree_rows || []);
                 </div>
               </details>
             </div>
-          </section>
+                    </CardPanel>
 
-          <section v-if="run?.id" class="card">
-            <div class="card-head">
-              <h3>逐样本明细（{{ samples.length }}）</h3>
-              <label class="fitem" style="cursor: pointer"><input v-model="samplesWrongOnly" type="checkbox" @change="toggleWrong" /> 只看答错</label>
-            </div>
-            <div style="padding: 10px 14px 14px">
-              <div v-if="!samples.length" class="empty">{{ samplesWrongOnly ? "无答错样本 ✓" : "暂无样本记录" }}</div>
+          <CardPanel v-if="run?.id">
+            <template #title>逐样本明细（{{ samples.length }}）</template>
+            <template #extra><label class="fitem" style="cursor: pointer"><input v-model="samplesWrongOnly" type="checkbox" @change="toggleWrong" /> 只看答错</label></template>       <div style="padding: 10px 14px 14px">
+              <EmptyState v-if="!samples.length">{{ samplesWrongOnly ? "无答错样本 ✓" : "暂无样本记录" }}</EmptyState>
               <details v-for="(s, i) in samples" :key="i" class="exp-card">
                 <summary>
                   {{ s.passed === true ? "✓" : s.passed === false ? "✕" : "—" }}
@@ -672,23 +655,18 @@ const disRows = computed(() => calReport.value?.disagree_rows || []);
                 <div v-if="s.status && s.status !== 'success'" class="kv"><span class="k">评分状态</span><span class="v"><pre>{{ s.status }}</pre></span></div>
               </details>
             </div>
-          </section>
+                    </CardPanel>
         </template>
 
         <template v-else-if="activeTab === 'logs'">
-          <section class="card">
-            <div class="card-head">
-              <h3>执行日志与产物</h3>
-              <span class="sub">work_dir 一层全产物（单文件超 200KB 留尾部并标注）· 运行中随页面 5s 刷新</span>
-            </div>
-            <RunLogsPanel :logs="runLogs" :keylines="true" />
-          </section>
+          <CardPanel title="执行日志与产物">
+            <template #extra><span class="sub">work_dir 一层全产物（单文件超 200KB 留尾部并标注）· 运行中随页面 5s 刷新</span></template>       <RunLogsPanel :logs="runLogs" :keylines="true" />
+                    </CardPanel>
         </template>
 
         <template v-else-if="activeTab === 'record'">
-          <section class="card">
-            <div class="card-head"><h3>任务信息</h3><span class="sub">任务定义快照（spec）与元数据</span></div>
-            <table class="kv-t">
+          <CardPanel title="任务信息">
+            <template #extra><span class="sub">任务定义快照（spec）与元数据</span></template>       <table class="kv-t">
               <tbody>
                 <tr><th>任务 ID</th><td class="mono">#{{ task.id }}</td></tr>
                 <tr><th>创建时间</th><td class="mono">{{ task.created_at || "—" }}</td></tr>
@@ -700,14 +678,10 @@ const disRows = computed(() => calReport.value?.disagree_rows || []);
                 <tr v-if="task.retry_of"><th>重试来源</th><td class="mono">#{{ task.retry_of }}</td></tr>
               </tbody>
             </table>
-          </section>
+                    </CardPanel>
 
-          <section class="card">
-            <div class="card-head">
-              <h3>轮次明细</h3>
-              <span class="sub">全部执行轮次 · 点击行切换到该轮（与右上「执行历史」联动）</span>
-            </div>
-            <table>
+          <CardPanel title="轮次明细">
+            <template #extra><span class="sub">全部执行轮次 · 点击行切换到该轮（与右上「执行历史」联动）</span></template>       <table>
               <thead>
                 <tr>
                   <th>#</th><th>触发</th><th>状态</th><th>开始</th><th>耗时</th>
@@ -715,7 +689,7 @@ const disRows = computed(() => calReport.value?.disagree_rows || []);
                 </tr>
               </thead>
               <tbody>
-                <tr v-if="!rounds.length"><td colspan="9" class="empty">尚无执行轮次（任务还没跑过）</td></tr>
+ <EmptyState v-if="!rounds.length" colspan="9">尚无执行轮次（任务还没跑过）</EmptyState>
                 <tr
                   v-for="(r, i) in rounds"
                   :key="i"
@@ -738,7 +712,7 @@ const disRows = computed(() => calReport.value?.disagree_rows || []);
                 </tr>
               </tbody>
             </table>
-          </section>
+                    </CardPanel>
         </template>
       </template>
     </template>

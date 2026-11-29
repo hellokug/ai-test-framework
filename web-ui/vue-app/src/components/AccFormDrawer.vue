@@ -25,6 +25,7 @@ import type {
 import DsPicker from "./DsPicker.vue";
 import DrawerShell from "./DrawerShell.vue";
 import FormSection from "./FormSection.vue";
+import FormField from "./FormField.vue";
 
 const props = defineProps<{
   mode: "new" | "edit" | "copy";
@@ -506,44 +507,32 @@ async function saveAsScript(): Promise<void> {
             <span class="chip" :class="{ on: srcTab === 'custom' }" style="cursor: pointer" @click="srcTab = 'custom'">自定义配置</span>
           </div>
           <div v-if="srcTab === 'script'" style="margin-top: 12px">
-            <div class="p-row">
-              <span class="p-label">评测脚本<i class="req">*</i></span>
-              <select v-model="form.scriptId" class="in" style="max-width: 380px" @change="syncScriptDefaults">
+            <FormField req label="评测脚本">              <select v-model="form.scriptId" class="in" style="max-width: 380px" @change="syncScriptDefaults">
                 <option value="">请选择脚本…</option>
                 <option v-for="s in scripts" :key="s.id" :value="s.id">
                   {{ s.id }} · {{ s.name }}（{{ (s.datasets || []).join("/") }}）
                 </option>
               </select>
-            </div>
-            <div class="p-row">
-              <span class="p-label">任务名称<i class="req">*</i></span>
-              <input v-model="form.name" class="in" placeholder="同域唯一（便于列表检索）" style="max-width: 380px" />
-            </div>
-            <div class="p-row">
-              <span class="p-label">目标模型</span>
-              <select v-model="form.scriptModelKey" class="in" style="max-width: 380px">
+                        </FormField>
+            <FormField req label="任务名称">              <input v-model="form.name" class="in" placeholder="同域唯一（便于列表检索）" style="max-width: 380px" />
+                        </FormField>
+            <FormField label="目标模型">              <select v-model="form.scriptModelKey" class="in" style="max-width: 380px">
                 <option value="">沿用脚本配置</option>
                 <option v-for="m in modelSources" :key="m.key" :value="m.key">{{ m.label }}</option>
                 <option value="__custom__">自定义（手填端点）</option>
               </select>
-            </div>
+                        </FormField>
             <div v-if="form.scriptModelKey === '__custom__'" class="subpane">
-              <div class="p-row">
-                <span class="p-label">模型访问 url</span>
-                <input v-model="custom.baseUrl" class="in" placeholder="如 http://10.1.2.3:8000/v1" style="max-width: 380px" />
-              </div>
-              <div class="p-row">
-                <span class="p-label">模型名称</span>
-                <input v-model="custom.modelName" class="in" placeholder="请求体 model 字段" style="max-width: 300px" />
-              </div>
+              <FormField label="模型访问 url">                <input v-model="custom.baseUrl" class="in" placeholder="如 http://10.1.2.3:8000/v1" style="max-width: 380px" />
+                            </FormField>
+              <FormField label="模型名称">                <input v-model="custom.modelName" class="in" placeholder="请求体 model 字段" style="max-width: 300px" />
+                            </FormField>
             </div>
-            <div class="p-row">
-              <span class="p-label">被测版本</span>
-              <input v-model="form.scriptVer" class="in" list="acc-vers" placeholder="覆盖脚本版本（可留空沿用）" style="max-width: 380px" />
+            <FormField label="被测版本">              <input v-model="form.scriptVer" class="in" list="acc-vers" placeholder="覆盖脚本版本（可留空沿用）" style="max-width: 380px" />
               <datalist id="acc-vers">
                 <option v-for="v in versions" :key="v" :value="v" />
               </datalist>
-            </div>
+                        </FormField>
             <div class="hint" style="font-size: 11.5px; color: var(--tx3); padding-left: 124px">
               脚本 spec 整体复用（含数据集/抽样/Judge/阈值/扩展参数）；名/模型/版本按上面覆盖
             </div>
@@ -552,29 +541,19 @@ async function saveAsScript(): Promise<void> {
 
         <template v-if="isEditState || srcTab === 'custom'">
           <FormSection num="1" title="基础配置" sub="任务标识与被测对象">
-            <div class="p-row">
-              <span class="p-label">任务名称<i class="req">*</i></span>
-              <input v-model="form.name" class="in" placeholder="同域唯一（便于列表检索）" style="max-width: 380px" />
-            </div>
-            <div class="p-row">
-              <span class="p-label">目标模型<i class="req">*</i></span>
-              <select v-model="form.modelKey" class="in" style="max-width: 380px">
+            <FormField req label="任务名称">              <input v-model="form.name" class="in" placeholder="同域唯一（便于列表检索）" style="max-width: 380px" />
+                        </FormField>
+            <FormField req label="目标模型">              <select v-model="form.modelKey" class="in" style="max-width: 380px">
                 <option v-for="m in modelSources" :key="m.key" :value="m.key">{{ m.label }}</option>
                 <option value="__custom__">自定义（手填端点）</option>
               </select>
-            </div>
+                        </FormField>
             <div v-if="form.modelKey === '__custom__'" class="subpane">
-              <div class="p-row">
-                <span class="p-label">模型访问 url</span>
-                <input v-model="custom.baseUrl" class="in" placeholder="如 http://10.1.2.3:8000/v1" style="max-width: 380px" />
-              </div>
-              <div class="p-row">
-                <span class="p-label">模型名称</span>
-                <input v-model="custom.modelName" class="in" placeholder="请求体 model 字段" style="max-width: 300px" />
-              </div>
-              <div class="p-row">
-                <span class="p-label">鉴权密钥</span>
-                <div class="keyrow">
+              <FormField label="模型访问 url">                <input v-model="custom.baseUrl" class="in" placeholder="如 http://10.1.2.3:8000/v1" style="max-width: 380px" />
+                            </FormField>
+              <FormField label="模型名称">                <input v-model="custom.modelName" class="in" placeholder="请求体 model 字段" style="max-width: 300px" />
+                            </FormField>
+              <FormField label="鉴权密钥">                <div class="keyrow">
                   <select v-model="custom.keySel" class="in">
                     <option value="">不显式指定（引擎默认）</option>
                     <option v-for="s in secrets" :key="s.name" :value="s.name">
@@ -584,46 +563,38 @@ async function saveAsScript(): Promise<void> {
                   </select>
                   <input v-if="custom.keySel === '__env__'" v-model="custom.keyEnv" class="in" placeholder="本机已有变量名" />
                 </div>
-              </div>
+                            </FormField>
             </div>
-            <div class="p-row">
-              <span class="p-label">Judge 裁判模型</span>
-              <select v-model="form.judgeKey" class="in" style="max-width: 380px">
+            <FormField label="Judge 裁判模型">              <select v-model="form.judgeKey" class="in" style="max-width: 380px">
                 <option value="">不配（规则基准零成本；judge 类基准起跑即拒）</option>
                 <option v-for="m in modelSources" :key="`j:${m.key}`" :value="m.target.profile || ''">{{ m.label }}</option>
               </select>
-            </div>
+                        </FormField>
             <div v-if="form.judgeKey" class="subpane">
-              <div class="p-row">
-                <span class="p-label">评分标准</span>
-                <div class="keyrow">
+              <FormField label="评分标准">                <div class="keyrow">
                   <select v-model="form.rubricSel" class="in" style="max-width: 320px">
                     <option value="">手写（用下方文本域）</option>
                     <option v-for="r in rubrics" :key="r.id" :value="r.id">{{ r.name }} · {{ r.fingerprint }}</option>
                   </select>
                   <button class="btn sm" type="button" @click="() => { const r = rubrics.find(x => x.id === form.rubricSel); if (r) form.rubricText = r.content; }">载入资产</button>
                 </div>
-              </div>
-              <div class="p-row">
-                <span class="p-label">rubric 文本</span>
-                <div style="flex: 1">
+                            </FormField>
+              <FormField label="rubric 文本">                <div style="flex: 1">
                   <textarea v-model="form.rubricText" class="in" rows="4" placeholder="判官用户提示词（含 {question}/{pred}/{gold} 占位符），进 tools.judge.prompt_template" />
                   <div style="margin-top: 6px">
                     <button class="btn sm" type="button" @click="saveRubricAsset">沉淀为 rubric 资产</button>
                   </div>
                 </div>
-              </div>
+                            </FormField>
             </div>
-            <div class="p-row">
-              <span class="p-label">被测版本</span>
-              <div class="keyrow">
+            <FormField label="被测版本">              <div class="keyrow">
                 <select v-model="form.version" class="in">
                   <option v-for="v in versions" :key="v" :value="v">{{ v }}</option>
                   <option v-if="!versions.length" value="">暂无版本 —— 点「＋ 新版本」创建</option>
                 </select>
                 <button class="btn sm" type="button" title="就地创建到全局版本管理" @click="createVersionInline">＋ 新版本</button>
               </div>
-            </div>
+                        </FormField>
           </FormSection>
 
           <FormSection num="2" title="数据集与抽样" sub="evalscope 基准目录 · 每子集条数">
@@ -637,9 +608,7 @@ async function saveAsScript(): Promise<void> {
                 <option v-for="b in benchmarks" :key="b.name" :value="b.name" />
               </datalist>
             </div>
-            <div class="p-row" style="margin-top: 12px">
-              <span class="p-label">每子集抽样</span>
-              <div>
+            <FormField style="margin-top: 12px" label="每子集抽样">              <div>
                 <div class="chips-edit">
                   <span
                     v-for="c in LIMIT_CHIPS"
@@ -655,30 +624,22 @@ async function saveAsScript(): Promise<void> {
                   ceval 52 科 × 5 = 260 条（limit 语义 = 每子集）；总抽样条数为预留位（evalscope 原生无总条数）
                 </div>
               </div>
-            </div>
-            <div class="p-row">
-              <span class="p-label">随机种子 seed</span>
-              <input v-model="form.seed" class="in" placeholder="抽样/乱序种子（留空随机）" style="max-width: 200px" />
-            </div>
+                        </FormField>
+            <FormField label="随机种子 seed">              <input v-model="form.seed" class="in" placeholder="抽样/乱序种子（留空随机）" style="max-width: 200px" />
+                        </FormField>
           </FormSection>
 
           <FormSection num="3" title="压力" sub="并发与墙钟上限">
-            <div class="p-row">
-              <span class="p-label">并发数</span>
-              <input v-model="form.batch" class="in" placeholder="eval_batch_size（缺省引擎默认）" style="max-width: 260px" />
-            </div>
-            <div class="p-row">
-              <span class="p-label">最大运行时间</span>
-              <input v-model="form.timeout" class="in" placeholder="timeout_s 秒（缺省 14400）" style="max-width: 260px" />
-            </div>
-            <div class="p-row">
-              <span class="p-label">断点续推</span>
-              <select v-model="form.resume" class="in" style="max-width: 260px">
+            <FormField label="并发数">              <input v-model="form.batch" class="in" placeholder="eval_batch_size（缺省引擎默认）" style="max-width: 260px" />
+                        </FormField>
+            <FormField label="最大运行时间">              <input v-model="form.timeout" class="in" placeholder="timeout_s 秒（缺省 14400）" style="max-width: 260px" />
+                        </FormField>
+            <FormField label="断点续推">              <select v-model="form.resume" class="in" style="max-width: 260px">
                 <option value="auto">auto（状态感知）</option>
                 <option value="true">true（强制续推）</option>
                 <option value="false">false（全新起跑）</option>
               </select>
-            </div>
+                        </FormField>
           </FormSection>
 
           <FormSection num="4" title="扩展参数" sub="generation_config + 高级 JSON">
@@ -698,15 +659,13 @@ async function saveAsScript(): Promise<void> {
                 </select>
               </div>
             </div>
-            <div class="p-row" style="margin-top: 6px">
-              <span class="p-label">高级 JSON</span>
-              <div style="flex: 1">
+            <FormField style="margin-top: 6px" label="高级 JSON">              <div style="flex: 1">
                 <textarea v-model="form.advJson" class="in" rows="5" spellcheck="false" placeholder='长尾透传：{"dataset_args": {"ceval": {"subset_list": ["computer_network"]}}, "generation_config": {"stop_seqs": [...]}}（dataset_args 按基准覆盖元数据；保护键会被拒）' />
                 <div class="hint" style="font-size: 11.5px; color: var(--tx3); margin-top: 5px">
                   humaneval 判分需 review_timeout ≥60（默认 4s 出假 0 分）；常用：subset_list 钉科目 / few_shot_num / review_timeout
                 </div>
               </div>
-            </div>
+                        </FormField>
           </FormSection>
 
           <FormSection num="5" title="指标阈值" sub="判定口径（不配 = 仅记录）">
@@ -734,10 +693,8 @@ async function saveAsScript(): Promise<void> {
             <span class="chip" :class="{ on: form.execMode === 'scheduled' }" style="cursor: pointer" @click="form.execMode = 'scheduled'">定时执行</span>
             <span class="chip" :class="{ on: form.execMode === 'manual' }" style="cursor: pointer" @click="form.execMode = 'manual'">仅创建</span>
           </div>
-          <div v-if="form.execMode === 'scheduled'" class="p-row" style="margin-top: 10px">
-            <span class="p-label">执行时间</span>
-            <input v-model="form.schedAt" type="datetime-local" class="in" style="max-width: 260px" />
-          </div>
+          <FormField v-if="form.execMode === 'scheduled'" style="margin-top: 10px" label="执行时间">            <input v-model="form.schedAt" type="datetime-local" class="in" style="max-width: 260px" />
+                    </FormField>
         </FormSection>
       </div>
       <div class="d-foot">

@@ -12,6 +12,8 @@ import { shortTime } from "../utils/format";
 import type { PerfArchive, PerfCompareResult } from "../types";
 import PerfArchiveDrawer from "../components/PerfArchiveDrawer.vue";
 import PageHead from "../components/PageHead.vue";
+import EmptyState from "../components/EmptyState.vue";
+import CardPanel from "../components/CardPanel.vue";
 
 const items = ref<PerfArchive[]>([]);
 const loading = ref(true);
@@ -184,7 +186,7 @@ function colLabel(a: PerfArchive): string {
         <button class="btn" :disabled="loading" @click="load">↻ 刷新</button></template>
     </PageHead>
 
-    <section class="card">
+    <CardPanel>
       <div class="toolbar">
         <span class="pginfo">版本</span>
         <span class="chip" :class="{ on: !verFilter }" style="cursor: pointer" @click="verFilter = ''">
@@ -208,9 +210,7 @@ function colLabel(a: PerfArchive): string {
           </tr>
         </thead>
         <tbody>
-          <tr v-if="!filtered.length">
-            <td colspan="10" class="empty">{{ loading ? "加载中…" : "暂无归档 —— 从任务详情页或右上「归档结果」发起" }}</td>
-          </tr>
+ <EmptyState v-if="!filtered.length" colspan="10">{{ loading ? "加载中…" : "暂无归档 —— 从任务详情页或右上「归档结果」发起" }}</EmptyState>
           <tr v-for="a in filtered" :key="a.id">
             <td><input type="checkbox" :checked="checked.includes(a.id)" @change="toggleCheck(a.id)" /></td>
             <td class="mono">{{ a.version }}</td>
@@ -229,15 +229,11 @@ function colLabel(a: PerfArchive): string {
         </tbody>
       </table>
       <div class="footnote">{{ live ? "真实后端" : "mock 演示" }} · 共 {{ filtered.length }} 条归档 · 勾选 {{ checked.length }} 条</div>
-    </section>
+        </CardPanel>
 
     <template v-if="compare">
-      <section class="card">
-        <div class="card-head">
-          <h3>对比结果</h3>
-          <span class="sub">判定相对基线归档 · 时延族越低越好，吞吐/成功率越高越好 · Δ = 该档值 − 基线值</span>
-        </div>
-        <div class="toolbar" style="margin-bottom: 10px">
+      <CardPanel title="对比结果">
+        <template #extra><span class="sub">判定相对基线归档 · 时延族越低越好，吞吐/成功率越高越好 · Δ = 该档值 − 基线值</span></template>   <div class="toolbar" style="margin-bottom: 10px">
           <span class="pginfo">基线</span>
           <span v-for="a in compare.archives" :key="a.id" class="chip"
                 :class="{ on: a.id === compare!.baseline }" style="cursor: pointer"
@@ -273,9 +269,7 @@ function colLabel(a: PerfArchive): string {
               </tr>
             </thead>
             <tbody>
-              <tr v-if="!cmpRows.length || !baseCol">
-                <td :colspan="1 + (baseCol ? 1 : 0) + cmpCols.length * 3" class="empty">该范围无指标行</td>
-              </tr>
+ <EmptyState v-if="!cmpRows.length || !baseCol" :colspan="1 + (baseCol ? 1 : 0) + cmpCols.length * 3">该范围无指标行</EmptyState>
               <tr v-for="r in cmpRows" :key="`${r.scope}|${r.key}`">
                 <td class="rowlab mono">
                   {{ r.key }}
@@ -295,14 +289,10 @@ function colLabel(a: PerfArchive): string {
           </table>
         </div>
         <div class="footnote">指标并集：某对比档缺该指标记「缺失」，基线缺该指标记「新增」· 时延族 ↓ 越低越好</div>
-      </section>
+            </CardPanel>
 
-      <section class="card">
-        <div class="card-head">
-          <h3>参数对比</h3>
-          <span class="sub">归档时人工填写的部署 / 输入参数（键并集 × 归档列）</span>
-        </div>
-        <table>
+      <CardPanel title="参数对比">
+        <template #extra><span class="sub">归档时人工填写的部署 / 输入参数（键并集 × 归档列）</span></template>   <table>
           <thead>
             <tr>
               <th style="width: 150px">参数</th>
@@ -310,14 +300,14 @@ function colLabel(a: PerfArchive): string {
             </tr>
           </thead>
           <tbody>
-            <tr v-if="!paramKeys.length"><td :colspan="compare.archives.length + 1" class="empty">参与对比的归档均无人工参数</td></tr>
+ <EmptyState v-if="!paramKeys.length" :colspan="compare.archives.length + 1">参与对比的归档均无人工参数</EmptyState>
             <tr v-for="k in paramKeys" :key="k">
               <td class="rowlab mono">{{ k }}</td>
               <td v-for="a in compare.archives" :key="a.id" class="mono">{{ a.params?.[k] ?? "—" }}</td>
             </tr>
           </tbody>
         </table>
-      </section>
+            </CardPanel>
     </template>
   </div>
   <PerfArchiveDrawer v-if="drawer" :prefill="drawer.prefill" :edit-archive="drawer.editArchive"

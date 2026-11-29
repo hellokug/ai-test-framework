@@ -14,6 +14,8 @@ import { aggregateTrends, pickTrendRunId, trendCandidates } from "../utils/accTr
 import { baseAxis, baseTooltip, getChartTheme } from "../utils/chart";
 import EChart from "../components/EChart.vue";
 import PageHead from "../components/PageHead.vue";
+import EmptyState from "../components/EmptyState.vue";
+import CardPanel from "../components/CardPanel.vue";
 
 const loading = ref(true);
 const trends = ref<Record<string, TrendDataset> | null>(null);
@@ -185,13 +187,11 @@ onMounted(async () => {
       <template #right><button class="btn" :disabled="loading" @click="loadTrends">↻ 刷新</button></template>
     </PageHead>
 
-    <section v-if="!cur" class="card">
-      <div class="empty">
-        {{ loading ? "加载中…" : (live ? "暂无可聚合的真数据 —— 任务跑成功且 spec 带版本后在此聚合" : "暂无演示数据") }}
-      </div>
-    </section>
+    <CardPanel v-if="!cur">
+      <EmptyState>{{ loading ? "加载中…" : (live ? "暂无可聚合的真数据 —— 任务跑成功且 spec 带版本后在此聚合" : "暂无演示数据") }}</EmptyState>
+        </CardPanel>
     <template v-else>
-      <section class="card">
+      <CardPanel>
         <div class="toolbar">
           <span
             class="chip"
@@ -224,24 +224,20 @@ onMounted(async () => {
             @click="toggleModel(m)"
           >{{ m }}</span>
         </div>
-      </section>
+            </CardPanel>
 
-      <section class="card">
-        <div class="card-head">
-          <h3>{{ mode === "h" ? `横向 · ${actModels[0] || "—"} × ${dsSel}` : `纵向 · ${actModels.length} 个模型 × ${dsSel}` }}</h3>
-          <span class="sub">指标 {{ cur.metric }} · ≥基线绿 / &lt;基线红 + ▼劣化标签</span>
-        </div>
-        <div style="padding: 12px 14px">
+      <CardPanel>
+        <template #title>{{ mode === "h" ? `横向 · ${actModels[0] || "—"} × ${dsSel}` : `纵向 · ${actModels.length} 个模型 × ${dsSel}` }}</template>
+        <template #extra><span class="sub">指标 {{ cur.metric }} · ≥基线绿 / &lt;基线红 + ▼劣化标签</span></template>   <div style="padding: 12px 14px">
           <EChart v-if="chartOption" :option="chartOption" height="300px" />
         </div>
-      </section>
+            </CardPanel>
 
-      <section class="card">
-        <div class="card-head"><h3>版本质量判定表</h3><span class="sub">分数 vs 基线 Δpp · 最新版本行加粗</span></div>
-        <table>
+      <CardPanel title="版本质量判定表">
+        <template #extra><span class="sub">分数 vs 基线 Δpp · 最新版本行加粗</span></template>   <table>
           <thead><tr><th>模型</th><th>版本</th><th>分数</th><th>基线</th><th>Δ</th><th>判定</th></tr></thead>
           <tbody>
-            <tr v-if="!verdictRows.length"><td colspan="6" class="empty">该数据集暂无成功评测</td></tr>
+ <EmptyState v-if="!verdictRows.length" colspan="6">该数据集暂无成功评测</EmptyState>
             <tr v-for="(r, i) in verdictRows" :key="i" :style="{ fontWeight: r.last ? 650 : 400 }">
               <td class="mono" style="font-size: 12px">{{ r.m }}</td>
               <td class="mono">{{ r.ver }}</td>
@@ -254,11 +250,10 @@ onMounted(async () => {
             </tr>
           </tbody>
         </table>
-      </section>
+            </CardPanel>
 
-      <section class="card">
-        <div class="card-head"><h3>劣化检测</h3><span class="sub">分数 &lt; 基线 → 建议阻断发布并回溯变更</span></div>
-        <div style="padding: 14px; display: flex; flex-direction: column; gap: 8px">
+      <CardPanel title="劣化检测">
+        <template #extra><span class="sub">分数 &lt; 基线 → 建议阻断发布并回溯变更</span></template>   <div style="padding: 14px; display: flex; flex-direction: column; gap: 8px">
           <template v-if="degraded.length">
             <div v-for="(r, i) in degraded" :key="i" class="verdict-card bad">
               <div class="mono" style="font-size: 12.5px; color: var(--bad)">✕ {{ r.m }} · {{ r.ver }}</div>
@@ -269,7 +264,7 @@ onMounted(async () => {
           </template>
           <div v-else class="verdict-card ok">✓ 当前筛选范围内无劣化 —— 全部版本 ≥ 基线</div>
         </div>
-      </section>
+            </CardPanel>
     </template>
   </div>
 </template>

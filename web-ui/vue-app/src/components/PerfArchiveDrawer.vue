@@ -15,6 +15,7 @@ import type { PerfArchive, Task } from "../types";
 import ComboBox from "./ComboBox.vue";
 import DrawerShell from "./DrawerShell.vue";
 import FormSection from "./FormSection.vue";
+import FormField from "./FormField.vue";
 
 const props = defineProps<{
   /** 详情页入口预填（runId + 版本），来源锁死不出现在任务下拉 */
@@ -195,27 +196,21 @@ onMounted(async () => {
   <DrawerShell :title='isEdit ? `编辑归档参数 · ${editArchive!.version}` : "归档版本结果"' size="lg" :crumb='isEdit ? "仅修订人工参数 / 备注 / 版本——测试结果快照不可改" : "快照测试结果 + 人工填写部署/输入参数 · 同 run 重复归档会被拒绝"' @close="$emit('close')">
       <div class="d-body">
         <FormSection v-if="!isEdit" num="1" title="来源 run" sub="选定轮次收口后的统计快照入档">
-          <div v-if="sourceLocked" class="p-row">
-            <span class="p-label">来源</span>
-            <span class="mono dim">{{ prefill?.task_name || editArchive?.task_name || "指定 run" }} · run #{{ String(prefill?.run_id ?? "").slice(0, 8) }}</span>
-          </div>
+          <FormField v-if="sourceLocked" label="来源">            <span class="mono dim">{{ prefill?.task_name || editArchive?.task_name || "指定 run" }} · run #{{ String(prefill?.run_id ?? "").slice(0, 8) }}</span>
+                    </FormField>
           <template v-else>
-            <div class="p-row">
-              <span class="p-label">压测任务<i class="req">*</i></span>
-              <select class="in" style="max-width: 420px" :value="sourceTaskId" @change="pickTask(($event.target as HTMLSelectElement).value)">
+            <FormField req label="压测任务">              <select class="in" style="max-width: 420px" :value="sourceTaskId" @change="pickTask(($event.target as HTMLSelectElement).value)">
                 <option value="">请选择…</option>
                 <option v-for="t in tasks" :key="t.id" :value="t.id">
                   {{ t.name || t.id.slice(0, 8) }}（{{ t.status }}{{ t.spec?.version ? ` · ${t.spec.version}` : "" }}）
                 </option>
               </select>
-            </div>
-            <div class="p-row">
-              <span class="p-label">轮次 run<i class="req">*</i></span>
-              <select v-model="selRunId" class="in mono" style="max-width: 420px">
+                        </FormField>
+            <FormField req label="轮次 run">              <select v-model="selRunId" class="in mono" style="max-width: 420px">
                 <option value="">请选择…</option>
                 <option v-for="r in rounds" :key="r.run_id" :value="r.run_id">{{ r.label }}</option>
               </select>
-            </div>
+                        </FormField>
             <div class="hint" style="font-size: 11.5px; color: var(--tx3)">
               仅列出已有产出的终态任务；同一 run 只允许归档一档
             </div>
@@ -223,24 +218,21 @@ onMounted(async () => {
         </FormSection>
 
         <FormSection :num="isEdit ? 1 : 2" title="被测版本" sub="对比按版本组织 · 全局版本注册表共享">
-          <div class="p-row">
-            <span class="p-label">版本<i class="req">*</i></span>
-            <div class="keyrow">
+          <FormField req label="版本">            <div class="keyrow">
               <select v-model="version" class="in" style="max-width: 300px">
                 <option value="">请选择…</option>
                 <option v-for="v in versions" :key="v" :value="v">{{ v }}</option>
               </select>
               <button class="btn sm" type="button" title="就地创建到全局版本管理" @click="createVersionInline">＋ 新版本</button>
             </div>
-          </div>
+                    </FormField>
         </FormSection>
 
         <FormSection :num="isEdit ? 2 : 3" title="人工参数" sub="batch_size / 部署形态等部署与输入参数 · 键可候补可手填">
-          <div v-for="(r, i) in paramRows" :key="i" class="p-row" style="gap: 8px; flex-wrap: wrap; align-items: center">
-            <ComboBox v-model="r.key" :options="KEY_OPTS" placeholder="参数名（如 batch_size）" width="180px" />
+          <FormField v-for="(r, i) in paramRows" :key="i" style="gap: 8px; flex-wrap: wrap; align-items: center">            <ComboBox v-model="r.key" :options="KEY_OPTS" placeholder="参数名（如 batch_size）" width="180px" />
             <input v-model="r.value" class="in" placeholder="值（如 8 / vLLM tp=2）" style="width: 220px" />
             <span class="op" title="删除该行" style="cursor: pointer" @click="removeRow(i)">✕</span>
-          </div>
+                    </FormField>
           <div style="margin-top: 10px">
             <button class="btn sm" type="button" @click="addRow">＋ 添加参数行</button>
           </div>

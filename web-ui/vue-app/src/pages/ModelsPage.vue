@@ -9,6 +9,9 @@ import type { CommonModel, DbModel, SecretEntry } from "../types";
 import DrawerShell from "../components/DrawerShell.vue";
 import FormSection from "../components/FormSection.vue";
 import PageHead from "../components/PageHead.vue";
+import FormField from "../components/FormField.vue";
+import CardPanel from "../components/CardPanel.vue";
+import EmptyState from "../components/EmptyState.vue";
 
 const models = ref<DbModel[]>([]);
 const commons = ref<CommonModel[]>([]);
@@ -137,13 +140,13 @@ async function delModel(m: DbModel): Promise<void> {
       <template #right><button class="btn" :disabled="loading" @click="load">↻ 刷新</button>
         <button class="btn primary" @click="needLive() && openDrawer(null)">＋ 注册模型</button></template>
     </PageHead>
-    <section class="card">
+    <CardPanel>
       <table>
         <thead>
           <tr><th>网关别名</th><th>来源</th><th>base_url</th><th>模型名</th><th>密钥环境变量</th><th style="text-align: right">操作</th></tr>
         </thead>
         <tbody>
-          <tr v-if="!models.length && !commonExtra.length"><td colspan="6" class="empty">{{ loading ? "加载中…" : "暂无注册模型 —— 「＋ 注册模型」添加网关别名" }}</td></tr>
+ <EmptyState v-if="!models.length && !commonExtra.length" colspan="6">{{ loading ? "加载中…" : "暂无注册模型 —— 「＋ 注册模型」添加网关别名" }}</EmptyState>
           <tr v-for="m in models" :key="m.id">
             <td class="nw"><b>{{ m.name }}</b></td>
             <td class="nw"><span class="tag">注册</span></td>
@@ -168,27 +171,19 @@ async function delModel(m: DbModel): Promise<void> {
         </tbody>
       </table>
       <div class="footnote">共 {{ models.length }} 个注册模型 · {{ commonExtra.length }} 个预制（common.yaml）</div>
-    </section>
+        </CardPanel>
   </div>
 
   <DrawerShell v-if="drawer" :title='drawer.edit ? `编辑模型 · ${drawer.edit.name}` : "注册模型"' crumb="openai_compatible 网关别名 · 任务抽屉「注册」来源即此处" @close="drawer = null">
       <div class="d-body">
         <FormSection>
-          <div class="p-row">
-            <span class="p-label">网关别名<i class="req">*</i></span>
-            <input v-model="form.name" class="in" placeholder="如 内网网关A（任务下拉显示名）" style="max-width: 380px" />
-          </div>
-          <div class="p-row">
-            <span class="p-label">base_url</span>
-            <input v-model="form.baseUrl" class="in mono" placeholder="如 http://10.1.2.3:8000/v1" style="max-width: 380px" />
-          </div>
-          <div class="p-row">
-            <span class="p-label">模型名</span>
-            <input v-model="form.model" class="in mono" placeholder="请求体 model 字段" style="max-width: 380px" />
-          </div>
-          <div class="p-row">
-            <span class="p-label">鉴权密钥</span>
-            <div>
+          <FormField req label="网关别名">            <input v-model="form.name" class="in" placeholder="如 内网网关A（任务下拉显示名）" style="max-width: 380px" />
+                    </FormField>
+          <FormField label="base_url">            <input v-model="form.baseUrl" class="in mono" placeholder="如 http://10.1.2.3:8000/v1" style="max-width: 380px" />
+                    </FormField>
+          <FormField label="模型名">            <input v-model="form.model" class="in mono" placeholder="请求体 model 字段" style="max-width: 380px" />
+                    </FormField>
+          <FormField label="鉴权密钥">            <div>
               <select v-model="form.keySel" class="in" style="max-width: 380px">
                 <option value="">不显式指定</option>
                 <option v-for="s in secrets" :key="s.name" :value="s.name">{{ s.name }}{{ s.mask ? ` 🔑 ${s.mask}` : "" }}</option>
@@ -198,7 +193,7 @@ async function delModel(m: DbModel): Promise<void> {
               <input v-if="form.keySel === '__env__'" v-model="form.keyEnv" class="in" placeholder="本机已有变量名" style="max-width: 380px; margin-top: 8px" />
               <input v-if="form.keySel === '__archive__'" v-model="form.keyValue" class="in" type="password" placeholder="粘贴密钥明文（服务端写密钥库后不再回显）" style="max-width: 380px; margin-top: 8px" />
             </div>
-          </div>
+                    </FormField>
         </FormSection>
       </div>
       <div class="d-foot">

@@ -8,6 +8,7 @@ import { live } from "../api/client";
 import { toast } from "../stores/toast";
 import DrawerShell from "./DrawerShell.vue";
 import FormSection from "./FormSection.vue";
+import FormField from "./FormField.vue";
 
 const emit = defineEmits<{ close: []; saved: [] }>();
 
@@ -103,39 +104,27 @@ async function generate(): Promise<void> {
   <DrawerShell title="生成场景数据集" size="lg" crumb="语料池 + 长度分桶采样 + 前缀共享（模拟 RAG KV 命中）· 同 seed 逐字节可复现 · 产物两引擎共用" @close="$emit('close')">
       <div class="d-body">
         <FormSection num="1" title="生成参数">
-          <div class="p-row">
-            <span class="p-label">场景名</span>
-            <input v-model="form.name" class="in mono stretch" placeholder="如 chat_prompts_200（缺省按语料池命名）" />
-          </div>
-          <div class="p-row">
-            <span class="p-label">语料池<i class="req">*</i></span>
-            <input v-model="form.corpus" class="in mono stretch" placeholder="目录或 .txt/.md/.jsonl 文件路径" />
-          </div>
-          <div class="p-row">
-            <span class="p-label">count<i class="req">*</i></span>
-            <input v-model="form.count" class="in stretch" placeholder="生成条数" />
-          </div>
-          <div class="p-row">
-            <span class="p-label">输入长度分桶<i class="req">*</i></span>
-            <div class="stretch">
+          <FormField label="场景名">            <input v-model="form.name" class="in mono stretch" placeholder="如 chat_prompts_200（缺省按语料池命名）" />
+                    </FormField>
+          <FormField req label="语料池">            <input v-model="form.corpus" class="in mono stretch" placeholder="目录或 .txt/.md/.jsonl 文件路径" />
+                    </FormField>
+          <FormField req label="count">            <input v-model="form.count" class="in stretch" placeholder="生成条数" />
+                    </FormField>
+          <FormField req label="输入长度分桶">            <div class="stretch">
               <input v-model="form.lengths" class="in mono stretch" placeholder="如 80, 320, 640" />
               <div class="subpane">
-                <div class="p-row">
-                  <span class="p-label">权重</span>
-                  <input v-model="form.weights" class="in mono stretch" placeholder="与分桶同长，如 0.3, 0.45, 0.25（缺省均分）" />
-                </div>
+                <FormField label="权重">                  <input v-model="form.weights" class="in mono stretch" placeholder="与分桶同长，如 0.3, 0.45, 0.25（缺省均分）" />
+                                </FormField>
               </div>
             </div>
-          </div>
-          <div class="p-row">
-            <span class="p-label">高级参数</span>
-            <div class="gen-grid stretch">
+                    </FormField>
+          <FormField label="高级参数">            <div class="gen-grid stretch">
               <div class="ns-field"><label>前缀共享率</label><input v-model="form.sharing" class="in" placeholder="0~1" /></div>
               <div class="ns-field"><label>prefix_groups</label><input v-model="form.groups" class="in" /></div>
               <div class="ns-field"><label>输出定长</label><input v-model="form.output" class="in" placeholder="output_tokens" /></div>
               <div class="ns-field"><label>seed</label><input v-model="form.seed" class="in" placeholder="可复现" /></div>
             </div>
-          </div>
+                    </FormField>
           <div class="hint" style="font-size: 11.5px; color: var(--tx3); margin-top: 8px">
             前缀共享 0 = 零命中（synthetic 语义）· 1 = 同前缀全命中（RAG/Agent 场景）；输出定长走 vLLM min_tokens+ignore_eos，一般端点退化为区间
           </div>

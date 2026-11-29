@@ -6,6 +6,7 @@
  * 直接写在卡内脚注（给不熟悉子集概念的人看）。 */
 import { computed } from "vue";
 import type { SubsetStat } from "../types";
+import CardPanel from "./CardPanel.vue";
 
 const props = defineProps<{ subsets: Record<string, SubsetStat[]> | undefined }>();
 
@@ -23,11 +24,8 @@ const multiMetric = computed(() => new Set(rows.value.map((r) => r.metric)).size
 </script>
 
 <template>
-  <section class="card">
-    <div class="card-head">
-      <h3>子集结果统计</h3>
-      <span class="sub">多子集基准按能力/题型拆分的分组得分 · 数据源 run.details.subsets</span>
-    </div>
+  <CardPanel title="子集结果统计">
+    <template #extra><span class="sub">多子集基准按能力/题型拆分的分组得分 · 数据源 run.details.subsets</span></template>
     <table>
       <thead>
         <tr><th>子集</th><th v-if="multiMetric">指标</th><th>样本数</th><th>得分</th></tr>
@@ -56,7 +54,7 @@ const multiMetric = computed(() => new Set(rows.value.map((r) => r.metric)).size
       独立样本组，而是基准自身把相关子集加权合成的综合分（如 bfcl_v4 的
       agentic / overall），用于对照官方榜单口径。
     </div>
-  </section>
+    </CardPanel>
 </template>
 
 <style scoped>

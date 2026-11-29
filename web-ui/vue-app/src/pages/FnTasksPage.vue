@@ -22,6 +22,7 @@ import TaskTable from "../components/TaskTable.vue";
 import PaginationBar from "../components/PaginationBar.vue";
 import TaskFormDrawer from "../components/TaskFormDrawer.vue";
 import PageHead from "../components/PageHead.vue";
+import CardPanel from "../components/CardPanel.vue";
 
 const router = useRouter();
 
@@ -234,7 +235,7 @@ function openDetail(t: Task): void {
         <button class="btn primary" @click="drawer = { mode: 'new', task: null }">＋ 新建任务</button></template>
     </PageHead>
     <StatStrip v-if="stats" :stats="stats" />
-    <section class="card">
+    <CardPanel>
       <TasksFilterBar
         v-model:status="status"
         v-model:owner="owner"
@@ -248,7 +249,7 @@ function openDetail(t: Task): void {
       </TasksFilterBar>
       <TaskTable :tasks="pageItems" @open="openDetail" @action="onAction" />
       <PaginationBar v-model:page="pageNum" v-model:page-size="pageSize" :total="filtered.length" />
-    </section>
+        </CardPanel>
   </div>
   <TaskFormDrawer
     v-if="drawer"

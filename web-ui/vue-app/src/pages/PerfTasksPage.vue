@@ -21,6 +21,7 @@ import PerfTaskTable from "../components/PerfTaskTable.vue";
 import PaginationBar from "../components/PaginationBar.vue";
 import PerfFormDrawer from "../components/PerfFormDrawer.vue";
 import PageHead from "../components/PageHead.vue";
+import CardPanel from "../components/CardPanel.vue";
 
 const router = useRouter();
 const tasks = ref<Task[]>([]);
@@ -165,7 +166,7 @@ function openDetail(t: Task): void {
       <template #right><button class="btn" :disabled="loading" @click="load">↻ 刷新</button>
         <button class="btn primary" @click="drawer = { mode: 'new', task: null }">＋ 新建压测</button></template>
     </PageHead>
-    <section class="card">
+    <CardPanel>
       <TasksFilterBar
         v-model:status="status"
         v-model:owner="owner"
@@ -180,7 +181,7 @@ function openDetail(t: Task): void {
       <PerfTaskTable :tasks="pageItems" @open="openDetail" @action="onAction" />
       <PaginationBar v-model:page="pageNum" v-model:page-size="pageSize" :total="filtered.length" />
       <div class="footnote">停止双档：立即=排空收口计入统计 / 强停=在途取消不计入</div>
-    </section>
+        </CardPanel>
   </div>
   <PerfFormDrawer v-if="drawer" :mode="drawer.mode" :task="drawer.task" @close="drawer = null" @saved="load" />
 </template>

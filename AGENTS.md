@@ -206,7 +206,15 @@ tests/integration/test_accuracy_assets_api.py -q`；功能资产层 →
   手写 scrim、phead、form-sec 样板**（2026-11-29 已全量迁移 53 文件：壳 18、分区 34、
   页头 36），改观感只改模板组件，观感 CSS 仍单源 base.css；挂载测试
   `components/__tests__/StyleTemplates.mount.test.ts`；模板观感验收看画廊页
-  `#/style/templates`（StyleGalleryPage，不进导航）。筛选栏 `components/TasksFilterBar.vue`（常用下拉左置 + FilterSearchBox
+  `#/style/templates`（StyleGalleryPage，不进导航）。**样式模板轮二（owner 2026-11-29
+  确认，能提尽提）**：表单行一律 `FormField.vue`（p-row+p-label；label/req/q props、
+  #label 富标签、控件走默认插槽；attrs 单根透传）；卡片一律 `CardPanel.vue`
+  （section.card+card-head；title + #extra，无 title/extra=无头卡）；空态一律
+  `EmptyState.vue`（colspan=表格空行 tr>td.empty，缺省 div.empty）；列表表壳一律
+  `DataTable.vue`（tbl-wrap/fixcols/thead 列模型/空行/可点行/acts .acts-txt 包裹；
+  单元格 #[key] 动态插槽 + tdClass 加 td 类 + @open；泛型 T 继承 {id}；分页留页面层）。
+  2026-11-29 已全量迁移（FormField 137、CardPanel 67、EmptyState 37、DataTable 3 表）
+  并补挂载测试与画廊；**新建这些结构禁止手写裸样板**。筛选栏 `components/TasksFilterBar.vue`（常用下拉左置 + FilterSearchBox
   搜索框：owner/ver defineModel 经 vals computed 包装，空串=未启用，页面 filtered
   里做 contains 匹配；右上 slot 放
   `ColSettings.vue` ⚙ 列设置——弹层必须 Teleport to body + fixed：.card 入场动画
@@ -334,8 +342,16 @@ tests/integration/test_accuracy_assets_api.py -q`；功能资产层 →
 - 截长行别用 `cut -c`：它按字节切，切碎多字节中文后整段输出被按 GBK 解码成乱码；
   用 `rg --max-columns 200 --max-columns-preview`（2026-11-10）。
 - 补丁内容含反引号 / `${}` / 多行中文时不要走 bash heredoc（会截断），先
-  Write 成临时脚本文件再执行，用完即删；批量改文件用「精确匹配替换 + assert」，
-  禁止按 index 切片拼接（会切碎相邻代码块，2026-11-08 曾切碎 accuracy2.html）。
+Write 成临时脚本文件再执行，用完即删；批量改文件用「精确匹配替换 + assert」，
+禁止按 index 切片拼接（会切碎相邻代码块，2026-11-08 曾切碎 accuracy2.html）。
+**正则迁移脚本纪律（2026-11-29 轮二迁移连踩后固化）**：①原标签属性全量搬运——
+class 之外的 v-if / v-else-if / v-else / style 逐一点名识别再搬，漏一条=语义事故
+（本轮 v-else-if 丢 5 处、style 丢 3 处、h3 属性丢空格 3 处）；②import 插入先查重
+（同一脚本多轮跑会重复插入）；③替换 span 只吃配对标签自身，不吃邻接字符（吞邻接
+`<` 出过 `</template>table>`）；④锚点正则要覆盖属性串末尾与单行形态（`(?=[ >]|$)`、
+换行可选），漏配会静默半迁移（本轮 44 处 card-head 因此躺了三轮）；⑤迁移后 diff 按
+缺陷类专项扫描——吞字符 `[^<A-Za-z]`、v-else 配对链、重复 import、TS6133 未使用
+变量（=模板缺损的强信号），别抽样看。
 - Edit 的 old_string/new_string 涉及既有缩进块（try/with 内层语句）时，必须从
   本轮 Read 输出原样复制缩进，不要凭记忆重打——缩进差异会被归一化匹配到错误
   位置，替换文本带着错误缩进入文件即语法损坏（2026-11-13 为此返工 2 轮）。

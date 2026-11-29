@@ -13,6 +13,8 @@ import { toast } from "../stores/toast";
 import type { Scenario } from "../types";
 import ScenarioFormDrawer from "../components/ScenarioFormDrawer.vue";
 import PageHead from "../components/PageHead.vue";
+import CardPanel from "../components/CardPanel.vue";
+import EmptyState from "../components/EmptyState.vue";
 
 const router = useRouter();
 const scenarios = ref<Scenario[]>([]);
@@ -105,11 +107,9 @@ async function delScenario(s: Scenario): Promise<void> {
       <template #right><button class="btn" :disabled="loading" @click="load">↻ 刷新</button>
         <button class="btn primary" @click="showNew = true">＋ 新建评估场景</button></template>
     </PageHead>
-    <section class="card">
+    <CardPanel>
       <div class="scene-grid">
-        <div v-if="!scenarios.length" class="empty" style="grid-column: 1 / -1">
-          {{ loading ? "加载中…" : "后端暂无场景 —— 点右上「＋ 新建评估场景」创建" }}
-        </div>
+        <EmptyState v-if="!scenarios.length" style="grid-column: 1 / -1">{{ loading ? "加载中…" : "后端暂无场景 —— 点右上「＋ 新建评估场景」创建" }}</EmptyState>
         <div v-for="s in scenarios" :key="s.id" class="scene-card">
           <b>{{ s.display_name }}</b>
           <div class="rid mono">{{ s.id }}</div>
@@ -125,7 +125,7 @@ async function delScenario(s: Scenario): Promise<void> {
         </div>
       </div>
       <div class="footnote">共 {{ scenarios.length }} 个场景（domain=accuracy）</div>
-    </section>
+        </CardPanel>
   </div>
   <ScenarioFormDrawer
     v-if="showNew"

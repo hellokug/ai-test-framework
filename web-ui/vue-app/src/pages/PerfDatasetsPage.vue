@@ -12,6 +12,8 @@ import { shortTime } from "../utils/format";
 import PerfGenDrawer from "../components/PerfGenDrawer.vue";
 import PerfFormDrawer from "../components/PerfFormDrawer.vue";
 import PageHead from "../components/PageHead.vue";
+import CardPanel from "../components/CardPanel.vue";
+import EmptyState from "../components/EmptyState.vue";
 
 const items = ref<PerfDataset[]>([]);
 const loading = ref(true);
@@ -58,11 +60,11 @@ function statsText(d: PerfDataset): string {
         <button class="btn" @click="live ? (taskDrawer = {}) : toast('该操作需 live 模式（后端启动后）可用', true)">＋ 新建压测</button>
         <button class="btn primary" @click="live ? (genOpen = true) : toast('该操作需 live 模式（后端启动后）可用', true)">生成场景数据集</button></template>
     </PageHead>
-    <section class="card">
+    <CardPanel>
       <table>
         <thead><tr><th>场景</th><th>来源</th><th>版本</th><th>stats</th><th>产物</th><th>生成时间</th><th style="text-align: right">操作</th></tr></thead>
         <tbody>
-          <tr v-if="!items.length"><td colspan="7" class="empty">{{ loading ? "加载中…" : "还没有生成物 —— 点右上角「生成场景数据集」" }}</td></tr>
+ <EmptyState v-if="!items.length" colspan="7">{{ loading ? "加载中…" : "还没有生成物 —— 点右上角「生成场景数据集」" }}</EmptyState>
           <tr v-for="d in items" :key="d.file">
             <td><b class="mono">{{ sceneName(d.file) }}</b></td>
             <td><span class="tag">generated</span></td>
@@ -75,7 +77,7 @@ function statsText(d: PerfDataset): string {
         </tbody>
       </table>
       <div class="footnote">共 {{ items.length }} 个生成物（domain=perf · datasets）</div>
-    </section>
+        </CardPanel>
   </div>
   <PerfGenDrawer v-if="genOpen" @close="genOpen = false" @saved="load" />
   <PerfFormDrawer v-if="taskDrawer" mode="new" :task="null" @close="taskDrawer = null" />

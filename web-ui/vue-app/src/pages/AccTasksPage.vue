@@ -22,6 +22,7 @@ import PaginationBar from "../components/PaginationBar.vue";
 import AccFormDrawer from "../components/AccFormDrawer.vue";
 import AccCalDrawer from "../components/AccCalDrawer.vue";
 import PageHead from "../components/PageHead.vue";
+import CardPanel from "../components/CardPanel.vue";
 
 const router = useRouter();
 
@@ -244,7 +245,7 @@ function openDetail(t: Task): void {
         <div class="foot"><span>沉淀的 suite 配置</span></div>
       </div>
     </section>
-    <section class="card">
+    <CardPanel>
       <TasksFilterBar
         v-model:status="status"
         v-model:owner="owner"
@@ -259,7 +260,7 @@ function openDetail(t: Task): void {
       <AccTaskTable :tasks="pageItems" @open="openDetail" @action="onAction" />
       <PaginationBar v-model:page="pageNum" v-model:page-size="pageSize" :total="filtered.length" />
       <div class="footnote">状态口径 {{ STATUS_LABEL.succeeded }}</div>
-    </section>
+        </CardPanel>
   </div>
   <AccFormDrawer
     v-if="drawer"

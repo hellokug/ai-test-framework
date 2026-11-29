@@ -9,6 +9,8 @@ import type { RequestTracePage, RequestTraceRow } from "../types";
 import PaginationBar from "./PaginationBar.vue";
 import FilterSearchBox from "./FilterSearchBox.vue";
 import type { FilterField } from "../utils/search";
+import EmptyState from "./EmptyState.vue";
+import CardPanel from "./CardPanel.vue";
 
 const props = defineProps<{ runId: number | string | null; live: boolean }>();
 
@@ -81,13 +83,10 @@ onMounted(() => void fetchTrace());
 </script>
 
 <template>
-  <section class="card">
-    <div class="card-head">
-      <h3>请求留痕</h3>
-      <span class="sub">每请求一行 · message 内容已打码 ***（结构保留）· resp_id 可去服务端日志对定位</span>
-    </div>
-    <div v-if="!live" class="empty">mock 演示数据无请求留痕（需真实运行产出）</div>
-    <template v-else>
+  <CardPanel title="请求留痕">
+    <template #extra><span class="sub">每请求一行 · message 内容已打码 ***（结构保留）· resp_id 可去服务端日志对定位</span></template>
+    <EmptyState v-if="!live">mock 演示数据无请求留痕（需真实运行产出）</EmptyState>
+    <template v-if="live">
       <div class="trace-bar">
         <select v-model="level" @change="applyFilters">
           <option value="">全部档位</option>
@@ -105,11 +104,9 @@ onMounted(() => void fetchTrace());
         />
         <button class="qbtn" @click="applyFilters">查询</button>
       </div>
-      <div v-if="loading" class="empty">加载中…</div>
-      <div v-else-if="error" class="empty">加载失败：{{ error }}</div>
-      <div v-else-if="!data || !data.available" class="empty">
-        {{ data?.reason || "该轮无请求留痕产物" }}
-      </div>
+      <EmptyState v-if="loading">加载中…</EmptyState>
+      <EmptyState v-else-if="error">加载失败：{{ error }}</EmptyState>
+      <EmptyState v-else-if="!data || !data.available">{{ data?.reason || "该轮无请求留痕产物" }}</EmptyState>
       <template v-else>
         <div class="tbl-wrap">
           <table>
@@ -121,9 +118,7 @@ onMounted(() => void fetchTrace());
               </tr>
             </thead>
             <tbody>
-              <tr v-if="!data.items.length">
-                <td colspan="8" class="empty">无匹配请求（放宽筛选条件试试）</td>
-              </tr>
+ <EmptyState v-if="!data.items.length" colspan="8">无匹配请求（放宽筛选条件试试）</EmptyState>
               <template v-for="row in data.items" :key="row.request_id">
                 <tr
                   class="req-row"
@@ -158,7 +153,7 @@ onMounted(() => void fetchTrace());
         <PaginationBar :total="data.total" v-model:page="page" :page-size="PAGE_SIZE" unit="条" />
       </template>
     </template>
-  </section>
+    </CardPanel>
 </template>
 
 <style scoped>

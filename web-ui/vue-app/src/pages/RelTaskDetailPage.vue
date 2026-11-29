@@ -3,6 +3,7 @@
  * RTO 统计 + 事件时间线 + 探针摘要 + 配置快照。 */
 import { useRoute, useRouter } from "vue-router";
 import PageHead from "../components/PageHead.vue";
+import CardPanel from "../components/CardPanel.vue";
 
 const route = useRoute();
 const router = useRouter();
@@ -30,25 +31,22 @@ const events = [
       <div class="stat s-run"><div class="lab">持续</div><div class="val num">2m</div><div class="foot"><span>含 post_window 补测</span></div></div>
     </section>
     <div class="grid2" style="align-items: start">
-      <section class="card" style="margin-bottom: 0">
-        <div class="card-head"><h3>事件时间线</h3><span class="sub">注入/生效/恢复时间戳（run details.chaos_events）</span></div>
-        <div class="timeline">
+      <CardPanel style="margin-bottom: 0" title="事件时间线">
+        <template #extra><span class="sub">注入/生效/恢复时间戳（run details.chaos_events）</span></template>   <div class="timeline">
           <div v-for="(e, i) in events" :key="i" class="tl-item">
             <span class="tl-dot" :class="e.cls || undefined"></span>
             <span class="tl-when">{{ e.when }}</span>
             <span style="flex: 1">{{ e.text }}</span>
           </div>
         </div>
-      </section>
-      <section class="card" style="margin-bottom: 0">
-        <div class="card-head"><h3>配置快照</h3></div>
-        <div class="kv" style="padding: 12px 16px">
+            </CardPanel>
+      <CardPanel style="margin-bottom: 0" title="配置快照">   <div class="kv" style="padding: 12px 16px">
           <span class="k">实验对象</span><span class="v mono">node-gpu-01 / vllm-server</span>
           <span class="k">注入武器</span><span class="v mono">toxiproxy latency +200ms</span>
           <span class="k">探针</span><span class="v mono">POST /v1/chat/completions · 5s</span>
           <span class="k">背景流量</span><span class="v mono">2 req/s</span>
         </div>
-      </section>
+            </CardPanel>
     </div>
   </div>
 </template>

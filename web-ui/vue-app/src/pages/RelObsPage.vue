@@ -6,6 +6,8 @@ import { ref } from "vue";
 import { toast } from "../stores/toast";
 import PageHead from "../components/PageHead.vue";
 import FormSection from "../components/FormSection.vue";
+import CardPanel from "../components/CardPanel.vue";
+import FormField from "../components/FormField.vue";
 
 const form = ref({
   target: "node-gpu-01 / vllm-server",
@@ -33,42 +35,31 @@ function launch(): void {
   <div class="wrap">
     <PageHead title="故障观测" crumb="mock 演示页（对齐 v1 静态稿口径）· 注入 → 探针打点 → RTO 判定 · /chaos/* 真接线为后续任务" />
     <div class="grid2" style="align-items: start">
-      <section class="card" style="margin-bottom: 0">
+      <CardPanel style="margin-bottom: 0">
         <FormSection style="margin-bottom: 0" :num="1" title="实验对象">
-          <div class="p-row">
-            <span class="p-label">目标</span>
-            <input v-model="form.target" class="in mono" style="max-width: 340px" />
-          </div>
+          <FormField label="目标">            <input v-model="form.target" class="in mono" style="max-width: 340px" />
+                    </FormField>
           <div class="sec-head" style="margin-top: 14px"><span class="sec-num">2</span><b>注入武器</b></div>
-          <div class="p-row">
-            <span class="p-label">故障</span>
-            <input v-model="form.weapon" class="in mono" style="max-width: 340px" />
-          </div>
+          <FormField label="故障">            <input v-model="form.weapon" class="in mono" style="max-width: 340px" />
+                    </FormField>
           <div class="sec-head" style="margin-top: 14px"><span class="sec-num">3</span><b>探针与背景流量</b></div>
-          <div class="p-row">
-            <span class="p-label">探针</span>
-            <input v-model="form.probe" class="in mono" style="max-width: 340px" />
-          </div>
-          <div class="p-row">
-            <span class="p-label">背景流量</span>
-            <input v-model="form.traffic" class="in" style="max-width: 340px" />
-          </div>
-          <div class="p-row">
-            <span class="p-label">观测窗口</span>
-            <div class="keyrow">
+          <FormField label="探针">            <input v-model="form.probe" class="in mono" style="max-width: 340px" />
+                    </FormField>
+          <FormField label="背景流量">            <input v-model="form.traffic" class="in" style="max-width: 340px" />
+                    </FormField>
+          <FormField label="观测窗口">            <div class="keyrow">
               <input v-model="form.duration" class="in" style="width: 110px" />
               <span class="faint">秒（≤600）</span>
             </div>
-          </div>
+                    </FormField>
           <div style="margin-top: 14px; display: flex; gap: 10px">
             <button class="btn primary" @click="launch">发起观测</button>
             <button class="btn" @click="toast('保存为场景（mock：本地清单）')">保存为场景</button>
           </div>
         </FormSection>
-      </section>
-      <section class="card" style="margin-bottom: 0">
-        <div class="card-head"><h3>观测结果</h3><span class="sub">{{ launched ? "实验完成（演示数据）" : "未发起" }}</span></div>
-        <div class="mini-stats" style="grid-template-columns: repeat(3, 1fr)">
+            </CardPanel>
+      <CardPanel style="margin-bottom: 0" title="观测结果">
+        <template #extra><span class="sub">{{ launched ? "实验完成（演示数据）" : "未发起" }}</span></template>   <div class="mini-stats" style="grid-template-columns: repeat(3, 1fr)">
           <div class="mstat ac"><b>31s</b><span>RTO（last_fail → 恢复首个 pass）</span></div>
           <div class="mstat bad"><b>7 / 24</b><span>失败探针 / 总探针</span></div>
           <div class="mstat ok"><b>71%</b><span>成功率（观测窗口）</span></div>
@@ -80,7 +71,7 @@ function launch(): void {
             <span style="flex: 1">{{ e.text }}</span>
           </div>
         </div>
-      </section>
+            </CardPanel>
     </div>
   </div>
 </template>

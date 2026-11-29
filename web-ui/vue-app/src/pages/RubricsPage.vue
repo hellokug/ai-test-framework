@@ -11,6 +11,9 @@ import { shortTime } from "../utils/format";
 import DrawerShell from "../components/DrawerShell.vue";
 import FormSection from "../components/FormSection.vue";
 import PageHead from "../components/PageHead.vue";
+import FormField from "../components/FormField.vue";
+import CardPanel from "../components/CardPanel.vue";
+import EmptyState from "../components/EmptyState.vue";
 
 const rubrics = ref<Rubric[]>([]);
 const loading = ref(true);
@@ -96,13 +99,13 @@ async function del(r: Rubric): Promise<void> {
       <template #right><button class="btn" :disabled="loading" @click="load">↻ 刷新</button>
         <button class="btn primary" @click="needLive() && openDrawer(null)">＋ 新建评分标准</button></template>
     </PageHead>
-    <section class="card">
+    <CardPanel>
       <table>
         <thead>
           <tr><th>名称</th><th>打分语义</th><th>指纹</th><th>更新时间</th><th>内容预览</th><th style="text-align: right">操作</th></tr>
         </thead>
         <tbody>
-          <tr v-if="!rubrics.length"><td colspan="6" class="empty">{{ loading ? "加载中…" : "暂无评分标准 —— 新建评测抽屉「沉淀为 rubric 资产」或此处直接创建" }}</td></tr>
+ <EmptyState v-if="!rubrics.length" colspan="6">{{ loading ? "加载中…" : "暂无评分标准 —— 新建评测抽屉「沉淀为 rubric 资产」或此处直接创建" }}</EmptyState>
           <tr v-for="r in rubrics" :key="r.id">
             <td><b>{{ r.name }}</b><div class="tname"><span class="sub mono">{{ r.id }}</span></div></td>
             <td><span class="tag">{{ r.score_type || "—" }}</span></td>
@@ -119,24 +122,18 @@ async function del(r: Rubric): Promise<void> {
         </tbody>
       </table>
       <div class="footnote">共 {{ rubrics.length }} 条 · 占位符约定 {question}/{pred}/{gold}</div>
-    </section>
+        </CardPanel>
   </div>
 
   <DrawerShell v-if="drawer" :title='drawer.edit ? `编辑 · ${drawer.edit.name}` : "新建评分标准"' crumb="判官用户提示词 · 含 {question}/{pred}/{gold} 占位符" @close="drawer = null">
       <div class="d-body">
         <FormSection>
-          <div class="p-row">
-            <span class="p-label">名称<i class="req">*</i></span>
-            <input v-model="form.name" class="in" placeholder="唯一，如「严格二分制-客服域」" style="max-width: 380px" />
-          </div>
-          <div class="p-row">
-            <span class="p-label">打分语义</span>
-            <input v-model="form.scoreType" class="in" placeholder="binary / graded-5…（仅展示用）" style="max-width: 380px" />
-          </div>
-          <div class="p-row">
-            <span class="p-label">评分标准<i class="req">*</i></span>
-            <textarea v-model="form.content" class="in" rows="12" spellcheck="false" placeholder="你是判官。对照标准答案对预测逐条评分：&#10;{question}&#10;预测：{pred}&#10;标准：{gold}&#10;只输出 0 或 1。" />
-          </div>
+          <FormField req label="名称">            <input v-model="form.name" class="in" placeholder="唯一，如「严格二分制-客服域」" style="max-width: 380px" />
+                    </FormField>
+          <FormField label="打分语义">            <input v-model="form.scoreType" class="in" placeholder="binary / graded-5…（仅展示用）" style="max-width: 380px" />
+                    </FormField>
+          <FormField req label="评分标准">            <textarea v-model="form.content" class="in" rows="12" spellcheck="false" placeholder="你是判官。对照标准答案对预测逐条评分：&#10;{question}&#10;预测：{pred}&#10;标准：{gold}&#10;只输出 0 或 1。" />
+                    </FormField>
         </FormSection>
       </div>
       <div class="d-foot">

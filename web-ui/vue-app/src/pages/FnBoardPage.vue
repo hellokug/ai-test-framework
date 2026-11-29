@@ -14,6 +14,8 @@ import type { QualityBoard, VersionResult } from "../types";
 import EChart from "../components/EChart.vue";
 import ScoreBar from "../components/ScoreBar.vue";
 import PageHead from "../components/PageHead.vue";
+import CardPanel from "../components/CardPanel.vue";
+import EmptyState from "../components/EmptyState.vue";
 
 const route = useRoute();
 
@@ -206,11 +208,11 @@ function pd(v: number | null | undefined): string {
         <button class="btn" @click="$router.push('/functional/vresults')">版本结果库 →</button></template>
     </PageHead>
 
-    <section v-if="!models.length || !versions.length" class="card">
-      <div class="empty">后端暂无归档 —— 功能任务 spec 带 version 执行后自动归档</div>
-    </section>
+    <CardPanel v-if="!models.length || !versions.length">
+      <EmptyState>后端暂无归档 —— 功能任务 spec 带 version 执行后自动归档</EmptyState>
+        </CardPanel>
     <template v-else>
-      <section class="card">
+      <CardPanel>
         <div class="toolbar">
           <span class="pginfo">模型</span>
           <span
@@ -233,7 +235,7 @@ function pd(v: number | null | undefined): string {
             </select>
           </span>
         </div>
-      </section>
+            </CardPanel>
 
       <section v-if="board" class="stats">
         <div class="stat s-ok">
@@ -258,9 +260,8 @@ function pd(v: number | null | undefined): string {
         </div>
       </section>
 
-      <section v-if="board" class="card">
-        <div class="card-head"><h3>维度 × 版本矩阵</h3><span class="sub">{{ baseline }}（基线）→ {{ target }}（目标）</span></div>
-        <table>
+      <CardPanel v-if="board" title="维度 × 版本矩阵">
+        <template #extra><span class="sub">{{ baseline }}（基线）→ {{ target }}（目标）</span></template>   <table>
           <thead>
             <tr><th>评估维度（场景）</th><th>{{ baseline }}（基线）</th><th>{{ target }}</th><th>较基线 Δ</th><th>判定</th></tr>
           </thead>
@@ -278,11 +279,10 @@ function pd(v: number | null | undefined): string {
             </tr>
           </tbody>
         </table>
-      </section>
+            </CardPanel>
 
-      <section v-if="board" class="card">
-        <div class="card-head"><h3>劣化检测汇报</h3><span class="sub">劣化维度建议阻断发布并回溯变更</span></div>
-        <div style="padding: 14px; display: flex; flex-direction: column; gap: 8px">
+      <CardPanel v-if="board" title="劣化检测汇报">
+        <template #extra><span class="sub">劣化维度建议阻断发布并回溯变更</span></template>   <div style="padding: 14px; display: flex; flex-direction: column; gap: 8px">
           <template v-if="degraded.length">
             <div v-for="d in degraded" :key="d.scenario" class="verdict-card bad">
               <div class="mono" style="font-size: 12.5px; color: var(--bad)">
@@ -300,15 +300,15 @@ function pd(v: number | null | undefined): string {
             · 新增 {{ board.kpi.added ?? 0 }} · 缺失 {{ board.kpi.missing ?? 0 }}
           </div>
         </div>
-      </section>
+            </CardPanel>
 
-      <section class="card" style="margin-bottom: 0">
+      <CardPanel style="margin-bottom: 0">
         <div class="board-charts">
           <div class="chart-card full"><h4>维度趋势（各维度跨版本）</h4><EChart :option="trendOption" height="240px" /></div>
           <div class="chart-card"><h4>多版本雷达（维度覆盖）</h4><EChart :option="radarOption" height="260px" /></div>
           <div class="chart-card"><h4>各版本总体通过率</h4><EChart :option="barOption" height="260px" /></div>
         </div>
-      </section>
+            </CardPanel>
     </template>
   </div>
 </template>

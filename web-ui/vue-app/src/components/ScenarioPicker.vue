@@ -12,6 +12,7 @@ import FilterSearchBox from "./FilterSearchBox.vue";
 import { hit } from "../utils/search";
 import type { FilterField } from "../utils/search";
 import { isEmptyShell } from "../utils/scenarios";
+import EmptyState from "./EmptyState.vue";
 
 export interface PickerSelection {
   scenes: string[];
@@ -251,7 +252,7 @@ watch(
           <span class="ds-meta">{{ x[1] || "" }}</span>
         </div>
       </template>
-      <div v-if="!visibleScenes.length" class="empty">无匹配场景 / 用例</div>
+      <EmptyState v-if="!visibleScenes.length">无匹配场景 / 用例</EmptyState>
     </div>
     <div class="pginfo pickfoot">
       全选场景 <b>{{ fullCount }}</b> · 散选用例 <b>{{ partCount }}</b> 条 · 合计 <b>{{ sel.size }}</b> 例

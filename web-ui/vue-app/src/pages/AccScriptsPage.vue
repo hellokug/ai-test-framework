@@ -15,6 +15,9 @@ import AccFormDrawer from "../components/AccFormDrawer.vue";
 import DrawerShell from "../components/DrawerShell.vue";
 import FormSection from "../components/FormSection.vue";
 import PageHead from "../components/PageHead.vue";
+import EmptyState from "../components/EmptyState.vue";
+import FormField from "../components/FormField.vue";
+import CardPanel from "../components/CardPanel.vue";
 
 const route = useRoute();
 const scripts = ref<AccScriptMeta[]>([]);
@@ -128,7 +131,7 @@ async function saveScript(): Promise<void> {
       <template #right><button class="btn" :disabled="loading" @click="load">↻ 刷新</button>
         <button class="btn primary" @click="needLive() && (saveOpen = true)">＋ 保存脚本</button></template>
     </PageHead>
-    <section class="card">
+    <CardPanel>
       <div class="toolbar">
         <select v-model="fScen" class="in" style="width: auto; min-width: 170px">
           <option value="">全部场景</option>
@@ -142,9 +145,7 @@ async function saveScript(): Promise<void> {
           <tr><th>脚本</th><th>场景</th><th>数据集</th><th>条数</th><th>最近更新</th><th style="text-align: right">操作</th></tr>
         </thead>
         <tbody>
-          <tr v-if="!filtered.length">
-            <td colspan="6" class="empty">{{ loading ? "加载中…" : "暂无脚本 —— 新建评测六卡「保存为脚本」或右上「＋ 保存脚本」沉淀" }}</td>
-          </tr>
+ <EmptyState v-if="!filtered.length" colspan="6">{{ loading ? "加载中…" : "暂无脚本 —— 新建评测六卡「保存为脚本」或右上「＋ 保存脚本」沉淀" }}</EmptyState>
           <tr v-for="s in filtered" :key="s.id">
             <td>
               <div class="tname"><b>{{ s.name || s.id }}</b><span class="sub">{{ s.id }}</span></div>
@@ -164,7 +165,7 @@ async function saveScript(): Promise<void> {
         </tbody>
       </table>
       <div class="footnote">共 {{ filtered.length }} 个脚本（domain=accuracy）</div>
-    </section>
+        </CardPanel>
   </div>
 
   <AccFormDrawer v-if="runDrawer" mode="new" :task="null" :preset-script-id="runDrawer" @close="runDrawer = null" />
@@ -190,25 +191,17 @@ async function saveScript(): Promise<void> {
   <DrawerShell v-if="saveOpen" title="保存脚本" crumb="suite 配置沉淀为资产 · 场景必选 · spec 经 resolve_suite 真实校验" @close="saveOpen = false">
       <div class="d-body">
         <FormSection>
-          <div class="p-row">
-            <span class="p-label">归属场景<i class="req">*</i></span>
-            <select v-model="saveForm.scenario" class="in" style="max-width: 380px">
+          <FormField req label="归属场景">            <select v-model="saveForm.scenario" class="in" style="max-width: 380px">
               <option value="">请选择场景…</option>
               <option v-for="sc in scenarios" :key="sc.id" :value="sc.id">{{ sc.id }} · {{ sc.display_name }}</option>
             </select>
-          </div>
-          <div class="p-row">
-            <span class="p-label">脚本 id<i class="req">*</i></span>
-            <input v-model="saveForm.id" class="in mono" placeholder="小写字母开头，字母/数字/-/_（全平台唯一）" style="max-width: 380px" />
-          </div>
-          <div class="p-row">
-            <span class="p-label">脚本名称</span>
-            <input v-model="saveForm.name" class="in" placeholder="中文名称（缺省 = id）" style="max-width: 380px" />
-          </div>
-          <div class="p-row">
-            <span class="p-label">spec JSON<i class="req">*</i></span>
-            <textarea v-model="saveForm.specJson" class="in" rows="12" spellcheck="false" placeholder='{"module":"accuracy","engine":"evalscope","target":{...},"tools":{"datasets":["ceval"],"limit_per_subset":5}}' />
-          </div>
+                    </FormField>
+          <FormField req label="脚本 id">            <input v-model="saveForm.id" class="in mono" placeholder="小写字母开头，字母/数字/-/_（全平台唯一）" style="max-width: 380px" />
+                    </FormField>
+          <FormField label="脚本名称">            <input v-model="saveForm.name" class="in" placeholder="中文名称（缺省 = id）" style="max-width: 380px" />
+                    </FormField>
+          <FormField req label="spec JSON">            <textarea v-model="saveForm.specJson" class="in" rows="12" spellcheck="false" placeholder='{"module":"accuracy","engine":"evalscope","target":{...},"tools":{"datasets":["ceval"],"limit_per_subset":5}}' />
+                    </FormField>
         </FormSection>
       </div>
       <div class="d-foot">

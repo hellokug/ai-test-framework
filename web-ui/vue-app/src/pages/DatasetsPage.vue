@@ -20,6 +20,8 @@ import { hit } from "../utils/search";
 import type { FilterField } from "../utils/search";
 import DrawerShell from "../components/DrawerShell.vue";
 import PageHead from "../components/PageHead.vue";
+import EmptyState from "../components/EmptyState.vue";
+import CardPanel from "../components/CardPanel.vue";
 
 interface BenchRow extends BenchmarkEntry {
   kind: "bench";
@@ -326,7 +328,7 @@ async function reloadAll(): Promise<void> {
     </PageHead>
 
     <!-- ① 目录 -->
-    <section class="card">
+    <CardPanel>
       <div class="toolbar">
         <select v-model="filters.type" class="in" style="width: auto">
           <option value="">全部类型</option>
@@ -377,9 +379,7 @@ async function reloadAll(): Promise<void> {
           </tr>
         </thead>
         <tbody>
-          <tr v-if="!pageItems.length">
-            <td :colspan="visibleCols.length" class="empty">{{ loading ? "加载中…" : "没有符合筛选条件的数据集 —— 调整筛选，或从「导入」区新增" }}</td>
-          </tr>
+ <EmptyState v-if="!pageItems.length" :colspan="visibleCols.length">{{ loading ? "加载中…" : "没有符合筛选条件的数据集 —— 调整筛选，或从「导入」区新增" }}</EmptyState>
           <template v-for="r in pageItems" :key="r.kind === 'bench' ? `b:${r.name}` : `l:${refOf(r)}`">
             <tr v-if="r.kind === 'local'">
               <td v-if="show('type')"><span class="tag">{{ r.type }}</span></td>
@@ -443,15 +443,11 @@ async function reloadAll(): Promise<void> {
           <option :value="15">15 / 页</option><option :value="30">30 / 页</option><option :value="50">50 / 页</option>
         </select>
       </div>
-    </section>
+        </CardPanel>
 
     <!-- ③ 全局设置 -->
-    <section class="card">
-      <div class="card-head">
-        <h3>全局设置</h3>
-        <span class="sub">路径与在线源 · env &gt; 设置文件（./data/dataset_settings.json）&gt; config 默认</span>
-      </div>
-      <div v-if="settings" style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px 14px; padding: 14px">
+    <CardPanel title="全局设置">
+      <template #extra><span class="sub">路径与在线源 · env &gt; 设置文件（./data/dataset_settings.json）&gt; config 默认</span></template> <div v-if="settings" style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px 14px; padding: 14px">
         <div class="ns-field">
           <label>datasets_dir <span v-if="settings.env_locked.datasets_dir" class="tag">被 AITE_DATASETS_DIR 覆盖</span></label>
           <input v-model="settings.settings.datasets_dir" class="in mono" />
@@ -469,7 +465,7 @@ async function reloadAll(): Promise<void> {
           <input v-model="settings.settings.remote_url" class="in mono" placeholder="远程直链源（可空）" />
         </div>
       </div>
-      <div v-else class="empty">设置加载失败（后端未启动？）</div>
+      <EmptyState v-else>设置加载失败（后端未启动？）</EmptyState>
       <div class="toolbar" style="border-top: 1px solid var(--line); border-bottom: none">
         <button class="btn" :disabled="probing" @click="doProbe">探测连通性</button>
         <template v-if="probe?.hf">
@@ -483,7 +479,7 @@ async function reloadAll(): Promise<void> {
         <span class="gap"></span>
         <button class="btn primary" @click="saveSettings">保存设置</button>
       </div>
-    </section>
+        </CardPanel>
   </div>
 
   <!-- 详情抽屉 -->

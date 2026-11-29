@@ -10,6 +10,7 @@ import { toast } from "../stores/toast";
 import type { ModelSource, Rubric, Task, TaskSpec } from "../types";
 import DrawerShell from "./DrawerShell.vue";
 import FormSection from "./FormSection.vue";
+import FormField from "./FormField.vue";
 
 const props = defineProps<{
   /** 编辑/复制态：原任务（spec.engine=judge_calibration）；null = 新建 */
@@ -154,54 +155,38 @@ async function submit(): Promise<void> {
   <DrawerShell :title='isEdit ? (mode === "copy" ? "复制校准任务（草稿）" : "编辑判官校准") : "判官校准"' crumb="校准对象 = 判官 + 这版 rubric · κ ≥0.6 才建议出正式精度报告" @close="$emit('close')">
       <div class="d-body">
         <FormSection num="1" title="校准配置">
-          <div class="p-row">
-            <span class="p-label">校准数据集<i class="req">*</i></span>
-            <select v-model="form.dataset" class="in" style="max-width: 380px">
+          <FormField req label="校准数据集">            <select v-model="form.dataset" class="in" style="max-width: 380px">
               <option value="">— 选择校准数据集 —</option>
               <option v-for="d in datasets" :key="d.name" :value="d.name">
                 {{ d.name }}{{ d.notes ? ` · ${String(d.notes).slice(0, 40)}` : "" }}
               </option>
             </select>
-          </div>
-          <div class="p-row">
-            <span class="p-label">抽样条数</span>
-            <input v-model="form.limit" class="in" placeholder="留空 = 全量" style="max-width: 200px" />
-          </div>
-          <div class="p-row">
-            <span class="p-label">判官<i class="req">*</i></span>
-            <select v-model="form.judgeKey" class="in" style="max-width: 380px">
+                    </FormField>
+          <FormField label="抽样条数">            <input v-model="form.limit" class="in" placeholder="留空 = 全量" style="max-width: 200px" />
+                    </FormField>
+          <FormField req label="判官">            <select v-model="form.judgeKey" class="in" style="max-width: 380px">
               <option value="">— 选择判官 —</option>
               <option v-for="m in modelSources" :key="`profile:${m.target.profile || m.key}`" :value="`profile:${m.target.profile || ''}`">
                 {{ m.label }}
               </option>
               <option value="__custom__">自定义（手填端点）</option>
             </select>
-          </div>
+                    </FormField>
           <div v-if="form.judgeKey === '__custom__'" class="subpane">
-            <div class="p-row">
-              <span class="p-label">访问 url</span>
-              <input v-model="form.judgeUrl" class="in" placeholder="如 http://10.1.2.3:8000/v1" style="max-width: 380px" />
-            </div>
-            <div class="p-row">
-              <span class="p-label">模型名</span>
-              <input v-model="form.judgeModel" class="in" placeholder="请求体 model 字段" style="max-width: 300px" />
-            </div>
+            <FormField label="访问 url">              <input v-model="form.judgeUrl" class="in" placeholder="如 http://10.1.2.3:8000/v1" style="max-width: 380px" />
+                        </FormField>
+            <FormField label="模型名">              <input v-model="form.judgeModel" class="in" placeholder="请求体 model 字段" style="max-width: 300px" />
+                        </FormField>
           </div>
-          <div class="p-row">
-            <span class="p-label">评分标准<i class="req">*</i></span>
-            <select v-model="form.rubricId" class="in" style="max-width: 380px">
+          <FormField req label="评分标准">            <select v-model="form.rubricId" class="in" style="max-width: 380px">
               <option value="">— 选择评分标准 —</option>
               <option v-for="r in rubrics" :key="r.id" :value="r.id">{{ r.name }} · {{ r.fingerprint }}</option>
             </select>
-          </div>
-          <div v-if="selRubric" class="p-row">
-            <span class="p-label">rubric 预览</span>
-            <pre class="dump" style="max-height: 180px; overflow: auto; flex: 1">{{ selRubric.content }}</pre>
-          </div>
-          <div class="p-row">
-            <span class="p-label">任务名称</span>
-            <input v-model="form.name" class="in" placeholder="留空自动生成（判官校准·rubric·数据集·时刻）" style="max-width: 380px" />
-          </div>
+                    </FormField>
+          <FormField v-if="selRubric" label="rubric 预览">            <pre class="dump" style="max-height: 180px; overflow: auto; flex: 1">{{ selRubric.content }}</pre>
+                    </FormField>
+          <FormField label="任务名称">            <input v-model="form.name" class="in" placeholder="留空自动生成（判官校准·rubric·数据集·时刻）" style="max-width: 380px" />
+                    </FormField>
         </FormSection>
       </div>
       <div class="d-foot">

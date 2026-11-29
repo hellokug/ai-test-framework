@@ -17,6 +17,8 @@ import FilterSearchBox from "../components/FilterSearchBox.vue";
 import { hit } from "../utils/search";
 import type { FilterField } from "../utils/search";
 import PageHead from "../components/PageHead.vue";
+import EmptyState from "../components/EmptyState.vue";
+import CardPanel from "../components/CardPanel.vue";
 
 const scripts = ref<ScriptMeta[]>([]);
 const scenarios = ref<Scenario[]>([]);
@@ -127,7 +129,7 @@ function targetedRun(s: ScriptMeta): void {
         <button class="btn" @click="needLive() && (importDrawer = true)">从数据集导入</button>
         <button class="btn primary" @click="needLive() && (showNew = true)">＋ 新建脚本</button></template>
     </PageHead>
-    <section class="card">
+    <CardPanel>
       <div class="toolbar">
         <select v-model="fScen" class="in" style="width: auto; min-width: 150px">
           <option value="">全部场景</option>
@@ -153,9 +155,7 @@ function targetedRun(s: ScriptMeta): void {
           </tr>
         </thead>
         <tbody>
-          <tr v-if="!filtered.length">
-            <td colspan="7" class="empty">{{ loading ? "加载中…" : "当前筛选无匹配脚本 —— 调整场景/类型/来源或关键词" }}</td>
-          </tr>
+ <EmptyState v-if="!filtered.length" colspan="7">{{ loading ? "加载中…" : "当前筛选无匹配脚本 —— 调整场景/类型/来源或关键词" }}</EmptyState>
           <tr v-for="s in filtered" :key="s.id">
             <td>
               <div class="tname"><b>{{ s.name || s.id }}</b><span class="sub">{{ s.id }}{{ s.external_ref ? ` · 外部 ${s.external_ref}` : "" }}</span></div>
@@ -176,7 +176,7 @@ function targetedRun(s: ScriptMeta): void {
         </tbody>
       </table>
       <div class="footnote">共 {{ filtered.length }} 个脚本（domain=functional）· 执行口径：任务选场景（全选/散选）或行内定向执行</div>
-    </section>
+        </CardPanel>
   </div>
 
   <ScriptFormDrawer v-if="showNew" @close="showNew = false" @saved="load" />

@@ -9,6 +9,8 @@ import { toast } from "../stores/toast";
 import type { ToolEntry } from "../types";
 import ToolFormDrawer from "../components/ToolFormDrawer.vue";
 import PageHead from "../components/PageHead.vue";
+import EmptyState from "../components/EmptyState.vue";
+import CardPanel from "../components/CardPanel.vue";
 
 const tools = ref<ToolEntry[]>([]);
 const loading = ref(true);
@@ -82,15 +84,13 @@ function paramsOf(t: ToolEntry): string {
       <template #right><button class="btn" :disabled="loading" @click="load">↻ 刷新</button>
         <button class="btn primary" @click="needLive() && (drawer = null)">＋ 新建工具</button></template>
     </PageHead>
-    <section class="card">
+    <CardPanel>
       <table>
         <thead>
           <tr><th>工具名</th><th>说明</th><th>参数（* 必填）</th><th>被引用</th><th style="text-align: right">操作</th></tr>
         </thead>
         <tbody>
-          <tr v-if="!tools.length">
-            <td colspan="5" class="empty">{{ loading ? "加载中…" : "工具库为空 —— 「＋ 新建工具」定义第一个 tool_calls 工具" }}</td>
-          </tr>
+ <EmptyState v-if="!tools.length" colspan="5">{{ loading ? "加载中…" : "工具库为空 —— 「＋ 新建工具」定义第一个 tool_calls 工具" }}</EmptyState>
           <tr v-for="t in tools" :key="t.name">
             <td class="nw"><b class="mono">{{ t.name }}</b></td>
             <td class="dim">{{ t.description || "—" }}</td>
@@ -109,7 +109,7 @@ function paramsOf(t: ToolEntry): string {
         </tbody>
       </table>
       <div class="footnote">共 {{ tools.length }} 个工具（domain=functional）</div>
-    </section>
+        </CardPanel>
   </div>
   <ToolFormDrawer
     v-if="drawer !== undefined"

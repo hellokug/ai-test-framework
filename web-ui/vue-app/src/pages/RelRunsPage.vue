@@ -2,6 +2,7 @@
 /** 可靠性任务列表（对齐 v1 reliability3 history 页，纯 mock 演示）。 */
 import { useRouter } from "vue-router";
 import PageHead from "../components/PageHead.vue";
+import CardPanel from "../components/CardPanel.vue";
 
 const router = useRouter();
 const rows = [
@@ -14,7 +15,7 @@ const rows = [
 <template>
   <div class="wrap">
     <PageHead title="任务列表" crumb="mock 演示页（对齐 v1 静态稿口径）· 行点击进实验详情" />
-    <section class="card">
+    <CardPanel>
       <table>
         <thead><tr><th>实验</th><th>注入武器</th><th>RTO</th><th>状态</th><th>时间</th></tr></thead>
         <tbody>
@@ -32,6 +33,6 @@ const rows = [
         </tbody>
       </table>
       <div class="footnote">mock 演示数据（domain=reliability）</div>
-    </section>
+        </CardPanel>
   </div>
 </template>

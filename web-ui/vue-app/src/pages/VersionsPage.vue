@@ -7,6 +7,8 @@ import * as C from "../api/common";
 import { toast } from "../stores/toast";
 import type { VersionEntry } from "../types";
 import PageHead from "../components/PageHead.vue";
+import CardPanel from "../components/CardPanel.vue";
+import EmptyState from "../components/EmptyState.vue";
 
 const versions = ref<VersionEntry[]>([]);
 const loading = ref(true);
@@ -83,7 +85,7 @@ async function del(v: VersionEntry): Promise<void> {
     <PageHead title="版本管理" crumb="全局版本注册表 · 与模型无关（发起处与目标模型自由组合）· 功能任务 spec.version 自动归档结果">
       <template #right><button class="btn" :disabled="loading" @click="load">↻ 刷新</button></template>
     </PageHead>
-    <section class="card">
+    <CardPanel>
       <div class="toolbar">
         <input v-model="form.version" class="in" placeholder="版本号（如 v1.3.0）" style="width: 220px" />
         <input v-model="form.description" class="in" placeholder="说明（可空）" style="width: 320px" />
@@ -92,7 +94,7 @@ async function del(v: VersionEntry): Promise<void> {
       <table>
         <thead><tr><th>版本号</th><th>说明</th><th style="text-align: right">操作</th></tr></thead>
         <tbody>
-          <tr v-if="!versions.length"><td colspan="3" class="empty">{{ loading ? "加载中…" : "暂无版本 —— 上方创建" }}</td></tr>
+ <EmptyState v-if="!versions.length" colspan="3">{{ loading ? "加载中…" : "暂无版本 —— 上方创建" }}</EmptyState>
           <tr v-for="v in versions" :key="v.version">
             <td class="mono"><b>{{ v.version }}</b></td>
             <td class="dim">{{ v.description || "—" }}</td>
@@ -101,6 +103,6 @@ async function del(v: VersionEntry): Promise<void> {
         </tbody>
       </table>
       <div class="footnote">共 {{ versions.length }} 个版本 · 重名创建返回 409</div>
-    </section>
+        </CardPanel>
   </div>
 </template>

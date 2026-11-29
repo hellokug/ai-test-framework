@@ -4,6 +4,8 @@
 import { computed, ref } from "vue";
 import { toast } from "../stores/toast";
 import PageHead from "../components/PageHead.vue";
+import CardPanel from "../components/CardPanel.vue";
+import EmptyState from "../components/EmptyState.vue";
 
 interface ManualCard {
   id: string;
@@ -33,7 +35,7 @@ function score(c: ManualCard, n: number): void {
 <template>
   <div class="wrap">
     <PageHead title="人工评测" crumb="mock 演示页（对齐 v1 静态稿口径）· 后端 /manual-eval/* 端点真接线为后续任务" />
-    <section class="card">
+    <CardPanel>
       <div class="toolbar">
         <span class="chip" :class="{ on: tab === 'pending' }" style="cursor: pointer" @click="tab = 'pending'">
           待评 <span class="n">{{ cards.filter((c) => c.score === undefined).length }}</span>
@@ -43,7 +45,7 @@ function score(c: ManualCard, n: number): void {
         </span>
       </div>
       <div style="padding: 12px 14px; display: flex; flex-direction: column; gap: 10px">
-        <div v-if="!filtered.length" class="empty">{{ tab === "pending" ? "待评队列为空 ✓" : "尚无已评记录" }}</div>
+        <EmptyState v-if="!filtered.length">{{ tab === "pending" ? "待评队列为空 ✓" : "尚无已评记录" }}</EmptyState>
         <div v-for="c in filtered" :key="c.id" class="exp-card" style="margin-top: 0">
           <summary style="list-style: none">
             <b class="mono">{{ c.id }}</b> · {{ c.q }}
@@ -58,6 +60,6 @@ function score(c: ManualCard, n: number): void {
         </div>
       </div>
       <div class="footnote">mock 演示数据（domain=accuracy · manual）</div>
-    </section>
+        </CardPanel>
   </div>
 </template>

@@ -28,6 +28,8 @@ import RunLogsPanel from "../components/RunLogsPanel.vue";
 import RequestTracePanel from "../components/RequestTracePanel.vue";
 import ColSettings from "../components/ColSettings.vue";
 import PageHead from "../components/PageHead.vue";
+import CardPanel from "../components/CardPanel.vue";
+import EmptyState from "../components/EmptyState.vue";
 
 type TabKey = "stats" | "detail" | "trace" | "logs" | "record";
 const TABS: { key: TabKey; label: string }[] = [
@@ -617,13 +619,13 @@ const PCT_HEADS = ["avg", "p50", "p90", "p95", "p99", "max"];
   <div class="wrap">
     <template v-if="loading && !task">
       <PageHead title="加载中…" />
-      <section class="card"><div class="empty">正在加载任务详情…</div></section>
+      <CardPanel><EmptyState>正在加载任务详情…</EmptyState>      </CardPanel>
     </template>
     <template v-else-if="loadError">
       <PageHead title="加载失败">
         <template #right><button class="btn" @click="router.push('/perf/runs')">← 任务列表</button></template>
       </PageHead>
-      <section class="card"><div class="empty">{{ loadError }}</div></section>
+      <CardPanel><EmptyState>{{ loadError }}</EmptyState>      </CardPanel>
     </template>
     <template v-else-if="task">
       <PageHead h1-class="dh">
@@ -645,43 +647,32 @@ const PCT_HEADS = ["avg", "p50", "p90", "p95", "p99", "max"];
           <button class="btn" @click="router.push('/perf/runs')">← 任务列表</button></template>
       </PageHead>
 
-      <section v-if="runError" class="card" style="border-color: color-mix(in srgb, var(--bad) 40%, transparent)">
-        <div class="card-head"><h3 style="color: var(--bad)">执行错误</h3><span class="sub">run 级失败（任务层 succeeded 仅表示子进程跑完）</span></div>
-        <pre class="dump" style="margin: 12px">{{ runError }}</pre>
-      </section>
+      <CardPanel v-if="runError" style="border-color: color-mix(in srgb, var(--bad) 40%, transparent)">
+        <template #title><span style="color: var(--bad)">执行错误</span></template>
+        <template #extra><span class="sub">run 级失败（任务层 succeeded 仅表示子进程跑完）</span></template>   <pre class="dump" style="margin: 12px">{{ runError }}</pre>
+            </CardPanel>
 
-      <section v-if="stopInfoTyped" class="card" style="border-color: color-mix(in srgb, var(--warn) 45%, transparent)">
-        <div class="card-head">
-          <h3 :style="{ color: 'var(--warn)' }">{{ stopInfoTyped.graceful ? "立即停止已收口" : "强制停止截断" }}</h3>
-          <span class="sub">{{ stopInfoTyped.graceful ? "已停止派发新请求，在途请求全部返回后正常收口（计入统计）" : "在途请求已取消——未返回的请求不计入以下统计" }}</span>
-        </div>
-        <pre v-if="stopInfoTyped.reason" class="dump" style="margin: 12px">{{ stopInfoTyped.reason }}</pre>
-      </section>
+      <CardPanel v-if="stopInfoTyped" style="border-color: color-mix(in srgb, var(--warn) 45%, transparent)">
+        <template #title><span :style="{ color: 'var(--warn)' }">{{ stopInfoTyped.graceful ? "立即停止已收口" : "强制停止截断" }}</span></template>
+        <template #extra><span class="sub">{{ stopInfoTyped.graceful ? "已停止派发新请求，在途请求全部返回后正常收口（计入统计）" : "在途请求已取消——未返回的请求不计入以下统计" }}</span></template>   <pre v-if="stopInfoTyped.reason" class="dump" style="margin: 12px">{{ stopInfoTyped.reason }}</pre>
+            </CardPanel>
 
       <DetailTabs v-model="activeTab" :tabs="TABS" :hint="tabHint" />
 
       <template v-if="activeTab === 'stats'">
-        <section v-if="running" class="card">
-          <div class="card-head">
-            <h3>执行状态</h3>
-            <span class="sub">压测运行中——曲线随请求完成实时刷新（「详情」标签页）· 本卡 5s 轮询</span>
-            <span class="tag mono">{{ task.spec?.engine }} · {{ modeLabel }}</span>
-          </div>
-          <div class="mini-stats">
+        <CardPanel v-if="running" title="执行状态">
+          <template #extra><span class="sub">压测运行中——曲线随请求完成实时刷新（「详情」标签页）· 本卡 5s 轮询</span>
+            <span class="tag mono">{{ task.spec?.engine }} · {{ modeLabel }}</span></template>     <div class="mini-stats">
             <div class="mstat"><b>{{ roundDur(task) ?? "—" }}</b><span>已运行</span></div>
             <div class="mstat"><b>{{ durText }}</b><span>时长口径</span></div>
             <div class="mstat ac"><b>{{ slaPairs }}</b><span>SLA 判据</span></div>
             <div class="mstat"><b>{{ gradText }}</b><span>并发 / QPS 梯度</span></div>
           </div>
-        </section>
+                </CardPanel>
 
-        <section class="card">
-          <div class="card-head">
-            <h3>统计结果</h3>
-            <span class="sub">overall 行 · 总请求 {{ overall?.count ?? "—" }}<template v-if="runLoad"> · 实际档位 {{ runLoad.levels.join("→") }} · 最大并发 {{ runLoad.max_concurrency ?? "—" }}</template> · 一列一指标，右上 ⚙ 可隐藏不常用列（默认全展示）</span>
-            <ColSettings />
-          </div>
-          <div class="tbl-wrap">
+        <CardPanel title="统计结果">
+          <template #extra><span class="sub">overall 行 · 总请求 {{ overall?.count ?? "—" }}<template v-if="runLoad"> · 实际档位 {{ runLoad.levels.join("→") }} · 最大并发 {{ runLoad.max_concurrency ?? "—" }}</template> · 一列一指标，右上 ⚙ 可隐藏不常用列（默认全展示）</span>
+            <ColSettings /></template>     <div class="tbl-wrap">
             <table class="fixcols stat-matrix" :style="{ minWidth: statMinWidth }">
               <thead>
                 <tr>
@@ -693,7 +684,7 @@ const PCT_HEADS = ["avg", "p50", "p90", "p95", "p99", "max"];
                 </tr>
               </thead>
               <tbody>
-                <tr v-if="!overall"><td :colspan="visibleCols.length + 1" class="empty">暂无 overall 指标摘要（运行中需至少一个已完成请求）</td></tr>
+ <EmptyState v-if="!overall" :colspan="visibleCols.length + 1">暂无 overall 指标摘要（运行中需至少一个已完成请求）</EmptyState>
                 <template v-else>
                   <tr>
                     <td class="rowlab">值</td>
@@ -714,14 +705,10 @@ const PCT_HEADS = ["avg", "p50", "p90", "p95", "p99", "max"];
               </tbody>
             </table>
           </div>
-        </section>
+                </CardPanel>
 
-        <section v-if="levelRows.length" class="card">
-          <div class="card-head">
-            <h3>档级明细</h3>
-            <span class="sub">逐档指标阈值与达标（原压测大屏档级表并入；overall 汇总看上方统计矩阵）</span>
-          </div>
-          <table>
+        <CardPanel v-if="levelRows.length" title="档级明细">
+          <template #extra><span class="sub">逐档指标阈值与达标（原压测大屏档级表并入；overall 汇总看上方统计矩阵）</span></template>     <table>
             <thead>
               <tr><th>档级</th><th>指标</th><th style="text-align: right">值</th><th style="text-align: right">阈值</th><th style="text-align: right">N</th><th>结果</th></tr>
             </thead>
@@ -739,45 +726,33 @@ const PCT_HEADS = ["avg", "p50", "p90", "p95", "p99", "max"];
               </tr>
             </tbody>
           </table>
-        </section>
+                </CardPanel>
 
-        <section v-if="slaInfoTyped" class="card">
-          <div class="card-head">
-            <h3>SLA 爬坡结论</h3>
-            <span class="sub">{{ slaInfoTyped.verdict === "violated" ? "已违反：首次违反档起熔断" : "全部档位合规" }}</span>
-            <span class="tag mono">{{ slaCriteriaText }}</span>
-          </div>
-          <div class="mini-stats">
+        <CardPanel v-if="slaInfoTyped" title="SLA 爬坡结论">
+          <template #extra><span class="sub">{{ slaInfoTyped.verdict === "violated" ? "已违反：首次违反档起熔断" : "全部档位合规" }}</span>
+            <span class="tag mono">{{ slaCriteriaText }}</span></template>     <div class="mini-stats">
             <div class="mstat ac"><b>{{ slaInfoTyped.max_compliant ?? "—" }}{{ slaInfoTyped.axis === "rate" ? " req/s" : " 并发" }}</b><span>最大合规{{ slaInfoTyped.axis === "rate" ? "QPS" : "并发" }}</span></div>
             <div v-if="slaInfoTyped.violated_label" class="mstat bad"><b>{{ slaInfoTyped.violated_label }}</b><span>违反档（{{ slaInfoTyped.violated_metric }}）</span></div>
             <div class="mstat"><b>{{ (slaInfoTyped.levels_run || []).length }}/{{ (slaInfoTyped.values || []).length || "?" }}</b><span>已执行档位</span></div>
             <div class="mstat"><b>{{ (slaInfoTyped.values || []).join("→") || "—" }}</b><span>计划梯度</span></div>
           </div>
-        </section>
+                </CardPanel>
 
-        <section v-if="thresholdVerdict" class="card">
-          <div class="card-head">
-            <h3>阈值判定</h3>
-            <span class="sub">{{ thresholdVerdict.verdict === "pass" ? "规则组满足（and / or / ! 组合判定，仅记录不熔断）" : thresholdVerdict.verdict === "fail" ? "规则组不通过" : "指标缺失，整组未判定" }}</span>
-            <span class="tag mono">{{ thresholdRulesText || "—" }}</span>
-          </div>
-          <div v-if="(thresholdVerdict.rules || []).length" class="mini-stats" style="grid-template-columns: repeat(auto-fit, minmax(170px, 1fr))">
+        <CardPanel v-if="thresholdVerdict" title="阈值判定">
+          <template #extra><span class="sub">{{ thresholdVerdict.verdict === "pass" ? "规则组满足（and / or / ! 组合判定，仅记录不熔断）" : thresholdVerdict.verdict === "fail" ? "规则组不通过" : "指标缺失，整组未判定" }}</span>
+            <span class="tag mono">{{ thresholdRulesText || "—" }}</span></template>     <div v-if="(thresholdVerdict.rules || []).length" class="mini-stats" style="grid-template-columns: repeat(auto-fit, minmax(170px, 1fr))">
             <div v-for="(r, i) in thresholdVerdict.rules" :key="i" class="mstat" :class="r.cond == null ? '' : r.cond ? 'ac' : 'bad'">
               <b>{{ r.observed ?? "—" }}</b><span>{{ r.not ? "!" : "" }}{{ r.metric }} {{ r.op }} {{ r.value }}</span>
             </div>
           </div>
-        </section>
+                </CardPanel>
 
       </template>
 
       <template v-else-if="activeTab === 'detail'">
         <template v-if="pts.length">
-          <section class="card" style="margin-bottom: 14px">
-            <div class="card-head">
-              <h3>总览统计</h3>
-              <span class="sub">全场汇总：请求计数 / 响应码分布 / 时延族分位（逐桶走势看下方曲线，逐档阈值/达标见「结果统计」档级明细）</span>
-            </div>
-            <div class="mini-stats">
+          <CardPanel style="margin-bottom: 14px" title="总览统计">
+            <template #extra><span class="sub">全场汇总：请求计数 / 响应码分布 / 时延族分位（逐桶走势看下方曲线，逐档阈值/达标见「结果统计」档级明细）</span></template>       <div class="mini-stats">
               <div class="mstat"><b>{{ reqTotals.rate == null ? "—" : fmtRatePct(reqTotals.rate) }}</b><span>成功率</span></div>
               <div class="mstat"><b>{{ reqTotals.count ?? "—" }}</b><span>请求数量</span></div>
               <div class="mstat ac"><b>{{ reqTotals.ok ?? "—" }}</b><span>成功数量</span></div>
@@ -812,21 +787,18 @@ const PCT_HEADS = ["avg", "p50", "p90", "p95", "p99", "max"];
                 </tbody>
               </table>
             </div>
-          </section>
-          <section v-for="def in CHART_DEFS" :key="def.id" class="card" style="margin-bottom: 14px">
-            <div class="card-head">
-              <h3>{{ def.title }}</h3>
-              <span class="sub">{{ def.sub(bucketSeconds) }}</span>
-            </div>
-            <div style="padding: 10px 12px">
+                    </CardPanel>
+          <CardPanel v-for="def in CHART_DEFS" :key="def.id" style="margin-bottom: 14px">
+            <template #title>{{ def.title }}</template>
+            <template #extra><span class="sub">{{ def.sub(bucketSeconds) }}</span></template>       <div style="padding: 10px 12px">
               <EChart v-if="chartBundle[def.id]" :option="chartBundle[def.id]!" height="220px" />
-              <div v-else class="empty">暂无数据（引擎未产出该指标）</div>
+              <EmptyState v-else>暂无数据（引擎未产出该指标）</EmptyState>
             </div>
-          </section>
+                    </CardPanel>
         </template>
-        <section v-else class="card">
-          <div class="empty">{{ running ? "压测运行中——已完成请求的曲线实时生成中（首个请求完成后出图）" : "暂无时序产物（旧版运行或引擎未落 timeseries.json）" }}</div>
-        </section>
+        <CardPanel v-else>
+          <EmptyState>{{ running ? "压测运行中——已完成请求的曲线实时生成中（首个请求完成后出图）" : "暂无时序产物（旧版运行或引擎未落 timeseries.json）" }}</EmptyState>
+                </CardPanel>
       </template>
 
       <template v-else-if="activeTab === 'trace'">
@@ -834,19 +806,14 @@ const PCT_HEADS = ["avg", "p50", "p90", "p95", "p99", "max"];
       </template>
 
       <template v-else-if="activeTab === 'logs'">
-        <section class="card">
-          <div class="card-head">
-            <h3>执行日志与产物</h3>
-            <span class="sub">work_dir 一层全产物（单文件超 200KB 留尾部并标注）· 运行中随页面 5s 刷新</span>
-          </div>
-          <RunLogsPanel :logs="runLogs" :keylines="true" />
-        </section>
+        <CardPanel title="执行日志与产物">
+          <template #extra><span class="sub">work_dir 一层全产物（单文件超 200KB 留尾部并标注）· 运行中随页面 5s 刷新</span></template>     <RunLogsPanel :logs="runLogs" :keylines="true" />
+                </CardPanel>
       </template>
 
       <template v-else-if="activeTab === 'record'">
-        <section class="card">
-          <div class="card-head"><h3>任务信息</h3><span class="sub">任务定义快照（spec）与元数据</span></div>
-          <table class="kv-t">
+        <CardPanel title="任务信息">
+          <template #extra><span class="sub">任务定义快照（spec）与元数据</span></template>     <table class="kv-t">
             <tbody>
               <tr><th>任务 ID</th><td class="mono">#{{ task.id }}</td></tr>
               <tr><th>创建时间</th><td class="mono">{{ task.created_at || "—" }}</td></tr>
@@ -861,14 +828,10 @@ const PCT_HEADS = ["avg", "p50", "p90", "p95", "p99", "max"];
               <tr v-if="task.retry_of"><th>重试来源</th><td class="mono">#{{ task.retry_of }}</td></tr>
             </tbody>
           </table>
-        </section>
+                </CardPanel>
 
-        <section class="card">
-          <div class="card-head">
-            <h3>轮次明细</h3>
-            <span class="sub">全部执行轮次 · 点击行切换到该轮的统计数据与图表</span>
-          </div>
-          <table>
+        <CardPanel title="轮次明细">
+          <template #extra><span class="sub">全部执行轮次 · 点击行切换到该轮的统计数据与图表</span></template>     <table>
             <thead>
               <tr>
                 <th>#</th><th>触发</th><th>状态</th><th>开始</th><th>耗时</th>
@@ -876,7 +839,7 @@ const PCT_HEADS = ["avg", "p50", "p90", "p95", "p99", "max"];
               </tr>
             </thead>
             <tbody>
-              <tr v-if="!rounds.length"><td colspan="8" class="empty">尚无执行轮次（任务还没跑过）</td></tr>
+ <EmptyState v-if="!rounds.length" colspan="8">尚无执行轮次（任务还没跑过）</EmptyState>
               <tr
                 v-for="(r, i) in rounds"
                 :key="i"
@@ -895,7 +858,7 @@ const PCT_HEADS = ["avg", "p50", "p90", "p95", "p99", "max"];
               </tr>
             </tbody>
           </table>
-        </section>
+                </CardPanel>
       </template>
     </template>
   </div>
