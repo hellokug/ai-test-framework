@@ -384,22 +384,30 @@ class TestCollect:
         assert by_metric["success_rate"].value == pytest.approx(1 / 3)
         ts = json.loads((tmp_path / "timeseries.json").read_text(encoding="utf-8"))
         assert ts["errors"] == [{"key": "HTTP 429", "count": 2}]
-        assert "err_types" not in ts   # 只有 HTTP 码失败 → 0 桶为空不落键
+        assert "err_groups" not in ts   # 失败行无错误内容 → 空表不落键
 
-    def test_zero_code_err_types(self, tmp_path):
-        """非 HTTP 错误（连接/超时）→ "0" 桶 + err_types 归类，other = 未识别。"""
+    def test_err_groups_with_body(self, tmp_path):
+        """失败内容分组：非 200 记「码: 响应体」、异常归 0 桶——request_id 归一
+        剥掉，同类报错并一行（owner 口径：响应码和内容都打出来）。"""
         recs = [_ok_rec(t=1.0),
-                {"t": 2.0, "ok": 0, "tokens": 0, "error": "Request timed out"},
+                {"t": 2.0, "ok": 0, "tokens": 0,
+                 "error": "HTTP 429: rate limited, request_id: z9"},
                 {"t": 2.5, "ok": 0, "tokens": 0,
-                 "error": "Connection refused by peer"},
-                {"t": 3.0, "ok": 0, "tokens": 0, "error": "weird failure"}]
+                 "error": "HTTP 429: rate limited, request_id: z10"},
+                {"t": 3.0, "ok": 0, "tokens": 0,
+                 "error": "Request timed out"}]
         self._one_level(tmp_path, recs)
         LocustAdapter().collect(make_request(work_dir=tmp_path))
         ts = json.loads((tmp_path / "timeseries.json").read_text(encoding="utf-8"))
         pts = {p["t"]: p for s in ts["series"] for p in s["points"]}
         assert pts[0.0]["resp_codes"] == {"200": 1}
-        assert sum(p["resp_codes"].get("0", 0) for p in pts.values()) == 3
-        assert ts["err_types"] == {"conn_refused": 1, "other": 1, "timeout": 1}
+        assert sum(p["resp_codes"].get("429", 0) for p in pts.values()) == 2
+        assert sum(p["resp_codes"].get("0", 0) for p in pts.values()) == 1
+        # 条数降序：429 同内容并一行在前；0 桶异常原文行在后（request_id 剥掉）
+        assert ts["err_groups"] == [
+            {"code": "429", "text": "rate limited", "count": 2},
+            {"code": "0", "text": "Request timed out", "count": 1},
+        ]
 
     def test_combined_staircase_and_labels(self, tmp_path):
         """combined 全场阶梯：按墙钟排序、t 重定基全场首秒；series 带 label。"""

@@ -697,49 +697,48 @@ def collapse_stream_chunks(chunks: list) -> list:
             mask_payload(chunks[-1])]
 
 
-# ---------------- 无码失败归类（resp_codes "0" 桶的文本级错误分布）----------------
+# ---------------- 失败内容归一与分组（失败详情表数据源，owner 2026-11-29 口径）----------------
 
-# 正则按序匹配（小写化后搜索），顺序 = 特异性降序：timeout 的 "Connection ...
-# timed out" 不含 refused/reset 词不冲突，但 refused/reset 必须在 closed 之前
-# （"connection refused" 也含 "connection" 前缀）。中英双份：子进程报错文本随
-# 系统 locale 走（中文 Windows OS 错误是中文）。类别键两引擎共用、前端直显。
-_ERR_TYPE_PATTERNS: tuple[tuple[str, str], ...] = (
-    ("timeout", r"timed\s*out|timeout|超时"),
-    ("conn_refused", r"connection\s+refused|connectionrefusederror"
-                     r"|clientconnectorerror|积极拒绝"),
-    ("conn_reset", r"connection\s+reset|reset\s+by\s+peer|connection\s+aborted"
-                   r"|server\s*disconnected|强迫关闭|连接重置"),
-    ("conn_closed", r"remotedisconnected|remote\s+end\s+closed|connection\s+closed"
-                    r"|incompleter|eoferror|连接被关闭"),
-    ("ssl", r"sslerror|certificate\s+(?:verify|fail)|证书"),
-    ("dns", r"getaddrinfo|name\s+or\s+service\s+not\s+known|nodename"
-            r"|no\s+such\s+host"),
-)
+# 分组前剥掉的变量片段：request_id/req_id（owner 口径：request_id 正则化掉只
+# 留前面）、uuid、长 hex、URL——同一类报错归并成一行，而不是抽象类别键
+_ERR_ID_RE = re.compile(
+    r"\b(?:request|req)[_-]?id\b\s*[:=：]\s*\S+", re.IGNORECASE)
+_UUID_RE = re.compile(
+    r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b")
+_HEX_RE = re.compile(
+    # 16+ 位 hex 且必含数字（纯 a-f 长单词是正常英文/正文，不能误剥）
+    r"\b(?=[0-9a-fA-F]{16,})(?=[0-9a-f]*\d)[0-9a-fA-F]{16,}\b", re.IGNORECASE)
+_URL_RE = re.compile(r"https?://\S+")
+ERR_TEXT_CAP = 120
 
 
-def classify_error(text: str) -> str | None:
-    """失败文本 → 归类键（timeout/conn_refused/...），未命中 → None（调用方归
-    other）。perf 侧解析 logs/perf.log 的异常 traceback、locust 侧解析逐请求
-    error 文本，两引擎同一口径；类别键前端原样显示（0 · timeout × 2）。"""
+def normalize_error_text(text: str) -> str:
+    """错误原文 → 分组键：剥变量片段（id/uuid/长 hex/URL）、压空白、掐尾 120
+    字符——"request timeout, request_id: xxx" 归一成 "request timeout"，
+    同类报错在失败详情表归并成一行。"""
     if not text:
-        return None
-    low = text.lower()
-    for name, pattern in _ERR_TYPE_PATTERNS:
-        if re.search(pattern, low):
-            return name
-    return None
+        return ""
+    t = _ERR_ID_RE.sub(" ", text)
+    t = _UUID_RE.sub(" ", t)
+    t = _HEX_RE.sub(" ", t)
+    t = _URL_RE.sub(" ", t)
+    t = re.sub(r"\s+", " ", t).strip().rstrip(" ,;，；")
+    return t[:ERR_TEXT_CAP]
 
 
-def finalize_err_types(cats: dict[str, int], zero_total: int) -> dict[str, int]:
-    """归类计数 → err_types（排序稳定 + other 余数）：other = 无码失败总数
-    （resp_codes "0" 桶计数）− Σ归类，覆盖 HTTP 码未落库（evalscope 1.12.0
-    不写码列）与未识别文本两类；差值为负（日志行多于库内失败行）不补 other。
-    空表原样返回 {}，调用方按真值判断是否落键。"""
-    out = {k: v for k, v in sorted(cats.items()) if v}
-    rest = zero_total - sum(out.values())
-    if rest > 0:
-        out["other"] = rest
-    return out
+def group_errors(pairs) -> list[dict]:
+    """(code, 错误原文) 序列 → 归一组 [{code, text, count}]：原文归一为分组
+    键（request_id 等变量剥掉），空原文跳过，条数降序（失败详情表行序）。"""
+    counts: dict[tuple[str, str], int] = {}
+    for code, text in pairs:
+        norm = normalize_error_text(text)
+        if not norm:
+            continue
+        key = (str(code), norm)
+        counts[key] = counts.get(key, 0) + 1
+    return [{"code": code, "text": text, "count": n}
+            for (code, text), n in sorted(counts.items(),
+                                          key=lambda kv: -kv[1])]
 
 
 def ts_cache_path(work_dir: Path) -> Path:
@@ -755,7 +754,7 @@ def ts_cache_load(path: Path, sig: dict) -> dict | None:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    if not isinstance(data, dict) or data.get("v") != 2 or data.get("sig") != sig:
+    if not isinstance(data, dict) or data.get("v") != 3 or data.get("sig") != sig:
         return None
     return data
 
@@ -765,7 +764,7 @@ def ts_cache_save(path: Path, sig: dict, payload: dict) -> bool:
     False 不影响主结果（缓存是纯加速层，宁缺毋错）。"""
     try:
         tmp = path.with_name(path.name + ".tmp")
-        tmp.write_text(json.dumps({"v": 2, "sig": sig, **payload},
+        tmp.write_text(json.dumps({"v": 3, "sig": sig, **payload},
                                   ensure_ascii=False), encoding="utf-8")
         os.replace(tmp, path)
         return True

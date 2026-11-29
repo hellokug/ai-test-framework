@@ -52,10 +52,9 @@ from aite.tools.perf_common import (
     LOWER_IS_BETTER,
     append_metric_rows,
     attach_threshold_verdict,
-    classify_error,
     export_prompts,
-    finalize_err_types,
     generate_synthetic_prompts,
+    group_errors,
     overall_metrics_map,
     resolve_durations,
     resolve_load,
@@ -256,9 +255,11 @@ class ChatUser(HttpUser):
                     resp.failure(f"HTTP {resp.status_code}: "
                                  f"{resp.text[:200]}")
                     _record({"t": time.time(), "ok": 0,
-                             "error": f"HTTP {resp.status_code}"})
+                             "error": f"HTTP {resp.status_code}: "
+                                      f"{resp.text[:160]}"})
                     trace.update({"ok": 0, "status": resp.status_code,
-                                  "error": f"HTTP {resp.status_code}",
+                                  "error": f"HTTP {resp.status_code}: "
+                                           f"{resp.text[:160]}",
                                   "t": time.time(),
                                   "response": {"_text": resp.text[:200]}})
                     _trace(trace)
@@ -641,14 +642,14 @@ class LocustAdapter(ToolAdapter):
         # ---- 秒级时序（请求完成时刻 epoch → 1s 桶）----
         series, combined = self._series_from_recs(all_recs)
         from aite.tools import serialize_summaries  # 懒导入：包 __init__ 注册适配器，顶层导入成环
-        err_types = self._err_types(all_recs)
+        err_groups = self._err_groups(all_recs)
         timeseries: dict = {"engine": self.name, "run_name": req.run_name,
                             "bucket_seconds": 1.0,
                             "series": series, "combined": combined,
                             "errors": self._errors_summary(all_recs),
                             "summaries": serialize_summaries(out.rows)}
-        if err_types:
-            timeseries["err_types"] = err_types
+        if err_groups:
+            timeseries["err_groups"] = err_groups
         write_timeseries(out, Path(cfg["output_dir"]).parent, timeseries)
         out.report_files.update(glob_report_files(Path(cfg["output_dir"]).parent, (
             "locust_raw/**/*.html",
@@ -920,24 +921,22 @@ class LocustAdapter(ToolAdapter):
         return [{"key": k, "count": c} for k, c in
                 sorted(errs.items(), key=lambda kv: -kv[1])]
 
-    def _err_types(self, recs: list[dict]) -> dict[str, int]:
-        """无码失败（resp_codes "0" 桶）归类计数（timeseries.err_types 数据源，
-        与 perf 侧 log 归类同口径）：非 HTTP 错误文本 → classify_error，
-        other = "0" 桶总数 − Σ归类（未识别文本）；HTTP 码失败有自己的桶，
-        不进 err_types。"""
-        zero_total = 0
-        cats: dict[str, int] = {}
+    def _err_groups(self, recs: list[dict]) -> list[dict]:
+        """失败内容分组（timeseries.err_groups 数据源，失败详情表行序）：非 200
+        → (码, 响应体片段)，异常 → ("0", 异常文本)——group_errors 归一分组
+        （request_id 等变量剥掉，同类报错一行），条数降序。HTTP 码失败与无码
+        失败同表呈现，内容可见。"""
+        pairs: list[tuple[str, str]] = []
         for r in recs:
             if r.get("ok") or not r.get("error"):
                 continue
             err = str(r["error"])
             if err.startswith("HTTP "):
-                continue
-            zero_total += 1
-            cat = classify_error(err)
-            if cat:
-                cats[cat] = cats.get(cat, 0) + 1
-        return finalize_err_types(cats, zero_total)
+                code, _, body = err[5:].partition(":")
+                pairs.append((code.strip() or "0", body))
+            else:
+                pairs.append(("0", err))
+        return group_errors(pairs)
 
     def list_tasks(self) -> list[dict]:
         """locust 无任务目录概念，返回单一 chat 压测伪任务（指标清单）。"""
@@ -978,11 +977,11 @@ def rebuild_timeseries(work_dir: Path) -> dict | None:
     series, combined = adapter._series_from_recs(recs)
     if not series:
         return None
-    err_types = adapter._err_types(recs)
+    err_groups = adapter._err_groups(recs)
     merged = {**old, "series": series, "combined": combined,
               "errors": adapter._errors_summary(recs)}
-    if err_types:
-        merged["err_types"] = err_types
+    if err_groups:
+        merged["err_groups"] = err_groups
     # RISK: 读路径（web_service）调用时回写重建产物到 work_dir（同 evalscope 自愈写回）
     ts_path.write_text(json.dumps(merged, ensure_ascii=False), encoding="utf-8")
     return merged
@@ -1064,10 +1063,10 @@ def partial_timeseries(work_dir: Path) -> dict | None:
                               "threshold": None, "passed": None,
                               "higher_is_better": name not in LOWER_IS_BETTER})
     resp = {"engine": "locust", "run_name": work_dir.name,
-            "bucket_seconds": 1.0, "version": 4, "partial": True,
+            "bucket_seconds": 1.0, "version": 5, "partial": True,
             "series": series, "combined": combined,
             "errors": adapter._errors_summary(recs),
-            "err_types": adapter._err_types(recs),
+            "err_groups": adapter._err_groups(recs),
             "sla": None, "stop": None, "load": None,
             "summaries": summaries}
     ts_cache_save(ts_cache_path(work_dir), sig, {"resp": resp})
