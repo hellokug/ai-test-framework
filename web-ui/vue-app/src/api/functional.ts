@@ -120,27 +120,38 @@ export async function countVersionResults(): Promise<number | null> {
   }
 }
 
+/** 目标模型下拉合并（纯函数，对齐 v1 wireModels 语义）：模型注册（POST /models）会把
+ * 同名档案同步进 common.yaml，两来源各渲染一条重复项——同名只留预制一条
+ * （Judge 等下游引用依赖预制条目的 profile，不能反向去重预制侧） */
+export function mergeModelSources(common: CommonModel[], db: DbModel[]): ModelSource[] {
+  const commonNames = new Set(common.map((m) => m.name));
+  return [
+    ...common.map((m) => ({
+      key: `common:${m.name}`,
+      label: `${m.name}${m.model ? ` · ${m.model}` : ""}（预制）`,
+      target: { profile: m.name },
+    })),
+    ...db
+      // RISK: 同名注册条目被静默隐藏（与预制同名的注册模型不再出现在下拉，属设计语义）
+      .filter((m) => !commonNames.has(m.name))
+      .map((m) => ({
+        key: `db:${m.id}`,
+        label: `${m.name}${m.model ? ` · ${m.model}` : ""}（注册）`,
+        target: {
+          type: "openai_compatible",
+          base_url: m.base_url || "",
+          model: m.model || "",
+          ...(m.api_key_env ? { api_key_env: m.api_key_env } : {}),
+        },
+      })),
+  ];
+}
+
 /** 目标模型下拉数据源（对齐 v1 wireModels）：预制（common.yaml profile）+ 注册（DB 网关别名） */
 export async function loadModelSources(): Promise<ModelSource[]> {
   const [common, db] = await Promise.all([
     listCommonModels().catch(() => ({ count: 0, items: [] as CommonModel[] })),
     listDbModels().catch(() => ({ count: 0, items: [] as DbModel[] })),
   ]);
-  return [
-    ...common.items.map((m) => ({
-      key: `common:${m.name}`,
-      label: `${m.name}${m.model ? ` · ${m.model}` : ""}（预制）`,
-      target: { profile: m.name },
-    })),
-    ...db.items.map((m) => ({
-      key: `db:${m.id}`,
-      label: `${m.name}${m.model ? ` · ${m.model}` : ""}（注册）`,
-      target: {
-        type: "openai_compatible",
-        base_url: m.base_url || "",
-        model: m.model || "",
-        ...(m.api_key_env ? { api_key_env: m.api_key_env } : {}),
-      },
-    })),
-  ];
+  return mergeModelSources(common.items, db.items);
 }
