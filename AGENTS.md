@@ -115,6 +115,9 @@ token、单工具请求占比、最慢的调用和撑大上下文的输出。
   拿到 offset 直接精读目标区段；不要 rg 定位后再整段读，更不要盲猜 offset（读错区段纯浪费一轮）。
   改名（computed/函数/变量）先 rg 旧名全部引用（含同文件模板与后续脚本引用）确认清零再删旧名，
   别靠脑内 usage 清单——2026-11-25 PerfFormDrawer 删 isEdit 名漏了 3 处引用，门禁红一轮返工约 3 分钟。
+  往接近 80 行上限的函数（build_config 等）加代码前先跑
+  `scripts/audit_func_len.py` 看余量（或直接抽模块级助手），超限返工要拆函数
+  + 重跑单测（2026-11-29 build_config 加 timeout 推导推过线为此返工一轮）。
 - **后端 REST 前缀**（2026-11-21）：aite serve 全部路由挂在 `/api/v1` 下（app.py 唯一
   include_router 前缀），httpx/curl 冒烟直接写 `/api/v1/...`，别用 `/api/...` 猜——404 空转一轮。
 - **并行编辑**（2026-11-11）：互不依赖的**不同文件** Edit/Write 同一轮并行发出（2026-11-11
@@ -265,6 +268,20 @@ tests/integration/test_accuracy_assets_api.py -q`；功能资产层 →
   extra_body）→ 结论卡 `PerfTaskDetailPage.vue` thresholdVerdict（详情页整组
   and/or/! 判定）→ 测试 `tests/unit/test_perf_common.py`、
   `src/components/__tests__/PerfFormDrawer.mount.test.ts`。
+- **压测执行链与超时预算（2026-11-29 长稳三连白跑后固化）**：perf_task.spec 直接是
+  `parse_tool_suite`（`aite/tools/__init__.py:101`，spec→ToolRunRequest 唯一边界，
+  work_dir=reports/tool/<engine>/<run>/<stamp>）→ `PerfAdapter.build_config`
+  （`aite/tools/perf_adapter.py`，纯函数可单测）→ 整场看门狗 `_resolve_total_timeout`：
+  probe=duration 直传（plan.watchdog）；非 probe 时长驱动（duration /
+  level_duration×档数）推导预算+裕量、不低于 DEFAULT_TIMEOUT=3600，显式
+  extra.timeout 永远优先——soak duration 只落 per_level 不传导看门狗曾致 8h 长稳
+  1h 整被杀（2026-11-29 修）。run 记录在 **test_run 表（按 started_at 排序，id 是
+  uuid 乱序）**，details.work_dir 是 collect 抢救重放的唯一入参——终态 run 缺
+  timeseries.json 可脱机 `PerfAdapter().collect(req)`（req=parse_tool_suite(spec)
+  后 work_dir 指向旧目录）兜底合成，epoch 基准取「现在」需事后平移回真实起点
+  （DB started_at 是 UTC naive）。超时白跑三死法：看门狗误杀（本次）、serve 重启
+  打断（014238c 优雅停机已修）、上游 sqlite commit 挂（exit=1，截断收集兜底）。
+  测试 `tests/unit/test_perf_adapter.py` TestBuildConfig（timeout 推导回归在此）。
 - **perf 详情统计矩阵（2026-11-26）**：PerfTaskDetailPage「统计结果」卡 = 原整体统计条
   + overall 精简表合并，一列一指标、行固定 值/阈值/结果；列模型 STAT_COLS 经
   useColModel 注册 tableId `perf-detail-stats`（⚙ 显隐/拖宽/恢复默认全复用
