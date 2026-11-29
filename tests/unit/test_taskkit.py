@@ -403,6 +403,48 @@ async def test_retry_requires_terminal(repo):
     await kit.stop(repo, task["id"])
 
 
+# ------------------------------------------------------------ 运行时执行机覆盖
+class _CtxProbeExecutor(TaskExecutor):
+    """捕获每轮 ctx.spec 的假执行器（运行时执行机覆盖断言用）。"""
+
+    def __init__(self) -> None:
+        self.seen: list[dict] = []
+
+    async def execute(self, ctx) -> dict:
+        self.seen.append(dict(ctx.spec))
+        return {"ok": True}
+
+
+async def test_run_agent_override_round_only(repo):
+    """run/retry agent 三态：None=spec 原样；""=显式本机（本轮 agent=None）；
+    "名称"=覆盖。只进本轮 ctx 与历史轮快照，任务行 spec 不回写（owner
+    2026-11-29 拍板：任务创建与执行机解绑，同一任务每轮可换执行机）。"""
+    ex = _CtxProbeExecutor()
+    kit = make_kit(ex)
+    task = await kit.create(repo, {"engine": "locust", "agent": "old"}, name="t")
+    await kit.run(repo, task["id"])
+    await kit.wait(repo, task["id"])
+    await kit.retry(repo, task["id"], agent="")
+    await kit.wait(repo, task["id"])
+    await kit.retry(repo, task["id"], agent="node-b")
+    await kit.wait(repo, task["id"])
+    assert [s.get("agent") for s in ex.seen] == ["old", None, "node-b"]
+    final = await kit.get(repo, task["id"])
+    assert final["spec"] == {"engine": "locust", "agent": "old"}   # 任务行不回写
+    hist = final["history"]
+    assert [h["spec"]["agent"] for h in hist] == ["old", None, "node-b"]
+
+
+async def test_run_agent_none_adds_no_key(repo):
+    """agent=None 且 spec 原本无 agent 键：ctx 与快照不凭空注入 agent 键。"""
+    ex = _CtxProbeExecutor()
+    kit = make_kit(ex)
+    task = await kit.create(repo, {"engine": "locust"}, name="t2")
+    await kit.run(repo, task["id"])
+    await kit.wait(repo, task["id"])
+    assert ex.seen == [{"engine": "locust"}]
+
+
 # ----------------------------------------------------------------- stale 收敛
 async def test_mark_stale_converges_midway_states(repo):
     kit = make_kit(FakeExecutor())

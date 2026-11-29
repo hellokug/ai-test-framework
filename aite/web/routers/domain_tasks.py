@@ -17,6 +17,7 @@ from pydantic import BaseModel
 
 from aite.core.taskkit import DomainTaskKit, TaskNotFoundError, TaskStateError, TaskValidationError
 from aite.core.types import TASK_TERMINAL, utcnow
+from aite.service.agent_service import validate_agent_target
 from aite.web.deps import get_state
 from aite.web.sse import stream_events
 
@@ -37,6 +38,12 @@ class TaskStopIn(BaseModel):
     mode: str = "graceful"   # graceful=立即停止（排空在途）；force=强制停止（在途即弃）
 
 
+class TaskRunIn(BaseModel):
+    # 运行时执行机覆盖（前端启动/重试弹窗）：None=不传=spec.agent 原样；
+    # ""=显式本机；"名称/id"=该执行机。覆盖只落本轮历史快照，不改任务 spec。
+    agent: str | None = None
+
+
 def _kit(state: Any, domain: str) -> DomainTaskKit:
     kit = state.task_kits.get(domain)
     if kit is None:  # pragma: no cover - 四域在启动装配，防御性兜底
@@ -54,6 +61,38 @@ async def _call(op, *args, **kwargs):
         raise HTTPException(422, str(exc)) from exc
     except TaskStateError as exc:   # 含子类 TaskNameConflictError（同名占用 409）
         raise HTTPException(409, str(exc)) from exc
+
+
+async def _validate_run_agent(state: Any, domain: str, task_id: str,
+                              agent: str) -> None:
+    """运行时执行机覆盖（body.agent 非空）的同步前置校验：任务 404 先行 +
+    节点存在性/引擎白名单 422（service 层 validate_agent_target）。
+
+    校验放路由层而非 core（分层合同 core 不 import service）；校验先于
+    kit.run 状态翻转，弹窗确认选错立即报错，不留 running 残态。派发时刻
+    dispatch_task 仍全量把关（校验与执行间隙节点被删则异步路径落 failed）。"""
+    kit = _kit(state, domain)
+    current = await kit.get(state.repo, task_id)
+    if current is None:
+        raise HTTPException(404, f"task not found: {task_id}")
+    try:
+        await validate_agent_target(state.repo, current["spec"], agent)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+async def _launch(state: Any, domain: str, task_id: str,
+                  body: TaskRunIn | None, retry: bool) -> dict:
+    """run/retry 共用发起通道：body.agent 运行时执行机覆盖——None（缺省）=
+    spec.agent 原样；""=显式本机；名称=该节点（覆盖只落本轮历史快照，不改
+    任务 spec）。非空值先同步校验节点与引擎（422 先于状态翻转）。"""
+    agent = body.agent if body is not None else None
+    if agent:
+        # RISK: 同步前置校验——选错执行机立即 422，不留 running 残态
+        await _validate_run_agent(state, domain, task_id, agent)
+    kit = _kit(state, domain)
+    op = kit.retry if retry else kit.run
+    return await _call(op, state.repo, task_id, agent=agent)
 
 
 _EXECUTE_MODES = ("now", "scheduled", "manual")
@@ -142,10 +181,11 @@ def build_domain_tasks_router(domain: str, *, allow_resume: bool = False) -> API
         return {"deleted": True}
 
     @router.post(f"{base}/{{task_id}}/run", status_code=202)
-    async def run_task(task_id: str, state: Any = Depends(get_state)):
+    async def run_task(task_id: str, state: Any = Depends(get_state),
+                       body: TaskRunIn | None = None):
         """异步执行：pending 首发 / 终态重跑（同一任务追加历史轮次），
-        立即返回任务快照（running 态），进度走 SSE。"""
-        return await _call(_kit(state, domain).run, state.repo, task_id)
+        立即返回任务快照（running 态），进度走 SSE；body.agent 执行机覆盖见 _launch。"""
+        return await _launch(state, domain, task_id, body, retry=False)
 
     @router.post(f"{base}/{{task_id}}/stop")
     async def stop_task(task_id: str, state: Any = Depends(get_state),
@@ -156,9 +196,10 @@ def build_domain_tasks_router(domain: str, *, allow_resume: bool = False) -> API
                            mode=body.mode if body else "graceful")
 
     @router.post(f"{base}/{{task_id}}/retry", status_code=202)
-    async def retry_task(task_id: str, state: Any = Depends(get_state)):
-        """重试 = 终态任务同配置再跑一轮（同一任务，追加执行历史轮次）。"""
-        return await _call(_kit(state, domain).retry, state.repo, task_id)
+    async def retry_task(task_id: str, state: Any = Depends(get_state),
+                         body: TaskRunIn | None = None):
+        """重试 = 终态任务同配置再跑一轮（同一任务，追加历史轮次）；agent 覆盖同 run。"""
+        return await _launch(state, domain, task_id, body, retry=True)
 
     if allow_resume:
         @router.post(f"{base}/{{task_id}}/resume", status_code=202)

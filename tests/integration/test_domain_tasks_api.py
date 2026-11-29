@@ -137,19 +137,17 @@ class TestDomainTasksApi:
         assert client.post("/api/v1/perf/tasks/nope/run").status_code == 404
 
     def test_perf_sla_ramp_spec_fail_fast(self, client):
-        """SLA 爬坡 spec 校验 fail-fast：未知 SLA 指标 → 任务 failed，
-        error 直达根因（校验在 adapter build_config，经 API 错误通道上浮）。"""
-        task = self._create(client, "perf", {
+        """SLA 爬坡 spec 校验 fail-fast：未知 SLA 指标 → 创建即 422（aeafe8c
+        契约改「保存即报，不落 run 才炸」，指标白名单在 perf_common）。"""
+        r = client.post("/api/v1/perf/tasks", json={"name": "sla-bad", "spec": {
             "engine": "evalscope-perf",
             "target": {"type": "openai_compatible",
                        "base_url": "http://x/v1", "model": "m"},
             "perf": {"prompt": "p", "mode": "ramp",
                      "ramp": {"from": 1, "to": 4, "step": 3,
-                              "sla": {"nope": 1}}}}, name="sla-bad")
-        run = client.post(f"/api/v1/perf/tasks/{task['id']}/run")
-        assert run.status_code == 202
-        final = self._wait_status(client, "perf", task["id"], {"failed"})
-        assert "未知指标" in final["error"]
+                              "sla": {"nope": 1}}}}})
+        assert r.status_code == 422
+        assert "未知指标" in r.json()["detail"]
 
     @pytest.mark.parametrize("domain", ["functional", "accuracy", "perf"])
     def test_run_fail_fast_then_rerun(self, client, domain):
@@ -205,6 +203,42 @@ class TestDomainTasksApi:
         assert dup.json()["status"] == "pending"
         assert dup.json()["retry_of"] is None
         assert dup.json()["history"] is None
+
+    def _register_agent(self, client, name="node-1"):
+        resp = client.post("/api/v1/agents/register",
+                           json={"name": name, "labels": [], "version": "t"})
+        assert resp.status_code == 200
+        return resp.json()
+
+    def test_run_retry_agent_override(self, client):
+        """run/retry body.agent 运行时执行机覆盖：未知节点 / 引擎白名单外 422
+        （先于状态翻转，不留 running 残态）；""=显式本机 202 且本轮快照
+        agent=None；不传 body 完全兼容（spec 原样）。"""
+        task = self._create(client, "perf", {"engine": "pytest"}, name="agentx")
+
+        # 不传 body = 完全兼容：spec 原样，engine=pytest 本地 fail-fast
+        assert client.post(f"/api/v1/perf/tasks/{task['id']}/run").status_code == 202
+        self._wait_status(client, "perf", task["id"], {"failed"})
+
+        # 未知节点 → 422 且任务不被翻成 running（校验先于状态翻转）
+        r = client.post(f"/api/v1/perf/tasks/{task['id']}/run",
+                        json={"agent": "ghost"})
+        assert r.status_code == 422 and "执行机不存在" in r.json()["detail"]
+        assert client.get(f"/api/v1/perf/tasks/{task['id']}").json()["status"] == "failed"
+
+        # 引擎白名单外（pytest 无远程派发资格）→ 422
+        self._register_agent(client, "node-1")
+        r = client.post(f"/api/v1/perf/tasks/{task['id']}/retry",
+                        json={"agent": "node-1"})
+        assert r.status_code == 422 and "不支持远程派发" in r.json()["detail"]
+
+        # ""=显式本机：免节点校验直接 202，本轮快照 agent=None（本地 fail-fast）
+        r = client.post(f"/api/v1/perf/tasks/{task['id']}/retry",
+                        json={"agent": ""})
+        assert r.status_code == 202
+        final = self._wait_status(client, "perf", task["id"], {"failed"})
+        assert final["history"][-1]["spec"]["agent"] is None   # 本轮强制本机
+        assert "agent" not in task["spec"]                     # 任务行 spec 不回写
 
     def test_resume_endpoint_accuracy_only(self, client):
         """断点续推（accuracy 专有端点）：pending 无断点 409；终态任务经 resume

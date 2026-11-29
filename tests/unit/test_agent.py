@@ -46,6 +46,22 @@ def perf_suite():
     }
 
 
+async def test_validate_agent_target(repo):
+    """运行时执行机前置校验（run/retry body.agent）：节点按名称/id 命中；
+    不存在 / 引擎白名单外抛 ValueError（router 映射 422）。"""
+    from aite.service.agent_service import validate_agent_target
+
+    await repo.register_agent("node-1", ["lab"], "t")
+    spec = {"engine": "locust"}
+    assert await validate_agent_target(repo, spec, "node-1")
+    node_id = (await repo.list_agents())[0]["id"]
+    assert await validate_agent_target(repo, spec, node_id) == node_id   # id 亦认
+    with pytest.raises(ValueError, match="执行机不存在"):
+        await validate_agent_target(repo, spec, "ghost")
+    with pytest.raises(ValueError, match="不支持远程派发"):
+        await validate_agent_target(repo, {"engine": "pytest"}, "node-1")
+
+
 class TestAgentMaster:
     @pytest.fixture()
     def client(self, tmp_path):

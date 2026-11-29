@@ -54,6 +54,30 @@ _TRANSFER_EXCLUDED = {"timeseries.json", "timeseries_partial_cache.json"}
 _TRANSFER_SUFFIXES = (".json", ".jsonl", ".txt", ".html", ".log", ".csv")
 
 
+async def _find_agent(repo: Any, node: str) -> dict | None:
+    """按名称或 id 查执行机（派发与运行时前置校验共用）。"""
+    agents = await repo.list_agents()
+    return next((a for a in agents
+                 if a["id"] == node or a["name"] == node), None)
+
+
+async def validate_agent_target(repo: Any, spec: dict, node: str) -> str:
+    """运行时指定执行机的同步前置校验（POST run/retry body.agent）。
+
+    节点存在（名称或 id）+ 任务引擎在 AGENT_ENGINES 白名单，不合法抛
+    ValueError（router 映射 422），返回节点 id。完整派发校验（工具域等）
+    仍在 dispatch_task 异步执行前把关，这里只挡「弹窗选完立即报错」的
+    即时用户错误。"""
+    found = await _find_agent(repo, node)
+    if found is None:
+        raise ValueError(f"执行机不存在: {node}")
+    engine = spec.get("engine")
+    if engine not in AGENT_ENGINES:
+        raise ValueError(f"执行机一期仅支持 {list(AGENT_ENGINES)}，"
+                         f"任务引擎 {engine!r} 不支持远程派发")
+    return found["id"]
+
+
 async def dispatch_task(repo: Any, raw: dict, node: str | None = None) -> dict:
     """校验并创建派发任务：工具域校验 + 引擎白名单 + 节点存在性（名称或 id）。"""
     from aite.service import resolve_suite
@@ -67,9 +91,7 @@ async def dispatch_task(repo: Any, raw: dict, node: str | None = None) -> dict:
                          f"收到 {engine!r}")
     node_id = None
     if node is not None:
-        agents = await repo.list_agents()
-        found = next((a for a in agents
-                      if a["id"] == node or a["name"] == node), None)
+        found = await _find_agent(repo, node)
         if found is None:
             raise ValueError(f"执行机不存在: {node}")
         node_id = found["id"]

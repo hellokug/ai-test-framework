@@ -210,11 +210,16 @@ class DomainTaskKit:
 
     # -------------------------------------------------------- run/stop/retry
     @staticmethod
-    def _open_round(current: dict, trigger: str) -> list[dict]:
-        """开新一轮执行历史：快照当时 spec（审计：每轮结果对应每轮配置）。"""
+    def _open_round(current: dict, trigger: str,
+                    spec: dict | None = None) -> list[dict]:
+        """开新一轮执行历史：快照当时 spec（审计：每轮结果对应每轮配置）。
+
+        spec：本轮实际生效配置（运行时覆盖执行机等 override 合成后）；
+        缺省快照任务行存的 spec。"""
         history = [dict(r) for r in (current.get("history") or [])]
         history.append({"n": len(history) + 1, "trigger": trigger,
-                        "spec": dict(current.get("spec") or {}),
+                        "spec": dict(spec) if spec is not None
+                        else dict(current.get("spec") or {}),
                         "status": TASK_RUNNING,
                         "started_at": utcnow().isoformat()})
         return history
@@ -243,22 +248,32 @@ class DomainTaskKit:
         return rounds
 
     async def run(self, repo: Any, task_id: str, *, trigger: str = "run",
-                  resume: str | None = None) -> dict:
+                  resume: str | None = None,
+                  agent: str | None = None) -> dict:
         """运行：pending 可首发、终态可重跑（同一任务，追加执行历史轮次）。
 
         首发即清空 scheduled_at：手动提前跑或到点触发都消费掉挂起的定时，
         防同一任务被调度器重复拉起。resume：断点续推档位（auto/true/false
         原始值）透传执行器；缺省 None = 普通运行（SuiteTaskExecutor 固定真
-        执行，owner 2026-11-12），续推只经显式 resume 触发进入。"""
+        执行，owner 2026-11-12），续推只经显式 resume 触发进入。
+
+        agent：运行时执行机覆盖（run/retry body.agent，前端启动弹窗）——
+        None=不覆盖（spec.agent 原样）；""=显式本机；"名称"=该执行机。
+        只合成进本轮 ctx 与历史轮快照，任务行 spec 不回写（同一任务每轮
+        可换执行机）。节点存在性/引擎白名单由 router 层前置校验（core 不
+        import service），异步派发时 dispatch_task 仍全量把关。"""
         current = await self._require(repo, task_id)
+        round_spec = dict(current.get("spec") or {})
+        if agent is not None:
+            round_spec["agent"] = agent or None   # ""→None=本机；其余原样覆盖
         started = await repo.update_domain_task(
             self.table, task_id, expect_status=(TASK_PENDING, *TASK_TERMINAL),
             status=TASK_RUNNING, started_at=utcnow(),
             result=None, error=None, finished_at=None, scheduled_at=None,
-            history=self._open_round(current, trigger))
+            history=self._open_round(current, trigger, round_spec))
         if started is None:
             raise TaskStateError("run 仅限 pending 或终态任务（运行中不可重复发起）")
-        ctx = TaskRunContext(self, task_id, dict(started["spec"]), repo,
+        ctx = TaskRunContext(self, task_id, dict(round_spec), repo,
                              started.get("history"), resume=resume)
 
         async def _note_run_id(run_id: str) -> None:
@@ -418,17 +433,19 @@ class DomainTaskKit:
             self._publish(task_id, {"type": "cancelled"})
         self.bus.close(self.channel(task_id))
 
-    async def retry(self, repo: Any, task_id: str) -> dict:
+    async def retry(self, repo: Any, task_id: str,
+                    agent: str | None = None) -> dict:
         """重试 = 终态任务同配置再跑一轮（同一任务，追加执行历史轮次）。
 
         不再新建同级任务（owner 2026-11-12 拍板）：一个任务的多次执行是它的
         历史，不是多个任务。改参重跑走 PATCH（终态可改）+ run；旧 retry_of
-        链字段保留，仅用于读取历史数据。
+        链字段保留，仅用于读取历史数据。agent：运行时执行机覆盖，语义同
+        run（None=spec 原样 / ""=本机 / 名称=该节点）。
         """
         current = await self._require(repo, task_id)
         if current["status"] not in TASK_TERMINAL:
             raise TaskStateError(f"retry 仅限终态任务，当前 {current['status']}")
-        return await self.run(repo, task_id, trigger="retry")
+        return await self.run(repo, task_id, trigger="retry", agent=agent)
 
     async def duplicate(self, repo: Any, task_id: str) -> dict:
         """复制 = 开分支变体：同 spec 新建 pending 任务（任意状态可用）。
