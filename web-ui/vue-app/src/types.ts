@@ -597,6 +597,9 @@ export interface PerfTimeseries {
   /** 逐档时序（档位标签 + 计划并发；老运行无 load 时前端由此推导负载档案） */
   series?: { users?: number | null; run?: number; label?: string; points: unknown[] }[];
   errors?: { key: string; count: number }[];
+  /** 无码失败（resp_codes "0" 桶）正则归类分布：timeout/conn_refused/...，
+   * other = 码未落库 + 未识别（perf 从 logs/perf.log 归类，locust 逐请求归类） */
+  err_types?: Record<string, number>;
   summaries?: RunSummary[];
   stop?: { graceful?: boolean; reason?: string; force_stop_minutes?: number | null } | null;
   /** 实际负载档案（collect 落盘）：实际执行档位标签 + 最大并发（开环 rate 档为 null） */

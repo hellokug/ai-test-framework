@@ -724,6 +724,7 @@ export function mockPerfTimeseries(runId: number): PerfTimeseries {
     const wave = Math.sin(i / 3) * 60;
     const codes: Record<string, number> = { "200": 3 + (i % 2) };
     if (i === 7) codes["429"] = 1;
+    if (i === 11) codes["0"] = 1;   // 无码失败（超时/连接错误类）
     return {
       t,
       ts: base + t,
@@ -753,6 +754,7 @@ export function mockPerfTimeseries(runId: number): PerfTimeseries {
       { key: "HTTP 429 too many requests", count: 3 },
       { key: "timeout", count: 1 },
     ],
+    err_types: { timeout: 1 },
     summaries: mockPerfRun(runId)?.summaries || [],
     load: { axis: "parallel", levels: ["perf:c8"], max_concurrency: 8 },
     stop: null,

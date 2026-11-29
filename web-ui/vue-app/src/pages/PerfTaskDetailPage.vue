@@ -19,6 +19,7 @@ import { useColModel } from "../composables/useColModel";
 import type { HistoryRound, PerfLoadInfo, PerfTimeseries, RunLogs, RunRecord, RunSummary, Task } from "../types";
 import { baseAxis, baseTooltip, clockAxis, getChartTheme, type ChartTheme } from "../utils/chart";
 import { fmtNum, roundDur, shortTime } from "../utils/format";
+import { codeLegend, codeValue, normCodeKey, respCodeKeys } from "../utils/respCodes";
 import StatusLamp from "../components/StatusLamp.vue";
 import EChart from "../components/EChart.vue";
 import PerfFormDrawer from "../components/PerfFormDrawer.vue";
@@ -324,7 +325,7 @@ const CHART_DEFS: MetricDef[] = [
     sub: () => "桶内 cached / 总 prompt tokens（引擎 timeline 无缓存字段时缺测）",
     avgKey: "cache_hit", colorIdx: 2, avgName: "命中率", pct: true },
   { id: "resp", title: "响应码统计",
-    sub: () => "桶内完成请求按响应码计数（引擎取不到码的失败计「失败」）" },
+    sub: () => "桶内完成请求按响应码计数（引擎取不到码的失败计 0，归类见上方错误归类）" },
 ];
 
 const bucketSeconds = computed(() => ts.value?.bucket_seconds ?? 5);
@@ -365,26 +366,22 @@ function lineOpt(def: MetricDef, t: ChartTheme): ChartOption | null {
   };
 }
 
-/** 响应码堆叠柱图：点内 resp_codes（{码: 数}），数值码升序、"error" 最后；
- * 200 绿、失败橙红、其余错误码黄 */
+/** 响应码堆叠柱图：点内 resp_codes（{码: 数}），数值码升序、无码失败 "0" 沉底
+ * （旧产物 "error" 键读侧归一，utils/respCodes）；200 绿、无码失败橙红、其余
+ * 错误码黄 */
 function respOpt(t: ChartTheme): ChartOption | null {
   const data = pts.value;
   if (!data.length) return null;
-  const keys = [...new Set(data.flatMap((p) => Object.keys(p.resp_codes || {})))];
+  const keys = respCodeKeys(data);
   if (!keys.length) return null;
-  keys.sort((a, b) => {
-    const ea = a === "error", eb = b === "error";
-    if (ea !== eb) return ea ? 1 : -1;
-    return Number(a) - Number(b);
-  });
   const series: ChartOption[] = keys.map((c) => ({
-    name: c === "200" ? "200 成功" : c === "error" ? "失败（未记录码）" : c,
+    name: codeLegend(c),
     type: "bar",
     stack: "resp",
     barMaxWidth: 26,
     itemStyle: { color: c === "200" ? t.palette[2]
-      : c === "error" ? t.palette[7] : t.palette[3] },
-    data: data.map((p) => p.resp_codes?.[c] ?? 0),
+      : c === "0" ? t.palette[7] : t.palette[3] },
+    data: data.map((p) => codeValue(p.resp_codes, c)),
   }));
   return {
     animation: false,
@@ -587,8 +584,8 @@ const reqTotals = computed(() => {
 });
 
 /** 响应码分布聚合：combined 逐点 resp_codes 求和——"200" 记成功侧（两引擎
- * 成功请求统一记 200），其余码与 "error" 记失败侧；时序点全无响应码（极旧
- * 产物）返回 null → 卡片对应区显示缺测 */
+ * 成功请求统一记 200），其余码与无码失败（旧 "error"/新 "0"，键归一）记失败
+ * 侧；时序点全无响应码（极旧产物）返回 null → 卡片对应区显示缺测 */
 const codeStats = computed(() => {
   const ok: Record<string, number> = {};
   const bad: Record<string, number> = {};
@@ -597,12 +594,17 @@ const codeStats = computed(() => {
     for (const [c, n] of Object.entries(p.resp_codes || {})) {
       if (!n) continue;
       seen = true;
-      const dst = c === "200" ? ok : bad;
-      dst[c] = (dst[c] ?? 0) + n;
+      const k = normCodeKey(c);
+      const dst = k === "200" ? ok : bad;
+      dst[k] = (dst[k] ?? 0) + n;
     }
   }
   return seen ? { ok, bad } : null;
 });
+
+/** 错误归类（err_types，根级）：无码失败（0 桶）按正则归类的分布，other =
+ * 码未落库（evalscope 1.12.0 失败行不写码列）+ 未识别文本；缺键/空 → 不渲染 */
+const errTypes = computed(() => ts.value?.err_types ?? null);
 
 /** 总览分位矩阵：指标族 × overall 行键（avg/p50/p90/p95/p99/max，两引擎同
  * 键名，缺档显示 —，取数与 STAT_COLS 同口径） */
@@ -767,9 +769,13 @@ const PCT_HEADS = ["avg", "p50", "p90", "p95", "p99", "max"];
               <span v-else class="faint">—</span>
               <span class="ov-lab">失败码</span>
               <template v-if="codeStats && Object.keys(codeStats.bad).length">
-                <span v-for="(n, c) in codeStats.bad" :key="`bad-${c}`" class="ov-chip bad mono">{{ c === "error" ? "未记录码" : c }} × {{ n }}</span>
+                <span v-for="(n, c) in codeStats.bad" :key="`bad-${c}`" class="ov-chip bad mono">{{ normCodeKey(c) }} × {{ n }}</span>
               </template>
               <span v-else class="faint">无失败请求</span>
+              <template v-if="errTypes && Object.keys(errTypes).length">
+                <span class="ov-lab">错误归类</span>
+                <span v-for="(n, k) in errTypes" :key="`et-${k}`" class="ov-chip bad mono" :title="`无码失败归类：${k}`">0 · {{ k }} × {{ n }}</span>
+              </template>
             </div>
             <div class="tbl-wrap">
               <table class="ov-matrix">
