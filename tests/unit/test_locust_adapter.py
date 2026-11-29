@@ -253,7 +253,8 @@ class TestTemplate:
                        "constant_pacing", 'itls', 'tpot_ms',
                        "_Pacer", "EXTRA_BODY", "JITTER",
                        '"Accept-Encoding": "identity"',
-                       "prompt_tokens_details", "cached_tokens"):
+                       "prompt_tokens_details", "cached_tokens",
+                       "except RequestException"):
             assert marker in text
         # CPU 回归守卫：逐字节读开销 ~80×/请求，gevent hub 饱和致 TTFT 尖峰
         # （守卫针对调用形态，模板注释里的"勿改 chunk_size=1"提示不受影响）
@@ -339,7 +340,7 @@ class TestCollect:
 
     def test_series_resp_codes_and_cache_hit(self, tmp_path):
         """时序点补响应码计数与桶级缓存命中率（详情页两图数据源）：
-        成功记 "200"、失败按 error 前缀解析码、非 HTTP 错误归 "error"；
+        成功记 "200"、失败按 error 前缀解析码、非 HTTP 错误无码归 "0"；
         命中率 = Σcached/Σprompt×100（只取回传明细请求，显式 0 保留）。"""
         recs = [_ok_rec(t=100.0, prompt_tokens=100.0, cached_tokens=40.0),
                 _ok_rec(t=100.9, prompt_tokens=100.0, cached_tokens=20.0),
@@ -355,7 +356,7 @@ class TestCollect:
         assert pts[0.0]["resp_ok"] == 2
         assert pts[0.0]["cache_hit"] == pytest.approx(30.0)
         # 桶 1：显式 cached_tokens=0 保留（命中率 0.0% 而非缺测）+ 非 HTTP 错误
-        assert pts[1.0]["resp_codes"] == {"200": 1, "error": 1}
+        assert pts[1.0]["resp_codes"] == {"200": 1, "0": 1}
         assert pts[1.0]["cache_hit"] == 0.0
         # combined 继承同形状（大屏曲线数据源）
         assert all("resp_codes" in p and "cache_hit" in p for p in ts["combined"])
@@ -383,6 +384,22 @@ class TestCollect:
         assert by_metric["success_rate"].value == pytest.approx(1 / 3)
         ts = json.loads((tmp_path / "timeseries.json").read_text(encoding="utf-8"))
         assert ts["errors"] == [{"key": "HTTP 429", "count": 2}]
+        assert "err_types" not in ts   # 只有 HTTP 码失败 → 0 桶为空不落键
+
+    def test_zero_code_err_types(self, tmp_path):
+        """非 HTTP 错误（连接/超时）→ "0" 桶 + err_types 归类，other = 未识别。"""
+        recs = [_ok_rec(t=1.0),
+                {"t": 2.0, "ok": 0, "tokens": 0, "error": "Request timed out"},
+                {"t": 2.5, "ok": 0, "tokens": 0,
+                 "error": "Connection refused by peer"},
+                {"t": 3.0, "ok": 0, "tokens": 0, "error": "weird failure"}]
+        self._one_level(tmp_path, recs)
+        LocustAdapter().collect(make_request(work_dir=tmp_path))
+        ts = json.loads((tmp_path / "timeseries.json").read_text(encoding="utf-8"))
+        pts = {p["t"]: p for s in ts["series"] for p in s["points"]}
+        assert pts[0.0]["resp_codes"] == {"200": 1}
+        assert sum(p["resp_codes"].get("0", 0) for p in pts.values()) == 3
+        assert ts["err_types"] == {"conn_refused": 1, "other": 1, "timeout": 1}
 
     def test_combined_staircase_and_labels(self, tmp_path):
         """combined 全场阶梯：按墙钟排序、t 重定基全场首秒；series 带 label。"""

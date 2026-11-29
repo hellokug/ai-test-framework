@@ -52,7 +52,9 @@ from aite.tools.perf_common import (
     LOWER_IS_BETTER,
     append_metric_rows,
     attach_threshold_verdict,
+    classify_error,
     export_prompts,
+    finalize_err_types,
     generate_synthetic_prompts,
     overall_metrics_map,
     resolve_durations,
@@ -79,6 +81,7 @@ import time
 import gevent
 from gevent.lock import Semaphore
 from locust import HttpUser, constant, constant_pacing, task
+from requests.exceptions import RequestException
 
 URL = os.environ["AITE_LOCUST_URL"]
 MODEL = os.environ["AITE_LOCUST_MODEL"]
@@ -244,29 +247,41 @@ class ChatUser(HttpUser):
         t0 = time.perf_counter()
         # stream=True：真流式观测（TTFT/ITL/TPOT 的前提）——False 时响应
         # 完整缓冲后一次读取，所有到达间隔为 0（观测全废）
-        with self.client.post(URL, json=payload, name="POST /chat/completions",
-                              catch_response=True, timeout=300,
-                              stream=True) as resp:
-            if resp.status_code != 200:
-                resp.failure(f"HTTP {resp.status_code}: {resp.text[:200]}")
-                _record({"t": time.time(), "ok": 0,
-                         "error": f"HTTP {resp.status_code}"})
-                trace.update({"ok": 0, "status": resp.status_code,
-                              "error": f"HTTP {resp.status_code}",
-                              "t": time.time(),
-                              "response": {"_text": resp.text[:200]}})
+        try:
+            with self.client.post(URL, json=payload,
+                                  name="POST /chat/completions",
+                                  catch_response=True, timeout=300,
+                                  stream=True) as resp:
+                if resp.status_code != 200:
+                    resp.failure(f"HTTP {resp.status_code}: "
+                                 f"{resp.text[:200]}")
+                    _record({"t": time.time(), "ok": 0,
+                             "error": f"HTTP {resp.status_code}"})
+                    trace.update({"ok": 0, "status": resp.status_code,
+                                  "error": f"HTTP {resp.status_code}",
+                                  "t": time.time(),
+                                  "response": {"_text": resp.text[:200]}})
+                    _trace(trace)
+                    return
+                rec = (self._stream_metrics(resp, t0, trace) if STREAM
+                       else self._json_metrics(resp, t0, trace))
+                rec["t"] = time.time()
+                rec["ok"] = 1
+                _record(rec)
+                trace.update({"t": rec["t"], "latency_ms": rec["latency_ms"],
+                              "ttft_ms": rec["ttft_ms"], "tokens": rec["tokens"],
+                              "prompt_tokens": rec["prompt_tokens"]})
                 _trace(trace)
-                return
-            rec = (self._stream_metrics(resp, t0, trace) if STREAM
-                   else self._json_metrics(resp, t0, trace))
-            rec["t"] = time.time()
-            rec["ok"] = 1
-            _record(rec)
-            trace.update({"t": rec["t"], "latency_ms": rec["latency_ms"],
-                          "ttft_ms": rec["ttft_ms"], "tokens": rec["tokens"],
-                          "prompt_tokens": rec["prompt_tokens"]})
+                resp.success()
+        except RequestException as exc:   # RISK: 捕获面 = 全部 requests 异常（含流中断），一律记失败行——不重试不吞数
+            # 连接错误/读超时：client 异常穿出 task，此前这类请求完全不进
+            # metrics（请求计数缺失、无文本可归类）——就地记失败行，error
+            # 文本归 "0" 桶 + classify_error 归类（aite 侧 _err_types）
+            err = (str(exc) or exc.__class__.__name__)[:200]
+            _record({"t": time.time(), "ok": 0, "error": err})
+            trace.update({"ok": 0, "status": None, "error": err,
+                          "t": time.time(), "response": None})
             _trace(trace)
-            resp.success()
 
 
     def _stream_metrics(self, resp, t0: float, trace: dict) -> dict:
@@ -626,11 +641,14 @@ class LocustAdapter(ToolAdapter):
         # ---- 秒级时序（请求完成时刻 epoch → 1s 桶）----
         series, combined = self._series_from_recs(all_recs)
         from aite.tools import serialize_summaries  # 懒导入：包 __init__ 注册适配器，顶层导入成环
+        err_types = self._err_types(all_recs)
         timeseries: dict = {"engine": self.name, "run_name": req.run_name,
                             "bucket_seconds": 1.0,
                             "series": series, "combined": combined,
                             "errors": self._errors_summary(all_recs),
                             "summaries": serialize_summaries(out.rows)}
+        if err_types:
+            timeseries["err_types"] = err_types
         write_timeseries(out, Path(cfg["output_dir"]).parent, timeseries)
         out.report_files.update(glob_report_files(Path(cfg["output_dir"]).parent, (
             "locust_raw/**/*.html",
@@ -853,9 +871,9 @@ class LocustAdapter(ToolAdapter):
             else:
                 b["fails"] += 1
                 err = str(r.get("error") or "")
-                # "HTTP 429" → "429"；非 HTTP 错误（连接/超时）→ "error"
+                # "HTTP 429" → "429"；非 HTTP 错误（连接/超时）无码 → "0"
                 code = (err[5:].split(":", 1)[0].strip()
-                        if err.startswith("HTTP ") else "error")
+                        if err.startswith("HTTP ") else "0") or "0"
                 b["codes"][code] = b["codes"].get(code, 0) + 1
         t0_global = min(sec for _u, sec in by_user_sec)
         series: list[dict] = []
@@ -902,6 +920,25 @@ class LocustAdapter(ToolAdapter):
         return [{"key": k, "count": c} for k, c in
                 sorted(errs.items(), key=lambda kv: -kv[1])]
 
+    def _err_types(self, recs: list[dict]) -> dict[str, int]:
+        """无码失败（resp_codes "0" 桶）归类计数（timeseries.err_types 数据源，
+        与 perf 侧 log 归类同口径）：非 HTTP 错误文本 → classify_error，
+        other = "0" 桶总数 − Σ归类（未识别文本）；HTTP 码失败有自己的桶，
+        不进 err_types。"""
+        zero_total = 0
+        cats: dict[str, int] = {}
+        for r in recs:
+            if r.get("ok") or not r.get("error"):
+                continue
+            err = str(r["error"])
+            if err.startswith("HTTP "):
+                continue
+            zero_total += 1
+            cat = classify_error(err)
+            if cat:
+                cats[cat] = cats.get(cat, 0) + 1
+        return finalize_err_types(cats, zero_total)
+
     def list_tasks(self) -> list[dict]:
         """locust 无任务目录概念，返回单一 chat 压测伪任务（指标清单）。"""
         return [{
@@ -941,8 +978,11 @@ def rebuild_timeseries(work_dir: Path) -> dict | None:
     series, combined = adapter._series_from_recs(recs)
     if not series:
         return None
+    err_types = adapter._err_types(recs)
     merged = {**old, "series": series, "combined": combined,
               "errors": adapter._errors_summary(recs)}
+    if err_types:
+        merged["err_types"] = err_types
     # RISK: 读路径（web_service）调用时回写重建产物到 work_dir（同 evalscope 自愈写回）
     ts_path.write_text(json.dumps(merged, ensure_ascii=False), encoding="utf-8")
     return merged
@@ -1024,9 +1064,10 @@ def partial_timeseries(work_dir: Path) -> dict | None:
                               "threshold": None, "passed": None,
                               "higher_is_better": name not in LOWER_IS_BETTER})
     resp = {"engine": "locust", "run_name": work_dir.name,
-            "bucket_seconds": 1.0, "version": 3, "partial": True,
+            "bucket_seconds": 1.0, "version": 4, "partial": True,
             "series": series, "combined": combined,
             "errors": adapter._errors_summary(recs),
+            "err_types": adapter._err_types(recs),
             "sla": None, "stop": None, "load": None,
             "summaries": summaries}
     ts_cache_save(ts_cache_path(work_dir), sig, {"resp": resp})

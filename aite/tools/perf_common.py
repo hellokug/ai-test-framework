@@ -697,6 +697,51 @@ def collapse_stream_chunks(chunks: list) -> list:
             mask_payload(chunks[-1])]
 
 
+# ---------------- 无码失败归类（resp_codes "0" 桶的文本级错误分布）----------------
+
+# 正则按序匹配（小写化后搜索），顺序 = 特异性降序：timeout 的 "Connection ...
+# timed out" 不含 refused/reset 词不冲突，但 refused/reset 必须在 closed 之前
+# （"connection refused" 也含 "connection" 前缀）。中英双份：子进程报错文本随
+# 系统 locale 走（中文 Windows OS 错误是中文）。类别键两引擎共用、前端直显。
+_ERR_TYPE_PATTERNS: tuple[tuple[str, str], ...] = (
+    ("timeout", r"timed\s*out|timeout|超时"),
+    ("conn_refused", r"connection\s+refused|connectionrefusederror"
+                     r"|clientconnectorerror|积极拒绝"),
+    ("conn_reset", r"connection\s+reset|reset\s+by\s+peer|connection\s+aborted"
+                   r"|server\s*disconnected|强迫关闭|连接重置"),
+    ("conn_closed", r"remotedisconnected|remote\s+end\s+closed|connection\s+closed"
+                    r"|incompleter|eoferror|连接被关闭"),
+    ("ssl", r"sslerror|certificate\s+(?:verify|fail)|证书"),
+    ("dns", r"getaddrinfo|name\s+or\s+service\s+not\s+known|nodename"
+            r"|no\s+such\s+host"),
+)
+
+
+def classify_error(text: str) -> str | None:
+    """失败文本 → 归类键（timeout/conn_refused/...），未命中 → None（调用方归
+    other）。perf 侧解析 logs/perf.log 的异常 traceback、locust 侧解析逐请求
+    error 文本，两引擎同一口径；类别键前端原样显示（0 · timeout × 2）。"""
+    if not text:
+        return None
+    low = text.lower()
+    for name, pattern in _ERR_TYPE_PATTERNS:
+        if re.search(pattern, low):
+            return name
+    return None
+
+
+def finalize_err_types(cats: dict[str, int], zero_total: int) -> dict[str, int]:
+    """归类计数 → err_types（排序稳定 + other 余数）：other = 无码失败总数
+    （resp_codes "0" 桶计数）− Σ归类，覆盖 HTTP 码未落库（evalscope 1.12.0
+    不写码列）与未识别文本两类；差值为负（日志行多于库内失败行）不补 other。
+    空表原样返回 {}，调用方按真值判断是否落键。"""
+    out = {k: v for k, v in sorted(cats.items()) if v}
+    rest = zero_total - sum(out.values())
+    if rest > 0:
+        out["other"] = rest
+    return out
+
+
 def ts_cache_path(work_dir: Path) -> Path:
     """运行中部分时序缓存侧车路径（perf/locust 两适配器共用）。"""
     return Path(work_dir) / "timeseries_partial_cache.json"
@@ -710,7 +755,7 @@ def ts_cache_load(path: Path, sig: dict) -> dict | None:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    if not isinstance(data, dict) or data.get("v") != 1 or data.get("sig") != sig:
+    if not isinstance(data, dict) or data.get("v") != 2 or data.get("sig") != sig:
         return None
     return data
 
@@ -720,7 +765,7 @@ def ts_cache_save(path: Path, sig: dict, payload: dict) -> bool:
     False 不影响主结果（缓存是纯加速层，宁缺毋错）。"""
     try:
         tmp = path.with_name(path.name + ".tmp")
-        tmp.write_text(json.dumps({"v": 1, "sig": sig, **payload},
+        tmp.write_text(json.dumps({"v": 2, "sig": sig, **payload},
                                   ensure_ascii=False), encoding="utf-8")
         os.replace(tmp, path)
         return True

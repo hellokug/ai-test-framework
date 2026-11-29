@@ -7,9 +7,11 @@ from aite.tools.perf_common import (
     GUARD_DEFAULTS,
     append_metric_rows,
     attach_threshold_verdict,
+    classify_error,
     collapse_stream_chunks,
     eval_metric_rules,
     expand_extra_flags,
+    finalize_err_types,
     mask_payload,
     overall_metrics_map,
     resolve_guard,
@@ -332,3 +334,48 @@ class TestCollapseStreamChunks:
 
     def test_empty_list(self):
         assert collapse_stream_chunks([]) == []
+
+
+class TestClassifyError:
+    """无码失败文本归类：正则表按序匹配（中英双份，子进程报错随 locale 走），
+    未命中 → None（调用方归 other）。类别键前端原样显示。"""
+
+    def test_categories(self):
+        cases = [
+            ("Request timed out", "timeout"),
+            ("Timeout of 300 seconds exceeded", "timeout"),
+            ("asyncio.TimeoutError", "timeout"),
+            ("等待连接超时", "timeout"),
+            ("Connection refused by peer", "conn_refused"),
+            ("[WinError 10061] 由于目标计算机积极拒绝，无法连接。", "conn_refused"),
+            ("aiohttp.ClientConnectorError: Cannot connect to host localhost:8300",
+             "conn_refused"),
+            ("Connection reset by peer", "conn_reset"),
+            ("Server disconnected without sending a response", "conn_reset"),
+            ("远程主机强迫关闭了一个现有的连接", "conn_reset"),
+            ("Remote end closed connection without response", "conn_closed"),
+            ("ChunkedEncodingError: Connection broken: IncompleteRead(0 bytes read)",
+             "conn_closed"),
+            ("ssl.SSLCertVerificationError: certificate verify failed", "ssl"),
+            ("[Errno -2] Name or service not known", "dns"),
+            ("getaddrinfo failed", "dns"),
+            ("SomethingExploded: boom", None),
+            ("", None),
+        ]
+        for text, want in cases:
+            assert classify_error(text) == want, text
+
+
+class TestFinalizeErrTypes:
+    """err_types 收口：other = 无码失败总数 − Σ归类（负差不补），键序稳定。"""
+
+    def test_remainder_and_clamp(self):
+        assert finalize_err_types({"timeout": 2}, 5) == {"timeout": 2, "other": 3}
+        assert finalize_err_types({"timeout": 2}, 2) == {"timeout": 2}
+        assert finalize_err_types({}, 4) == {"other": 4}
+        assert finalize_err_types({}, 0) == {}
+        # 归类数多于库内失败行（日志残留）不补 other，也不翻转已有键
+        assert finalize_err_types({"timeout": 5}, 2) == {"timeout": 5}
+
+    def test_zero_count_dropped_and_sorted(self):
+        assert finalize_err_types({"b": 1, "a": 0, "c": 2}, 3) == {"b": 1, "c": 2}
