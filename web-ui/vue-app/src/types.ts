@@ -85,6 +85,8 @@ export interface TaskResult {
   passed_cases?: number;
   total_cases?: number;
   error_cases?: number;
+  /** 远程执行机名称（SuiteTaskExecutor agent 分流产物；缺省 = 本机） */
+  executor?: string;
 }
 
 export interface HistoryRound {
@@ -731,4 +733,46 @@ export interface DomainStats {
   running: number;
   scenarios: number;
   vresults: number | null;
+}
+
+/* ---------------- 执行机（模块 G 拉取式纳管：agent 出站注册/心跳） ---------------- */
+
+/** 执行机节点（GET /agents；STALE_AFTER_SECONDS=30s 无心跳判 offline） */
+export interface AgentNode {
+  id: string;
+  name: string;
+  labels: string[];
+  status: "online" | "offline" | string;
+  agent_version?: string | null;
+  current_task_id?: string | null;
+  last_heartbeat: string;
+}
+
+/** 派发任务（GET /agent-tasks；停止协议状态机见 aite/service/agent_service.py） */
+export interface AgentTask {
+  id: string;
+  node_id?: string | null;
+  status:
+    | "queued"
+    | "dispatched"
+    | "running"
+    | "stopping"
+    | "force_stopping"
+    | "done"
+    | "error"
+    | "stale"
+    | string;
+  run_name: string;
+  engine: string;
+  suite_raw?: TaskSpec;
+  result?: {
+    run_id?: number;
+    work_dir?: string;
+    agent?: string;
+    status?: string;
+  } | null;
+  error?: string | null;
+  created_at: string;
+  dispatched_at?: string | null;
+  finished_at?: string | null;
 }

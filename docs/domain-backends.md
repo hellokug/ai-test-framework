@@ -216,7 +216,9 @@ CLI `run` 为同步等待形态（kit.wait）；`--spec` 接受内联 JSON/YAML 
   进程组终止补强 + web/app.py 启动挂载各域 mark_stale + 前端页。
 - **C5 收缩**：前端切到域 API 后，旧 `/runs` 提交与 `/tasks` 统一端点废弃
   （只读端点届时评估保留）。
-- 执行机（模块 G agent）纳管域任务：本期不做，spec 预留 `node` 字段。
+- 执行机（模块 G agent）纳管域任务：压测域已实装（2026-11-29，spec 顶层
+  `agent` 字段 → SuiteTaskExecutor 分流，见 §18）；其余域二期放开（改
+  agent_service 白名单 + executor 分流即可）。
 - 已知限制：工具域（pytest/evalscope-perf/locust 子进程）的 `stop` 当前只终止
   执行协程与状态机，子进程进程组强杀在 C1-C4 各域 executor.cancel 补强。
 
@@ -959,3 +961,46 @@ GET/PATCH/DELETE /api/v1/accuracy/scripts/{script_id}
 
 CLI 双形态：`aite ascenario list/create/delete`、`aite ascript
 list/show/create(--file spec.yaml)/delete`。错误语义 404/409/422 与功能域同口径。
+
+## 18. 执行机纳管与压测远程执行（模块 G，2026-11-29 实装）
+
+**形态**：拉取式 agent（只做出站 HTTP，master 无需可达执行机）。执行机装
+完整 aite 环境（引擎依赖 evalscope/locust 可用）后 `aite agent serve
+--master <master地址> --name <名称> [--labels ...] [--token ...]` 注册即纳管
+（重名接管）；心跳即派发（响应携带认领任务）；30s 无心跳判 stale（在跑
+agent_task 连带 error）。管理页 `/common/agents`（节点卡 live + 派发历史 +
+纳管引导命令生成）。
+
+**spec 契约**：perf spec 顶层 `agent: <执行机名>`（PerfFormDrawer「执行机」
+下拉，缺省 = 本机）→ `SuiteTaskExecutor.execute` 分流 `_execute_on_agent`：
+`agent_service.dispatch_task`（校验引擎白名单 + 节点已注册）→ master **预建
+run 行/work_dir**（`reports/agent/<run_name>/<stamp>`，stamp 派发期定死）→
+run_cb 回填历史轮 → 轮询 agent_task 终态（3s）→ run 行权威口径组
+suite_summary（含 `executor` 字段）。CLI `aite run --agent <节点>` 同协议
+直派（无预建，回传统一入库）。
+
+**停止协议（agent_task 状态机）**：`queued → dispatched → running →
+（stopping | force_stopping）→ done/error/stale`。master 停 perf 任务时双
+保险下传（kit stop 钩子 `cancel` 覆写 + executor 轮询循环检测 ctx 事件）；
+agent 侧 `_watch_stop` 线程轮询消费 → `call_soon_threadsafe` 置
+ToolRunControl 事件 → PerfAdapter 监督循环照常排空/杀树；停止后回传照常
+接收（部分产物入库，与本地优雅停止「run 跑成了、任务 cancelled」口径一致）。
+
+**产物回传双通道**（master 侧现有读取链路零改动生效）：
+
+- 运行中增量：`POST /agent-tasks/{id}/files`（`{path, mode, encoding, data}`，
+  path 穿越校验须落 work_dir 内）。agent `_TaskMonitor` 线程周期上传
+  （15s）：logs/*.log 增量 append（utf8，多字节边界安全截断）；
+  perf_raw/**/benchmark_data.db 快照 replace（sqlite backup API + gzip_b64，
+  直接拷文件丢 WAL）→ master 运行中「日志」tab 与分位时序直接可用；
+  os.replace 撞 master 读取方占用 → 409 agent 下轮重传。
+- 终态随 result payload：`files`（work_dir 全树文本产物按相对路径
+  gzip_b64，.db 除外、单文件 >50MB 跳过记 `files_skipped`）→ master 按原
+  布局落盘重建 + report_files 重映射；`timeseries.json` 单独随
+  payload.timeseries。回传复用预建 run 行（agent_task.result.run_id/work_dir
+  约定键，CLI 直派缺省回退新建）。
+
+**执行机依赖**：个人数据集需在执行机存在同名副本（`loadKind=synthetic`
+固定输出无此依赖）；master 开启 `AITE_WEB_TOKEN` 时 agent 带同一 token。
+测试：tests/unit/test_agent.py（协议层）、tests/unit/test_suite_task_agent.py
+（spec.agent 分流 run/stop 全链）。

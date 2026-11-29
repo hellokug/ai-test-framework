@@ -1737,3 +1737,14 @@ REST/CLI/测试主提交 119c9d9）。静态稿侧本条目范围：
   执行机/后台任务/perf 脚本库）按 owner 11-20 决策照 v1 效果，chaos/manual-eval/agents/
   bg-tasks 真接线为后续任务。vitest 26 用例全绿；依赖 +echarts/+@vue/test-utils/+jsdom。
   纯前端改动，dist 重 build 即生效（aite serve /ui/ 挂载点不变）。
+
+- 2026-11-29｜执行机管理真接线 + 压测表单执行机选择（模块 G 远程执行前端侧，
+  后端同日实装见 docs/domain-backends.md §18）：AgentsPage 纯 mock → live
+  （节点卡 on/offline+心跳相对时间+当前任务+移除按钮、派发历史表、纳管引导
+  命令按 origin 生成一键复制、10s 轮询；template 裸用 import 的 live ref 不
+  自动解包恒 truthy——已用 isLive computed，勿再犯）；新增 api/agents.ts
+  （listAgents/deleteAgent/listAgentTasks）+ types.ts AgentNode/AgentTask +
+  TaskResult.executor；PerfFormDrawer 分区 2 加「执行机」下拉（默认本机，
+  仅在线节点列出 → spec.agent；fillSpec 回填）；PerfTaskDetailPage crumb 显
+  示 执行机=<名>。挂载测试 +2 文件（AgentsPage 5 例/PerfFormDrawer 增 2 例），
+  vitest 151 全绿。后端改动需重启 aite serve 与执行机侧 aite agent serve。

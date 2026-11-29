@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import delete as sa_delete
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 
 from aite.core.interfaces import Repository
 from aite.core.types import (
@@ -697,6 +697,29 @@ class SqlAlchemyRepository(Repository):
                 t.finished_at = utcnow()
             await session.commit()
             return len(tasks)
+
+    async def delete_agent(self, agent_id: str) -> dict | None:
+        """删除执行机节点：有在途任务则拒删（deleted=False）；行不存在返回 None。
+
+        在途状态含停止中（stopping/force_stopping，与
+        aite/service/agent_service.py AGENT_TASK_ACTIVE/STOPPING 手工同步）；
+        历史 agent_task 行不连带删（node_id 悬挂保留审计，展示端回退文案）。"""
+        async with self.db.sessions() as session:
+            row = await session.get(AgentNodeRow, agent_id)
+            if row is None:
+                return None
+            active = (await session.execute(
+                select(func.count()).select_from(AgentTaskRow).where(
+                    AgentTaskRow.node_id == agent_id,
+                    AgentTaskRow.status.in_(("queued", "dispatched", "running",
+                                             "stopping", "force_stopping")))
+            )).scalar_one()
+            if active:
+                return {"deleted": False, "active_tasks": int(active)}
+            # RISK: 删节点不连带删历史 agent_task——node_id 悬挂是刻意的审计保留
+            await session.delete(row)
+            await session.commit()
+            return {"deleted": True, "active_tasks": 0}
 
     async def create_agent_task(self, run_name: str, engine: str, suite_raw: dict,
                                 node_id: str | None = None) -> dict:

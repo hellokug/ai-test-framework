@@ -77,6 +77,11 @@ const modeLabel = computed(() => {
   const p = (task.value?.spec?.perf || {}) as Record<string, unknown>;
   return MODE_LABEL[p.probe ? "probe" : p.ramp || (p.rate && typeof p.rate === "object") ? "ramp" : p.soak ? "soak" : "baseline"] || "—";
 });
+/** 执行机（spec.agent 远程分流；缺省 = 本机，crumb 展示） */
+const executorName = computed(() => {
+  const a = task.value?.spec?.agent;
+  return a ? String(a) : "";
+});
 const running = computed(() => ["running", "stopping", "pending"].includes(task.value?.status || ""));
 const runId = computed(() => {
   if (selRunId.value != null) return selRunId.value;
@@ -649,6 +654,7 @@ const PCT_HEADS = ["avg", "p50", "p90", "p95", "p99", "max"];
         <template #title>{{ task.name || "(未命名)" }} <StatusLamp :status="task.status" /></template>
         <template #crumb>#{{ task.id.slice(0, 8) }} · engine={{ task.spec?.engine || "—" }} · {{ modeLabel }}
             · {{ task.spec?.target?.profile || task.spec?.target?.model || "—" }}
+            <template v-if="executorName"> · 执行机={{ executorName }}</template>
             <template v-if="runId"> · run #{{ String(runId).slice(0, 8) }}</template>
             <template v-if="ts?.partial"> · 运行中实时曲线</template>
             · {{ shortTime(task.started_at) || "未开始" }}

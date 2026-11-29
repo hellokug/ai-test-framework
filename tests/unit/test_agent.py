@@ -184,6 +184,152 @@ class TestAgentMaster:
         assert tasks[0]["status"] == "error"
         assert "offline" in tasks[0]["error"]
 
+    # ------------------------------------------------ 远程执行观测补齐（2026-11-29）
+    def _repo_url(self, tmp_path) -> str:
+        return f"sqlite+aiosqlite:///{tmp_path / 'g.db'}"
+
+    def _stage_prebuilt(self, tmp_path, task_id: str, work_dir,
+                        run_id: str | None = None,
+                        status: str | None = None) -> None:
+        """模拟 SuiteTaskExecutor 派发期预建：agent_task.result 写
+        run_id/work_dir（agent 分流专属），可选翻状态（如 stopping）。"""
+        import asyncio
+
+        from aite.storage import repo_session
+
+        async def _go():
+            async with repo_session(self._repo_url(tmp_path)) as repo:
+                await repo.update_agent_task(
+                    task_id, status=status,
+                    result={"run_id": run_id, "work_dir": str(work_dir),
+                            "agent": "node-1"})
+
+        asyncio.run(_go())
+
+    def test_files_upload_roundtrip(self, client, perf_suite, tmp_path):
+        agent = self._register(client)
+        task = self._dispatch(client, perf_suite, node=agent["name"])
+        work_dir = tmp_path / "master-wd"
+        work_dir.mkdir(parents=True)
+        self._stage_prebuilt(tmp_path, task["id"], work_dir)
+
+        import base64
+        import gzip
+
+        # 日志增量（utf8 append）
+        resp = client.post(f"/api/v1/agent-tasks/{task['id']}/files", json={
+            "path": "logs/perf.log", "mode": "append", "encoding": "utf8",
+            "data": "第一行\n"})
+        assert resp.status_code == 200, resp.text
+        resp = client.post(f"/api/v1/agent-tasks/{task['id']}/files", json={
+            "path": "logs/perf.log", "mode": "append", "encoding": "utf8",
+            "data": "第二行\n"})
+        assert resp.status_code == 200
+        assert (work_dir / "logs" / "perf.log").read_text(encoding="utf-8") \
+            == "第一行\n第二行\n"
+        # db 快照（gzip_b64 replace）
+        blob = base64.b64encode(gzip.compress(b"sqlite-bytes")).decode()
+        resp = client.post(f"/api/v1/agent-tasks/{task['id']}/files", json={
+            "path": "perf_raw/l1/benchmark_data.db", "mode": "replace",
+            "encoding": "gzip_b64", "data": blob})
+        assert resp.status_code == 200
+        assert (work_dir / "perf_raw" / "l1"
+                / "benchmark_data.db").read_bytes() == b"sqlite-bytes"
+        # 路径穿越拒绝
+        bad = client.post(f"/api/v1/agent-tasks/{task['id']}/files", json={
+            "path": "../evil.txt", "data": "x"})
+        assert bad.status_code == 422
+        # 终态后关闭增量通道
+        client.post(f"/api/v1/agent-tasks/{task['id']}/result",
+                    json={"payload": {"status": "error", "error": "boom"}})
+        late = client.post(f"/api/v1/agent-tasks/{task['id']}/files", json={
+            "path": "logs/perf.log", "data": "late"})
+        assert late.status_code == 409
+
+    def test_files_409_without_staged_work_dir(self, client, perf_suite):
+        agent = self._register(client)
+        task = self._dispatch(client, perf_suite, node=agent["name"])
+        resp = client.post(f"/api/v1/agent-tasks/{task['id']}/files",
+                           json={"path": "logs/perf.log", "data": "x"})
+        assert resp.status_code == 409
+
+    def test_delete_agent_blocked_by_active_task(self, client, perf_suite):
+        agent = self._register(client)
+        self._dispatch(client, perf_suite, node=agent["name"])
+        resp = client.delete(f"/api/v1/agents/{agent['id']}")
+        assert resp.status_code == 409          # queued 任务在途 → 拒删
+        client.post(f"/api/v1/agent-tasks/{self._task_id(client)}/result",
+                    json={"payload": {"status": "error", "error": "boom"}})
+        resp = client.delete(f"/api/v1/agents/{agent['id']}")
+        assert resp.status_code == 200          # 终态后可删
+        assert client.get("/api/v1/agents").json()["count"] == 0
+
+    @staticmethod
+    def _task_id(client) -> str:
+        return client.get("/api/v1/agent-tasks").json()["items"][0]["id"]
+
+    def test_receive_reuses_prebuilt_run(self, client, perf_suite, tmp_path):
+        """预建 run 行复用：回传后 run_id 稳定 + files 落盘重建布局。"""
+        import asyncio
+
+        from aite.service.agent_service import serialize_result
+        from aite.storage import repo_session
+        from aite.tools import execute_tool
+
+        agent = self._register(client)
+        task = self._dispatch(client, perf_suite, node=agent["name"])
+        claimed = client.post(f"/api/v1/agents/{agent['id']}/heartbeat",
+                              json={"current_task_id": None}).json()["task"]
+        assert claimed and claimed["id"] == task["id"]
+
+        # master 预建 run 行 + work_dir（照 SuiteTaskExecutor 分流）
+        url = self._repo_url(tmp_path)
+        work_dir = tmp_path / "master-wd"
+
+        async def _prebuild():
+            async with repo_session(url) as repo:
+                suite_id = await repo.upsert_suite("agent-perf", {})
+                return await repo.create_run("agent-perf", {}, suite_id)
+
+        run_id = asyncio.run(_prebuild())
+        self._stage_prebuilt(tmp_path, task["id"], work_dir, run_id=run_id)
+
+        # 模拟 agent：执行 + 终态 serialize（files 含 logs/perf.log）
+        agent_wd = tmp_path / "agent-wd"
+        result, _snap, _req = asyncio.run(
+            execute_tool(claimed["suite_raw"], work_dir=agent_wd))
+        (agent_wd / "logs").mkdir(parents=True, exist_ok=True)
+        (agent_wd / "logs" / "perf.log").write_text("agent log\n",
+                                                    encoding="utf-8")
+        payload = serialize_result(result, agent_wd)
+        assert payload["files"].get("logs/perf.log")
+
+        done = client.post(f"/api/v1/agent-tasks/{task['id']}/result",
+                           json={"payload": payload})
+        assert done.status_code == 200, done.text
+        assert done.json()["run_id"] == run_id      # 预建 run 复用，id 稳定
+        run = client.get(f"/api/v1/runs/{run_id}").json()
+        assert run["status"] == "passed"
+        assert run["details"]["reports"].get("perf.log")
+        assert (work_dir / "logs" / "perf.log").read_text(
+            encoding="utf-8") == "agent log\n"
+        assert (work_dir / "timeseries.json").is_file()
+
+    def test_receive_stopping_state_accepted(self, client, perf_suite,
+                                             tmp_path):
+        """停止中回传接收：排空/截断后的部分产物照常入库（与本地优雅停止一致）。"""
+        agent = self._register(client)
+        task = self._dispatch(client, perf_suite, node=agent["name"])
+        client.post(f"/api/v1/agents/{agent['id']}/heartbeat",
+                    json={"current_task_id": None})
+        self._stage_prebuilt(tmp_path, task["id"], tmp_path / "master-wd",
+                             status="stopping")
+        done = client.post(f"/api/v1/agent-tasks/{task['id']}/result", json={
+            "payload": {"status": "error", "error": "cancelled-by-test"}})
+        assert done.status_code == 200
+        assert client.get(f"/api/v1/agent-tasks/{task['id']}").json()[
+            "status"] == "error"
+
 
 class TestAgentClient:
     def test_run_task_reports_error_for_unknown_engine(self, tmp_path):
@@ -246,3 +392,35 @@ class TestAgentClient:
         got = tasks.get(timeout=2)
         assert got["id"] == "t9"
         assert tasks.empty() or True     # 第二次心跳无任务
+
+    def test_safe_decode_head_multibyte_boundary(self):
+        """日志增量读边界切开 UTF-8 多字节序列：截断尾随留待下轮，不出替换符。"""
+        from aite.service.agent_client import _safe_decode_head
+
+        raw = "中文日志\n".encode()
+        text, consumed = _safe_decode_head(raw[:-2])   # 切掉「志\n」的头两个字节
+        assert text == "中文日" and consumed == len("中文日".encode())
+        text2, consumed2 = _safe_decode_head(raw)
+        assert text2 == "中文日志\n" and consumed2 == len(raw)
+
+    def test_snapshot_db_roundtrip(self, tmp_path):
+        """sqlite backup API 快照 → gzip → 还原可读（WAL 场景数据完整）。"""
+        import gzip
+        import sqlite3
+
+        from aite.service.agent_client import _TaskMonitor
+
+        db = tmp_path / "benchmark_data.db"
+        conn = sqlite3.connect(db)
+        conn.execute("CREATE TABLE t(v TEXT)")
+        conn.execute("INSERT INTO t VALUES ('row1')")
+        conn.commit()
+        conn.close()
+
+        blob = _TaskMonitor._snapshot_db(db)
+        restored = tmp_path / "restored.db"
+        restored.write_bytes(gzip.decompress(blob))
+        conn = sqlite3.connect(restored)
+        rows = conn.execute("SELECT v FROM t").fetchall()
+        conn.close()
+        assert rows == [("row1",)]
