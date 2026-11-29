@@ -754,7 +754,7 @@ export function mockPerfTimeseries(runId: number): PerfTimeseries {
       { key: "HTTP 429 too many requests", count: 3 },
       { key: "timeout", count: 1 },
     ],
-    err_types: { timeout: 1 },
+    err_groups: [{ code: "0", text: "request timeout", count: 1 }],
     summaries: mockPerfRun(runId)?.summaries || [],
     load: { axis: "parallel", levels: ["perf:c8"], max_concurrency: 8 },
     stop: null,
