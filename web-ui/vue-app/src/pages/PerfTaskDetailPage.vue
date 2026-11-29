@@ -327,7 +327,7 @@ const CHART_DEFS: MetricDef[] = [
     sub: () => "桶内 cached / 总 prompt tokens（引擎 timeline 无缓存字段时缺测）",
     avgKey: "cache_hit", colorIdx: 2, avgName: "命中率", pct: true },
   { id: "resp", title: "响应码统计",
-    sub: () => "桶内完成请求按响应码计数（引擎取不到码的失败计 0，失败内容见总览统计失败详情表）" },
+    sub: () => "桶内完成请求按响应码计数（引擎取不到码的失败计 0，失败内容见上方「错误码统计」卡）" },
 ];
 
 const bucketSeconds = computed(() => ts.value?.bucket_seconds ?? 5);
@@ -616,9 +616,9 @@ const codeStats = computed(() => {
   return seen ? { ok, bad } : null;
 });
 
-/** 失败详情表行（err_groups 根级，后端归一并排序直出）：非 200 = (码, 响应体
+/** 错误码统计卡行（err_groups 根级，后端归一并排序直出）：非 200 = (码, 响应体
  * 片段)、无码失败 = ("0", 归一报错原文——request_id 等变量已剥)；旧产物缺键
- * → 表不渲染（chips 兜底） */
+ * → 卡不渲染 */
 const failRows = computed(() => ts.value?.err_groups ?? []);
 
 /** 总览分位矩阵：指标族 × overall 行键（avg/p50/p90/p95/p99/max，两引擎同
@@ -788,8 +788,26 @@ const PCT_HEADS = ["avg", "p50", "p90", "p95", "p99", "max"];
               </template>
               <span v-else class="faint">无失败请求</span>
             </div>
-            <template v-if="failRows.length">
-              <span class="ov-lab" style="display: block; margin: 2px 2px 6px">失败详情</span>
+            <div class="tbl-wrap">
+              <table class="ov-matrix">
+                <thead>
+                  <tr>
+                    <th>指标</th>
+                    <th v-for="th in PCT_HEADS" :key="th">{{ th }}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="row in PCT_ROWS" :key="row.label">
+                    <td class="rowlab">{{ row.label }}</td>
+                    <td v-for="k in row.keys" :key="k" class="num mono">{{ fmtNum(byMetric(k)?.value) ?? "—" }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+                    </CardPanel>
+          <CardPanel v-if="failRows.length" style="margin-bottom: 14px" title="错误码统计">
+            <template #extra><span class="sub">失败请求按报错内容归并（同类一行，request_id 等变量已剥；引擎不落内容时显示占位）</span></template>
+            <div style="padding: 10px 12px">
               <div class="tbl-wrap">
                 <table class="ov-matrix">
                   <thead>
@@ -808,22 +826,6 @@ const PCT_HEADS = ["avg", "p50", "p90", "p95", "p99", "max"];
                   </tbody>
                 </table>
               </div>
-            </template>
-            <div class="tbl-wrap">
-              <table class="ov-matrix">
-                <thead>
-                  <tr>
-                    <th>指标</th>
-                    <th v-for="th in PCT_HEADS" :key="th">{{ th }}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr v-for="row in PCT_ROWS" :key="row.label">
-                    <td class="rowlab">{{ row.label }}</td>
-                    <td v-for="k in row.keys" :key="k" class="num mono">{{ fmtNum(byMetric(k)?.value) ?? "—" }}</td>
-                  </tr>
-                </tbody>
-              </table>
             </div>
                     </CardPanel>
           <CardPanel v-for="def in CHART_DEFS" :key="def.id" style="margin-bottom: 14px">
