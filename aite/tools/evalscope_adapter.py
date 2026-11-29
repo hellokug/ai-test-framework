@@ -150,14 +150,19 @@ def _metric_name(m: dict) -> str:
     return str((ident or {}).get("name") or m.get("name") or "score")
 
 
+# 占位子集名（evalscope 单科目/无拆分基准的兜底名，不区分大小写）
+_PLACEHOLDER_SUBSETS = {"default", "default_subset", "main"}
+
+
 def _subset_stats(data: dict) -> list[dict]:
     """报告 JSON → 子集级统计 [{metric, name, score, num, aggregate}]。
 
     evalscope v2 报告结构：metrics[].categories[].subsets[]
     （name/score/num/is_aggregate）；聚合子集（bfcl_v4 的 agentic/overall
     等，由基准自身加权合成）带 aggregate=True。兼容旧版 metrics[].subsets
-    （dict {子集: 分} 或平铺 list）。default_subset（单子集基准占位）与
-    无分数条目不进统计——没有拆分就没必要展示。
+    （dict {子集: 分} 或平铺 list）。占位子集名（default/default_subset/
+    main，单科目或无拆分基准的兜底名）剔除后 ≤1 个真子集 → 整份不产出
+    ——单子集/单科 run 没有拆分对比意义。
     """
     out: list[dict] = []
     seen: set[tuple[str, str]] = set()
@@ -186,7 +191,10 @@ def _subset_stats(data: dict) -> list[dict]:
             out.append({"metric": metric, "name": str(name),
                         "score": float(score), "num": int(num or 0),
                         "aggregate": agg})
-    return out
+    # 占位子集（default/main 等，无拆分语义）剔除后只剩 ≤1 个真子集 →
+    # 整份不产出（单子集/单科 run 没有对比意义，ifeval 全 default 表是噪声）
+    real = [e for e in out if e["name"].lower() not in _PLACEHOLDER_SUBSETS]
+    return real if len(real) > 1 else []
 
 
 _PROGRESS_RE = re.compile(

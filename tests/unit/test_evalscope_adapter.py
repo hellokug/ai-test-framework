@@ -97,6 +97,27 @@ class TestCollectSubsetStats:
         write_report(tmp_path, payload)
         assert EvalscopeAdapter().collect(make_req(tmp_path)).subsets == {}
 
+    def test_placeholder_only_subsets_dropped(self, tmp_path):
+        # ifeval 型：多指标下全是占位名 default → 剔除后 0 个真子集 → 不产出
+        payload = v2_report(metric_name="prompt_level_strict_acc")
+        payload["metrics"][0]["subsets"] = [
+            {"name": "default", "score": 0.5, "num": 2},
+            {"name": "default", "score": 0.6, "num": 2},
+            {"name": "default", "score": 0.7, "num": 2},
+            {"name": "default", "score": 0.8, "num": 2},
+        ]
+        write_report(tmp_path, payload)
+        assert EvalscopeAdapter().collect(make_req(tmp_path)).subsets == {}
+
+    def test_single_real_subset_dropped(self, tmp_path):
+        # 单科 run（mmlu 只选 astronomy）：1 个真子集无对比意义 → 不产出
+        payload = v2_report(ds="mmlu")
+        payload["metrics"][0]["categories"] = [{
+            "name": ["mmlu"], "num": 3, "score": 0.9,
+            "subsets": [{"name": "astronomy", "score": 0.9, "num": 3}]}]
+        write_report(tmp_path, payload, ds="mmlu")
+        assert EvalscopeAdapter().collect(make_req(tmp_path, dataset="mmlu")).subsets == {}
+
     def test_legacy_dict_subsets(self, tmp_path):
         # 旧版报告：metrics[].subsets 是 {子集名: 分} 平铺 dict
         write_report(tmp_path, {"dataset_name": "ceval", "score": 0.6,
