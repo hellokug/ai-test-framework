@@ -36,3 +36,28 @@ export function respCodeKeys(
 export function codeLegend(c: string): string {
   return c === "200" ? "200 成功" : c === "0" ? "0（无码失败）" : c;
 }
+
+export interface FailDetailRow {
+  code: string;
+  count: number;
+  kind: string;
+}
+
+/** 失败详情表行（总览统计卡表单）：无码失败（0）按 err_types 归类一行一类
+ * （条数降序在前），HTTP 码失败一行一码（码升序在后，归类即码本身）。
+ * 旧产物无 err_types 时 0 桶无明细行 → 返回空数组（表不渲染，chips 兜底）。 */
+export function failDetailRows(
+  bad: RespCodes | undefined,
+  errTypes: Record<string, number> | null | undefined,
+): FailDetailRow[] {
+  const rows: FailDetailRow[] = [];
+  for (const [k, n] of Object.entries(errTypes ?? {})) {
+    if (n) rows.push({ code: "0", count: n, kind: k });
+  }
+  rows.sort((a, b) => b.count - a.count);
+  const coded = Object.entries(bad ?? {})
+    .filter(([c, n]) => c !== "0" && n)
+    .sort((a, b) => Number(a[0]) - Number(b[0]));
+  for (const [c, n] of coded) rows.push({ code: c, count: n, kind: `HTTP ${c}` });
+  return rows;
+}

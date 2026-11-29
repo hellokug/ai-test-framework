@@ -19,7 +19,7 @@ import { useColModel } from "../composables/useColModel";
 import type { HistoryRound, PerfLoadInfo, PerfTimeseries, RunLogs, RunRecord, RunSummary, Task } from "../types";
 import { baseAxis, baseTooltip, clockAxis, getChartTheme, type ChartTheme } from "../utils/chart";
 import { fmtNum, roundDur, shortTime } from "../utils/format";
-import { codeLegend, codeValue, normCodeKey, respCodeKeys } from "../utils/respCodes";
+import { codeLegend, codeValue, failDetailRows, normCodeKey, respCodeKeys } from "../utils/respCodes";
 import StatusLamp from "../components/StatusLamp.vue";
 import EChart from "../components/EChart.vue";
 import PerfFormDrawer from "../components/PerfFormDrawer.vue";
@@ -327,7 +327,7 @@ const CHART_DEFS: MetricDef[] = [
     sub: () => "桶内 cached / 总 prompt tokens（引擎 timeline 无缓存字段时缺测）",
     avgKey: "cache_hit", colorIdx: 2, avgName: "命中率", pct: true },
   { id: "resp", title: "响应码统计",
-    sub: () => "桶内完成请求按响应码计数（引擎取不到码的失败计 0，归类见上方错误归类）" },
+    sub: () => "桶内完成请求按响应码计数（引擎取不到码的失败计 0，归类见总览统计失败详情表）" },
 ];
 
 const bucketSeconds = computed(() => ts.value?.bucket_seconds ?? 5);
@@ -620,6 +620,11 @@ const codeStats = computed(() => {
  * 码未落库（evalscope 1.12.0 失败行不写码列）+ 未识别文本；缺键/空 → 不渲染 */
 const errTypes = computed(() => ts.value?.err_types ?? null);
 
+/** 失败详情表（错误码|条数|归类）：0 桶归类行 + HTTP 码行，utils/respCodes
+ * 组装；旧产物无 err_types 时 0 桶无明细 → 表不渲染（chips 兜底） */
+const failRows = computed(() =>
+  failDetailRows(codeStats.value?.bad, errTypes.value));
+
 /** 总览分位矩阵：指标族 × overall 行键（avg/p50/p90/p95/p99/max，两引擎同
  * 键名，缺档显示 —，取数与 STAT_COLS 同口径） */
 const PCT_ROWS: { label: string; keys: string[] }[] = [
@@ -791,6 +796,27 @@ const PCT_HEADS = ["avg", "p50", "p90", "p95", "p99", "max"];
                 <span v-for="(n, k) in errTypes" :key="`et-${k}`" class="ov-chip bad mono" :title="`无码失败归类：${k}`">0 · {{ k }} × {{ n }}</span>
               </template>
             </div>
+            <template v-if="failRows.length">
+              <span class="ov-lab" style="display: block; margin: 2px 2px 6px">失败详情</span>
+              <div class="tbl-wrap">
+                <table class="ov-matrix">
+                  <thead>
+                    <tr>
+                      <th>错误码</th>
+                      <th>条数</th>
+                      <th>归类</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="r in failRows" :key="`${r.code}-${r.kind}`">
+                      <td class="mono">{{ r.code }}</td>
+                      <td class="num mono">{{ r.count }}</td>
+                      <td class="mono">{{ r.kind }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </template>
             <div class="tbl-wrap">
               <table class="ov-matrix">
                 <thead>
