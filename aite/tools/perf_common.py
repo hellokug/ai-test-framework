@@ -171,6 +171,60 @@ def resolve_sla(cfg: dict, *, allow: bool) -> list[dict]:
     return rules
 
 
+GUARD_DEFAULTS = {
+    "max_error_rate": 0.2,     # 失败率 ≥ 20% 命中一次熔断检查
+    "min_samples": 30,         # 样本数不足不评估（避开起步抖动）
+    "warmup_s": 180.0,         # 起压热身期不评估（秒）
+    "check_interval_s": 30.0,  # 熔断检查间隔（秒）
+    "trips_required": 2,       # 连续命中次数（单次抖动不熔断）
+}
+"""错误率熔断默认值（2026-11-29 长稳把后端压挂事故的防复发项）。
+
+语义：起压 warmup_s 后每 check_interval_s 对运行中库做一次快照读数，
+累计失败率 ≥ max_error_rate 且样本 ≥ min_samples 记一次命中；连续
+trips_required 次命中 → 协停排空在途（排空超预算升级杀树）。
+"""
+
+
+def resolve_guard(cfg: dict) -> dict | None:
+    """perf.guard → 校验并回填默认值（缺省键=默认开启；null/false=显式关闭）。
+
+    防「对濒死目标满载锤到预算尽头」（2026-11-29 长稳压挂事故防复发项）。
+    渐进式延迟退化类判据不在此列——阈值语义待定，当前由整场预算截断收集
+    + 事后阈值判定覆盖。
+    """
+    raw = cfg.get("guard")
+    if raw is None:
+        return None if "guard" in cfg else dict(GUARD_DEFAULTS)
+    if raw is False:
+        return None
+    guard = {} if raw is True else None
+    if isinstance(raw, dict):
+        guard = dict(raw)
+    if guard is None:
+        raise ValueError("perf.guard 须为映射 / true / null（false=显式关闭）")
+    unknown = set(guard) - set(GUARD_DEFAULTS)
+    if unknown:
+        raise ValueError(f"perf.guard 未知键 {sorted(unknown)}"
+                         f"（可用: {sorted(GUARD_DEFAULTS)}）")
+    merged = {**GUARD_DEFAULTS, **guard}
+    rate = merged["max_error_rate"]
+    if not isinstance(rate, (int, float)) or isinstance(rate, bool) \
+            or not 0 < rate < 1:
+        raise ValueError("perf.guard.max_error_rate 须为 0~1 之间的数字")
+    for key in ("min_samples", "trips_required"):
+        v = merged[key]
+        if not isinstance(v, int) or isinstance(v, bool) or v < 1:
+            raise ValueError(f"perf.guard.{key} 须为 ≥1 的整数")
+    for key in ("warmup_s", "check_interval_s"):
+        v = merged[key]
+        if not isinstance(v, (int, float)) or isinstance(v, bool) or v < 0:
+            raise ValueError(f"perf.guard.{key} 须为 ≥0 的数字（秒）")
+    if merged["check_interval_s"] == 0:
+        raise ValueError("perf.guard.check_interval_s 须 >0（秒）")
+    return merged
+
+
 def sla_verdict(metrics: dict, rules: list[dict]) -> tuple[bool, str | None]:
     """档级指标 × SLA 规则组 → (规则组是否合规, 首个违反指标)。
 

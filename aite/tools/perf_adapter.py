@@ -129,6 +129,7 @@ from aite.tools.perf_common import (
     overall_metrics_map,
     positive_ints,
     resolve_durations,
+    resolve_guard,
     resolve_load,
     resolve_mode_parallel,
     resolve_sla,
@@ -1162,6 +1163,31 @@ def _resolve_force_stop_seconds(cfg: dict) -> float | None:
     return float(value) * 60.0
 
 
+def _timeout_progress_rows(output_dir: Path) -> int:
+    """看门狗超时收口的进度证据：各档 benchmark_data.db 已完成请求行数合计。
+
+    长稳类任务（number 上限远大于预算内可完成量）跑满整场预算是预期终态，
+    不该整轮判 failed 把样本作废——库里有已完成请求即按截断收集收口；
+    整库读不出/空库维持报错（真挂死仍要显式失败）。live=False 语义：调用
+    时子进程已被杀，热日志由 _open_db_readable 副本恢复兜底。"""
+    rows = 0
+    for db in Path(output_dir).glob("**/benchmark_data.db"):
+        opened = _open_db_readable(db, live=False)
+        if opened is None:
+            continue
+        conn, tmp_dir = opened
+        try:
+            rows += int(conn.execute(
+                "SELECT COUNT(*) FROM result").fetchone()[0])
+        except sqlite3.Error:
+            pass
+        finally:
+            conn.close()
+            if tmp_dir is not None:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+    return rows
+
+
 @register_tool("evalscope-perf")
 class PerfAdapter(ToolAdapter):
     name = "evalscope-perf"
@@ -1211,6 +1237,7 @@ class PerfAdapter(ToolAdapter):
             "dataset": dataset,   # run 阶段导出 prompt 文件用
             "synthetic": synthetic,   # run 阶段生成 prompt 文件用
             "open_loop": open_loop,   # collect 档位标签用（perf:q<rate>）
+            "guard": resolve_guard(cfg),   # 单档错误率熔断（_supervise 消费）
         }
         if sla:
             # SLA 爬坡：逐档执行计划——每档单值梯度独立拼参（probe_args 必空，
@@ -1273,6 +1300,8 @@ class PerfAdapter(ToolAdapter):
         }
         if outcome.get("force_reason"):
             info["reason"] = outcome["force_reason"]
+        elif outcome.get("guard_reason"):
+            info["reason"] = outcome["guard_reason"]
         if cfg.get("force_stop_seconds") is not None:
             info["force_stop_minutes"] = cfg["force_stop_seconds"] / 60.0
         return info
@@ -1469,16 +1498,22 @@ class PerfAdapter(ToolAdapter):
     def _supervise(self, proc: subprocess.Popen, cfg: dict,
                    control: ToolRunControl | None, stop_file: Path,
                    log_path: Path, wrapped: bool, outcome: dict) -> str:
-        """监督循环：0.5s 轮询退出码 + 停止事件 + 双截止（强制时长/整场预算）。
+        """监督循环：0.5s 轮询退出码 + 停止事件 + 双截止（强制时长/整场预算）
+        + 单档错误率熔断。
 
         立即停止：cancel_event 置位 → 写协停请求文件（wrapper 触发策略软退
         出：停止派发、排空在途）；排空超 GRACEFUL_DRAIN_BUDGET_S → 升级杀树。
-        强制停止：force_event 置位 / force_stop_seconds 到时 → 立即杀树。"""
+        强制停止：force_event 置位 / force_stop_seconds 到时 → 立即杀树。
+        错误率熔断（单档路径独有，gated 逐档已有 SLA 门）：对濒死目标不再
+        满载锤到预算尽头——持续高错误率即协停（同排空升级语义）。"""
         start = time.monotonic()
         force_at = (start + cfg["force_stop_seconds"]
                     if cfg.get("force_stop_seconds") is not None else None)
         overall_at = start + cfg["timeout"]
         drain_at: float | None = None
+        guard = None if cfg.get("level_label") else cfg.get("guard")
+        guard_state = ({"trips": 0, "next": start + guard["warmup_s"]}
+                       if guard else None)
         while True:
             rc = proc.poll()
             if rc is not None:
@@ -1498,15 +1533,80 @@ class PerfAdapter(ToolAdapter):
                 if not stop_file.exists():
                     self._write_stop_file(stop_file, log_path, wrapped)
                     drain_at = now + GRACEFUL_DRAIN_BUDGET_S
-                elif drain_at is not None and now >= drain_at:
-                    return self._kill(proc, log_path, outcome, _HOW_FORCE,
-                                      f"排空在途超 {GRACEFUL_DRAIN_BUDGET_S:g}s 未返回"
-                                      "（服务端挂死），升级强制停止")
+            # 排空升级独立判定：guard 协停（cancel_event 未置位）同样要能
+            # 在预算内升级杀树，否则熔断后服务端挂死会干等到整场超时
+            if drain_at is not None and now >= drain_at:
+                return self._kill(proc, log_path, outcome, _HOW_FORCE,
+                                  f"排空在途超 {GRACEFUL_DRAIN_BUDGET_S:g}s 未返回"
+                                  "（服务端挂死），升级强制停止")
+            if guard_state is not None and now >= guard_state["next"]:
+                guard_state["next"] = now + guard["check_interval_s"]
+                reason = self._guard_check(cfg, guard_state)
+                if reason:
+                    outcome["stop_requested"] = True
+                    outcome["guard_reason"] = reason
+                    guard_state = None   # 已触发，后续轮询不再评估
+                    self._log_marker(log_path,
+                                     f"ERROR_RATE_GUARD_TRIPPED — {reason}")
+                    logger.warning("perf 错误率熔断协停：%s", reason)
+                    if not stop_file.exists():
+                        self._write_stop_file(stop_file, log_path, wrapped)
+                        drain_at = now + GRACEFUL_DRAIN_BUDGET_S
             if now >= overall_at:
                 kill_tree(proc)
                 self._log_marker(log_path, f"SUBPROCESS TIMEOUT after {cfg['timeout']}s")
                 return _HOW_TIMEOUT
             time.sleep(SUPERVISE_POLL_INTERVAL_S)
+
+    def _guard_check(self, cfg: dict, state: dict) -> str | None:
+        """错误率熔断检查一轮：读运行中库累计失败率，连续命中 trips_required
+        次即熔断。库打不开/无表/样本不足 → 计数清零视为无新证据（宁缺毋错，
+        2026-11-27 长稳 test1 实踩：读库持锁会弄死 evalscope 写者）。返回
+        熔断原因文本（None = 继续）。"""
+        guard = cfg["guard"]
+        opened = self._guard_db_snapshot(cfg)
+        if opened is None:
+            state["trips"] = 0
+            return None
+        conn, tmp_dir = opened
+        try:
+            total, failed = conn.execute(
+                "SELECT COUNT(*), COALESCE(SUM(NOT success), 0)"
+                " FROM result").fetchone()
+        except sqlite3.Error:
+            state["trips"] = 0
+            return None
+        finally:
+            conn.close()
+            if tmp_dir is not None:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+        if total < guard["min_samples"]:
+            state["trips"] = 0
+            return None
+        if failed / total < guard["max_error_rate"]:
+            state["trips"] = 0
+            return None
+        state["trips"] += 1
+        if state["trips"] < guard["trips_required"]:
+            return None
+        return (f"累计错误率 {failed}/{total}={failed / total:.0%} ≥ "
+                f"{guard['max_error_rate']:.0%}（连续 {state['trips']} 次命中）"
+                "——请求协停排空在途")
+
+    @staticmethod
+    def _guard_db_snapshot(cfg: dict) -> tuple | None:
+        """运行中档库最新快照（live=True：绝不 ro 直开持锁——快照拷贝路径，
+        写者无感）；无库/消失 → None（宁缺毋错）。"""
+        stats = []
+        for db in Path(cfg["output_dir"]).glob("**/benchmark_data.db"):
+            try:
+                stats.append((db.stat().st_mtime, db))
+            except OSError:
+                continue
+        if not stats:
+            return None
+        newest = max(stats, key=lambda pair: pair[0])[1]
+        return _open_db_readable(newest, live=True)
 
     @staticmethod
     def _write_stop_file(stop_file: Path, log_path: Path, wrapped: bool) -> None:
@@ -1569,6 +1669,16 @@ class PerfAdapter(ToolAdapter):
                                "——按完成处理继续采集，结果可信度请核对"
                                " error_rate 与样本跨度", cfg["timeout"],
                                summaries[0].parent)
+                return
+            progress = _timeout_progress_rows(Path(cfg["output_dir"]))
+            if progress:
+                logger.warning("压测子进程超时（%ss）但目标仍在出数（库内 %s"
+                               " 条已完成请求）——按截断收集收口，不整轮判"
+                               " failed（样本跨度与 error_rate 请核对详情页）",
+                               cfg["timeout"], progress)
+                self._log_marker(log_path,
+                                 f"TIMEOUT_TRUNCATED_COLLECTION — 库内 "
+                                 f"{progress} 条已完成请求，按截断收集")
                 return
             raise RuntimeError(f"压测超时（{cfg['timeout']}s），日志: {log_path}")
         if proc.returncode != 0:

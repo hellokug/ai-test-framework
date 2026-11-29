@@ -509,6 +509,76 @@ class TestDuration:
         PerfAdapter()._exec(cfg, control)
         assert launch_holder["args"][0].endswith("evalscope.exe")   # 直跑无 wrapper
 
+    def test_exec_plain_timeout_with_db_progress_collects(self, tmp_path, monkeypatch):
+        """无看门狗的普通超时但目标仍在出数（库有已完成请求）→ 按截断收集
+        不整轮报 failed（2026-11-29 长稳 test1 跑满预算 58 分钟样本作废教训）。"""
+        cfg = PerfAdapter().build_config(make_request(work_dir=tmp_path, perf={
+            "prompt": "p", "parallel": [4], "number": 8}))
+        cfg["timeout"] = 1
+        db = (Path(cfg["output_dir"]) / "m" / "parallel_4_number_8"
+              / "benchmark_data.db")
+        db.parent.mkdir(parents=True)
+        conn = sqlite3.connect(db)
+        conn.execute("CREATE TABLE result (id INTEGER PRIMARY KEY,"
+                     " success INTEGER)")
+        conn.executemany("INSERT INTO result (success) VALUES (?)",
+                         [(1,)] * 12)
+        conn.commit()
+        conn.close()
+        import aite.tools.perf_adapter as pp
+        monkeypatch.setattr(pp, "kill_tree", lambda p: None)
+        self._stub_evalscope(monkeypatch, tmp_path, _FakeProc([None] * 10_000))
+        outcome = PerfAdapter()._exec(cfg)                    # 不应抛错
+        assert outcome["how"] == "timeout"
+        log = (tmp_path / "logs" / "perf.log").read_text(encoding="utf-8")
+        assert "TIMEOUT_TRUNCATED_COLLECTION" in log
+
+    def test_exec_guard_trips_on_sustained_error_rate(self, tmp_path, monkeypatch):
+        """错误率熔断（默认开启）：持续高错误率连续命中 → 写协停文件，子进程
+        软退出后按 stop_requested+guard_reason 收口（不强杀、不报错）。"""
+        cfg = PerfAdapter().build_config(make_request(work_dir=tmp_path, perf={
+            "prompt": "p", "parallel": [4], "number": 8,
+            "guard": {"warmup_s": 0.05, "check_interval_s": 0.05,
+                      "min_samples": 2, "max_error_rate": 0.5}}))
+        db = (Path(cfg["output_dir"]) / "m" / "parallel_4_number_8"
+              / "benchmark_data.db")
+        db.parent.mkdir(parents=True)
+        conn = sqlite3.connect(db)
+        conn.execute("CREATE TABLE result (id INTEGER PRIMARY KEY,"
+                     " success INTEGER)")
+        conn.executemany("INSERT INTO result (success) VALUES (?)",
+                         [(1,), (1,), (0,), (0,)])
+        conn.commit()
+        conn.close()
+        self._stub_evalscope(monkeypatch, tmp_path, _FakeProc([None] * 200))
+        outcome = PerfAdapter()._exec(cfg)
+        assert outcome["how"] == "exit"
+        assert outcome["stop_requested"] is True
+        assert "错误率" in outcome["guard_reason"]
+        stop_file = tmp_path / "perf_control" / "stop_request.json"
+        assert stop_file.is_file()
+        log = (tmp_path / "logs" / "perf.log").read_text(encoding="utf-8")
+        assert "ERROR_RATE_GUARD_TRIPPED" in log
+
+    def test_guard_check_resets_below_threshold(self, tmp_path):
+        """错误率未达阈值 → 不熔断且命中计数清零（连续命中语义；样本
+        达 min_samples 边界即评估）。"""
+        cfg = PerfAdapter().build_config(make_request(work_dir=tmp_path, perf={
+            "prompt": "p", "parallel": [4], "number": 8}))
+        db = (Path(cfg["output_dir"]) / "m" / "parallel_4_number_8"
+              / "benchmark_data.db")
+        db.parent.mkdir(parents=True)
+        conn = sqlite3.connect(db)
+        conn.execute("CREATE TABLE result (id INTEGER PRIMARY KEY,"
+                     " success INTEGER)")
+        conn.executemany("INSERT INTO result (success) VALUES (?)",
+                         [(1,)] * 29 + [(0,)])
+        conn.commit()
+        conn.close()
+        state = {"trips": 1}
+        assert PerfAdapter()._guard_check(cfg, state) is None
+        assert state["trips"] == 0
+
     def test_collect_tolerates_truncated_summary(self, tmp_path):
         """看门狗截断可能杀在写盘中途：损坏产出跳过，其余轮次照常收集。"""
         d = tmp_path / "perf_raw" / "m" / "sla_parallel_8_run_0"

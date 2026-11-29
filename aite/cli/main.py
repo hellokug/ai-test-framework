@@ -680,8 +680,12 @@ def serve(
     log_dir = Path("logs")   # 跟随启动时 CWD（与 ./aite.db、./reports 同一约定）
     console.print(f"[bold]aite[/bold] v{__version__} serving on http://{host}:{port}，"
                   f"日志落盘 {log_dir}：{APP_LOG_NAME} 业务 / {SERVER_LOG_NAME} 访问·服务器")
+    # RISK: timeout_graceful_shutdown=15——停机流程挂起时 15s 后强制退出，
+    # 根除「监听已关、进程不退」的僵尸态（2026-11-29 长稳压挂事故现场形态）；
+    # 在途请求 15s 内未完成会被切断，后台任务多时按需调大
     uvicorn.run(application, host=host, port=port, reload=reload,
-                log_config=build_web_log_config(log_dir))
+                log_config=build_web_log_config(log_dir),
+                timeout_graceful_shutdown=15)
 
 
 @app.command()

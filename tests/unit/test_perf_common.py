@@ -4,6 +4,7 @@ import pytest
 
 from aite.tools.base import ToolRunResult
 from aite.tools.perf_common import (
+    GUARD_DEFAULTS,
     append_metric_rows,
     attach_threshold_verdict,
     collapse_stream_chunks,
@@ -11,6 +12,7 @@ from aite.tools.perf_common import (
     expand_extra_flags,
     mask_payload,
     overall_metrics_map,
+    resolve_guard,
     resolve_sla,
     sla_verdict,
     validate_metric_rules,
@@ -196,6 +198,27 @@ class TestResolveSla:
         rules = resolve_sla({"ramp": {"from": 1, "to": 2, "step": 1, "sla": {"ttft_ms": 3000}}},
                             allow=True)
         assert rules == [{"metric": "ttft_ms", "op": "<", "value": 3000.0}]
+
+
+class TestResolveGuard:
+    def test_default_on_absent_off_explicit(self):
+        """缺省键=默认开启；null/false=显式关闭；true=全默认。"""
+        assert resolve_guard({}) == dict(GUARD_DEFAULTS)
+        assert resolve_guard({"guard": None}) is None
+        assert resolve_guard({"guard": False}) is None
+        assert resolve_guard({"guard": True}) == dict(GUARD_DEFAULTS)
+
+    def test_merge_override_and_invalid(self):
+        """映射=逐键覆盖；未知键/非法值显式报错（评估前失败优于中途事故）。"""
+        merged = resolve_guard({"guard": {"max_error_rate": 0.5}})
+        assert merged["max_error_rate"] == 0.5
+        assert merged["min_samples"] == GUARD_DEFAULTS["min_samples"]
+        with pytest.raises(ValueError, match="未知键"):
+            resolve_guard({"guard": {"nope": 1}})
+        with pytest.raises(ValueError, match="max_error_rate"):
+            resolve_guard({"guard": {"max_error_rate": 1.5}})
+        with pytest.raises(ValueError, match="须为"):
+            resolve_guard({"guard": "on"})
 
 
 class TestSlaVerdict:
