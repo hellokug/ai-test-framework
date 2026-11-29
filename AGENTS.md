@@ -295,8 +295,8 @@ tests/integration/test_accuracy_assets_api.py -q`；功能资产层 →
   `perf_common.normalize_error_text/group_errors`（request_id/uuid/长 hex/URL
   剥离，同类报错一行，ERR_TEXT_CAP=120）→ timeseries 根级
   `err_groups: [{code,text,count}]`（version 5，web_service `!=5` 触发旧产物
-  自愈；ts_cache v3）→ 前端 PerfTaskDetailPage 总览统计卡失败详情表
-  （错误码|条数|错误内容，failRows 直连 ts.err_groups）+ types.ts
+  自愈；ts_cache v3）→ 前端 PerfTaskDetailPage 详情 tab 独立「错误码统计」卡
+  （错误码|条数|错误内容，failRows 直连 ts.err_groups，无失败不渲染卡）+ types.ts
   PerfTimeseries.err_groups → 测试 test_perf_common
   TestNormalizeErrorText/TestGroupErrors、test_perf_adapter
   TestZeroCodeErrTypes、test_locust_adapter test_err_groups_with_body。
