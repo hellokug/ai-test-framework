@@ -101,7 +101,7 @@ describe("PerfFormDrawer 挂载（v2 五分区）", () => {
     expect(dsSel).toBeTruthy();
   });
 
-  it("扩展参数行式布局：参数名标签 + ? 说明徽标 + custom_json 输入", async () => {
+  it("扩展参数行式布局：参数银行面板（分页）+ 域专属行 + custom_json 输入", async () => {
     const w = await newDrawer();
     const labels = w.findAll(".p-label").map((l) => l.text());
     for (const key of ["temperature", "top_p", "seed", "custom_json"]) {
@@ -109,6 +109,49 @@ describe("PerfFormDrawer 挂载（v2 五分区）", () => {
     }
     expect(w.findAll(".p-label .q").length).toBeGreaterThanOrEqual(10); // ? 徽标成批存在
     expect(w.findAll("textarea").length).toBeGreaterThanOrEqual(1); // custom_json 兜底
+    // 参数银行：max_tokens 本域排除（数据/负载卡专属入口），27 项分页（10/页）
+    expect(labels.some((t) => t.startsWith("max_tokens"))).toBe(false);
+    expect(w.find(".genparams .hint").text()).toContain("共 27 个常用参数");
+    expect(w.find(".gp-pager").text()).toContain("共 27 个");
+  });
+
+  it("参数银行序列化：显式键原样进 perf，其余键并入 custom_json（手写同键优先）", async () => {
+    const w = await newDrawer({ mode: "edit", task: mkTask() });
+    const setRow = async (label: string, value: string) => {
+      const row = w.findAll(".p-row").find((r) => r.find(".p-label").text().startsWith(label));
+      await row!.find("input").setValue(value);
+    };
+    await setRow("temperature", "0.5");   // 显式映射键 → perf.temperature
+    await w.findAll(".gp-pager .pg").find((p) => p.text().includes("下一页"))!.trigger("click");
+    await setRow("presence_penalty", "0.3");   // 非显式键 → custom_json 兜底通道
+    await w.findAll("textarea")[0].setValue('{"ignore_eos": true, "presence_penalty": 0.9}');
+    await w.findAll("button").find((b) => b.text() === "保存配置")!.trigger("click");
+    await flushPromises();
+    expect(mockPerf.patchTask).toHaveBeenCalledTimes(1);
+    const [, body] = mockPerf.patchTask.mock.calls[0] as unknown as [string, { spec: Record<string, any> }];
+    expect(body.spec.perf.temperature).toBe(0.5);
+    expect(body.spec.perf.custom_json).toEqual({ ignore_eos: true, presence_penalty: 0.9 }); // 手写 JSON 同键优先
+  });
+
+  it("edit 态 custom_json 银行键抽回面板字段，非银行键留在 textarea", async () => {
+    const w = await newDrawer({
+      mode: "edit",
+      task: mkTask({
+        perf: {
+          baseline: { parallel: 8 },
+          dataset: "场景A",
+          custom_json: { ignore_eos: true, min_p: 0.2, echo: true },
+        },
+      }),
+    });
+    const inputValue = (label: string) => {
+      const row = w.findAll(".p-row").find((r) => r.find(".p-label").text().startsWith(label))!;
+      return (row.find("input").element as HTMLInputElement).value;
+    };
+    expect(inputValue("min_p")).toBe("0.2");
+    const echoRow = w.findAll(".p-row").find((r) => r.find(".p-label").text().startsWith("echo"))!;
+    expect((echoRow.find("select").element as HTMLSelectElement).value).toBe("true");
+    expect((w.findAll("textarea")[0].element as HTMLTextAreaElement).value).toBe('{"ignore_eos":true}');
   });
 
   it("阈值判定：edit 态列表形状回填（指标/op/not 还原）", async () => {

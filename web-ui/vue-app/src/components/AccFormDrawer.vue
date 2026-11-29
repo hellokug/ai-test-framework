@@ -26,6 +26,8 @@ import DsPicker from "./DsPicker.vue";
 import DrawerShell from "./DrawerShell.vue";
 import FormSection from "./FormSection.vue";
 import FormField from "./FormField.vue";
+import GenParamsPanel from "./GenParamsPanel.vue";
+import { collectGenParams, emptyGenValues, genValueToForm, isBankKey } from "../utils/genParams";
 
 const props = defineProps<{
   mode: "new" | "edit" | "copy";
@@ -63,10 +65,6 @@ const form = reactive({
   batch: "",
   timeout: "",
   resume: "auto",
-  maxTokens: "",
-  temperature: "",
-  topP: "",
-  topK: "",
   genSeed: "",
   thinking: "",
   advJson: "",
@@ -82,6 +80,8 @@ const form = reactive({
   scriptModelKey: "",
 });
 const custom = reactive({ baseUrl: "", modelName: "", keySel: "", keyEnv: "" });
+/** 模型参数银行（28 常用参数分页面板）→ extra_args.generation_config（stop→stop_seqs） */
+const gen = ref<Record<string, string>>(emptyGenValues());
 
 const isEditState = computed(() => props.mode === "edit" || props.mode === "copy");
 
@@ -187,10 +187,21 @@ onMounted(async () => {
     form.timeout = extra.timeout_s !== undefined ? String(extra.timeout_s) : "";
     form.resume = String(spec.tools?.resume || "auto");
     const gc = (extra.generation_config || {}) as Record<string, unknown>;
-    form.maxTokens = gc.max_tokens !== undefined ? String(gc.max_tokens) : "";
-    form.temperature = gc.temperature !== undefined ? String(gc.temperature) : "";
-    form.topP = gc.top_p !== undefined ? String(gc.top_p) : "";
-    form.topK = gc.top_k !== undefined ? String(gc.top_k) : "";
+    // 模型参数银行回填：bank 键 → 面板（stop_seqs→stop）；seed/reasoning_effort 域专属在下面单独回填；
+    // 其余 gc 长尾键收进 advJson.generation_config 保留（collect 时 assign 回 gc，键集与面板不重叠）
+    Object.assign(gen.value, emptyGenValues());
+    const advGc: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(gc)) {
+      if (k === "stop_seqs") {
+        gen.value.stop = genValueToForm(v);
+      } else if (k === "seed" || k === "reasoning_effort") {
+        /* 域专属：genSeed / thinking 在下方单独回填 */
+      } else if (isBankKey(k)) {
+        gen.value[k] = genValueToForm(v);
+      } else {
+        advGc[k] = v;
+      }
+    }
     form.genSeed = gc.seed !== undefined ? String(gc.seed) : "";
     form.thinking = gc.reasoning_effort !== undefined ? String(gc.reasoning_effort) : "";
     const judge = spec.tools?.judge as { profile?: string; prompt_template?: string } | undefined;
@@ -204,10 +215,11 @@ onMounted(async () => {
       form.thMode = "自定义";
       form.thRows = Object.entries(th).map(([metric, val]) => ({ metric, val: String(val) }));
     }
-    // 高级 JSON：extra_args 中除已知键外的部分（dataset_args 等）
+    // 高级 JSON：extra_args 中除已知键外的部分（dataset_args 等）+ generation_config 非银行长尾
     const known = new Set(["seed", "eval_batch_size", "timeout_s", "generation_config"]);
     const adv: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(extra)) if (!known.has(k)) adv[k] = v;
+    if (Object.keys(advGc).length) adv.generation_config = advGc;
     form.advJson = Object.keys(adv).length ? JSON.stringify(adv, null, 2) : "";
     if (form.datasets.length && !benchmarks.value.some((b) => form.datasets.includes(b.name))) {
       // 脚本/历史数据集不在基准目录（local 等）：补进行选中集展示
@@ -344,14 +356,18 @@ function collectCustomSpec(): { spec: TaskSpec; name: string } {
   if (form.batch.trim()) extra.eval_batch_size = Number(form.batch.trim());
   if (form.timeout.trim()) extra.timeout_s = Number(form.timeout.trim());
   const gc: Record<string, unknown> = {};
-  const num = (v: string, key: string) => {
-    if (v.trim() !== "") gc[key] = Number(v.trim());
-  };
-  num(form.maxTokens, "max_tokens");
-  num(form.temperature, "temperature");
-  num(form.topP, "top_p");
-  num(form.topK, "top_k");
-  num(form.genSeed, "seed");
+  // 模型参数银行 → generation_config（stop → evalscope 原生键 stop_seqs；数值不合法抛错）
+  const genVals = collectGenParams(gen.value);
+  if (genVals.stop !== undefined) {
+    genVals.stop_seqs = genVals.stop;
+    delete genVals.stop;
+  }
+  Object.assign(gc, genVals);
+  if (form.genSeed.trim()) {
+    const sn = Number(form.genSeed.trim());
+    if (!Number.isInteger(sn)) throw new Error("生成 seed 须为整数");
+    gc.seed = sn;
+  }
   if (form.thinking) gc.reasoning_effort = form.thinking; // thinking 控件 → evalscope 原生键
   const known = new Set(["seed", "eval_batch_size", "timeout_s", "generation_config"]);
   const advRaw = form.advJson.trim();
@@ -642,30 +658,29 @@ async function saveAsScript(): Promise<void> {
                         </FormField>
           </FormSection>
 
-          <FormSection num="4" title="扩展参数" sub="generation_config + 高级 JSON">
-            <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px 14px">
-              <div class="ns-field"><label>max_tokens</label><input v-model="form.maxTokens" class="in" placeholder="如 8192" /></div>
-              <div class="ns-field"><label>temperature</label><input v-model="form.temperature" class="in" placeholder="如 0" /></div>
-              <div class="ns-field"><label>top_p</label><input v-model="form.topP" class="in" /></div>
-              <div class="ns-field"><label>top_k</label><input v-model="form.topK" class="in" /></div>
-              <div class="ns-field"><label>生成 seed</label><input v-model="form.genSeed" class="in" placeholder="generation_config.seed" /></div>
-              <div class="ns-field">
-                <label>thinking</label>
+          <FormSection num="4" title="扩展参数" sub="模型参数银行（分页 10/页）→ generation_config + thinking + 高级 JSON">
+            <GenParamsPanel v-model="gen" />
+            <div class="keyrow" style="gap: 14px; margin-top: 8px">
+              <FormField label="生成 seed" q="generation_config.seed，固定后同配置可复现" style="flex: 1">
+                <input v-model="form.genSeed" class="in" placeholder="整数（可空）" />
+              </FormField>
+              <FormField label="thinking" q="映射 evalscope 原生键 reasoning_effort" style="flex: 1">
                 <select v-model="form.thinking" class="in">
                   <option value="">—</option>
                   <option value="low">low</option>
                   <option value="medium">medium</option>
                   <option value="high">high</option>
                 </select>
-              </div>
+              </FormField>
             </div>
-            <FormField style="margin-top: 6px" label="高级 JSON">              <div style="flex: 1">
+            <FormField style="margin-top: 6px" label="高级 JSON">
+              <div style="flex: 1">
                 <textarea v-model="form.advJson" class="in" rows="5" spellcheck="false" placeholder='长尾透传：{"dataset_args": {"ceval": {"subset_list": ["computer_network"]}}, "generation_config": {"stop_seqs": [...]}}（dataset_args 按基准覆盖元数据；保护键会被拒）' />
                 <div class="hint" style="font-size: 11.5px; color: var(--tx3); margin-top: 5px">
                   humaneval 判分需 review_timeout ≥60（默认 4s 出假 0 分）；常用：subset_list 钉科目 / few_shot_num / review_timeout
                 </div>
               </div>
-                        </FormField>
+            </FormField>
           </FormSection>
 
           <FormSection num="5" title="指标阈值" sub="判定口径（不配 = 仅记录）">

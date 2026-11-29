@@ -119,6 +119,21 @@ def _request_url() -> str:
     return base if base.endswith(_COMPLETIONS) else base + _COMPLETIONS
 
 
+def _task_gen_params() -> dict:
+    """任务级默认生成参数（``AITE_FT_GEN_PARAMS`` env JSON，pytest_adapter 注入）。
+
+    缺失/损坏静默返回 {}（参数是可选增强，坏 JSON 不卡死全部用例）。
+    """
+    raw = os.environ.get("AITE_FT_GEN_PARAMS")
+    if not raw:
+        return {}
+    try:
+        val = json.loads(raw)
+    except ValueError:
+        return {}
+    return val if isinstance(val, dict) else {}
+
+
 def _merge_headers(custom: dict | None) -> dict:
     """默认鉴权头 ⊕ 用例 ``_headers``：同键覆盖（键大小写不敏感）、null = 删除该头。"""
     headers = {"Authorization": f"Bearer {os.environ.get('AITE_FT_API_KEY') or 'EMPTY'}"}
@@ -159,6 +174,8 @@ def _post(client: httpx.Client, messages: list, *, tools: list | None,
       平台详情页据此原样展示请求头/体
     - ``stream: true`` 走 SSE 流式：逐块拼接，返回伪响应（finish_reason 取末块），
       额外带 ``_chunks``（块数）与 ``_sse_ok``（data: [DONE] 正常收尾）
+    - 任务级默认生成参数（env ``AITE_FT_GEN_PARAMS``，suite ``tools.extra_args.gen_params``）
+      先并入请求体，用例 params 同键覆盖
     - ``expect_error=True``（用例配了 http_status）：错误响应是被测对象，
       不重试、不 raise，原样返回 ``{"_status": 码, "_body": ...}``
     - 请求构造控制（params 下划线前缀，不进 payload）：``_omit_messages``
@@ -172,6 +189,7 @@ def _post(client: httpx.Client, messages: list, *, tools: list | None,
     payload: dict = {
         "model": _required_env("AITE_FT_MODEL"),
         **({"messages": messages} if not ctl.get("_omit_messages") else {}),
+        **_task_gen_params(),  # RISK: 请求体合并顺序即语义（任务级默认在下、用例 params 同键覆盖）
         **{k: v for k, v in params.items() if not str(k).startswith("_")},
     }
     # 空数组也要发（参数校验用例 tools=[] → 400），None（未配置）才省略字段

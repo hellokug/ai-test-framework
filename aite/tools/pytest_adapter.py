@@ -46,6 +46,37 @@ from aite.utils.logging import get_logger
 logger = get_logger(__name__)
 
 DEFAULT_TIMEOUT = 1800   # 单场景总超时（秒），req.extra.timeout 可覆盖
+
+# 任务级默认生成参数不允许覆盖的请求体保留键（model 由 target 决定，messages 由用例决定）
+_GEN_PARAMS_FORBIDDEN = ("model", "messages")
+
+
+def _validate_gen_params(raw: Any) -> dict:
+    """任务级默认生成参数（``tools.extra_args.gen_params``）校验归一。
+
+    dict + 字符串键；拒绝 ``_`` 前缀（下划线键是请求构造控制键，属用例级
+    params 语义，任务级混入会污染请求构造）与保留键。缺省/空返回 {}。
+    """
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise ValueError("tools.extra_args.gen_params 须为对象（键值生成参数默认值）")
+    out: dict = {}
+    for key, value in raw.items():
+        if not isinstance(key, str):
+            raise ValueError(f"gen_params 键须为字符串：{key!r}")
+        if key.startswith("_"):
+            raise ValueError(
+                f"gen_params 键 {key!r} 以下划线开头（下划线前缀是请求构造"
+                "控制键，仅用例级 params 支持）")
+        if key in _GEN_PARAMS_FORBIDDEN:
+            raise ValueError(
+                f"gen_params 不允许覆盖保留键 {key!r}"
+                "（model 由 target 决定，messages 由用例决定）")
+        out[key] = value
+    return out
+
+
 HARNESS_PLUGIN = "aite.functional.harness"
 PASS_RATE = "pass_rate"
 
@@ -153,6 +184,11 @@ class PytestAdapter(ToolAdapter):
             "AITE_FT_API_KEY": api_key,
             "PYTHONIOENCODING": "utf-8",   # 子进程 stdio 统一 utf-8，日志不乱码
         }
+        gen_params = _validate_gen_params(req.extra.get("gen_params"))
+        if gen_params:
+            # 任务级默认生成参数 → 子进程 env（JSON）；harness 在用例 params
+            # 之下合并进请求体（用例 params 同键优先）
+            env["AITE_FT_GEN_PARAMS"] = json.dumps(gen_params, ensure_ascii=False)  # RISK: 子进程环境注入（env JSON 坏值由 harness 侧静默兜底）
         timeout = int(req.extra.get("timeout", DEFAULT_TIMEOUT))
 
         case_filter = list(req.cases) if req.cases else None

@@ -913,6 +913,25 @@ class TestPostAgainstFakeServer:
         raw = _post(env, msgs, tools=None, params={"_raw_body": "not json{"})
         assert raw["_request"]["body"] == "not json{"   # 原始字符串，不是 payload
 
+    def test_task_gen_params_merge_case_overrides(self, env, monkeypatch):
+        """任务级默认生成参数（AITE_FT_GEN_PARAMS env JSON）并入请求体：
+        用例 params 同键覆盖；坏 JSON 静默忽略；无 env 不注入。"""
+        msgs = [{"role": "user", "content": "hi"}]
+        monkeypatch.setenv("AITE_FT_GEN_PARAMS",
+                           json.dumps({"temperature": 0.3, "max_tokens": 64}))
+        resp = _post(env, msgs, tools=None, params={})
+        assert resp["_request"]["body"]["temperature"] == 0.3
+        assert resp["_request"]["body"]["max_tokens"] == 64
+        resp = _post(env, msgs, tools=None, params={"temperature": 0.9})
+        assert resp["_request"]["body"]["temperature"] == 0.9   # 用例 params 优先
+        assert resp["_request"]["body"]["max_tokens"] == 64     # 任务级其余键保留
+        monkeypatch.setenv("AITE_FT_GEN_PARAMS", "{broken")
+        resp = _post(env, msgs, tools=None, params={})
+        assert "temperature" not in resp["_request"]["body"]    # 坏 JSON 静默忽略
+        monkeypatch.delenv("AITE_FT_GEN_PARAMS")
+        resp = _post(env, msgs, tools=None, params={})
+        assert "max_tokens" not in resp["_request"]["body"]
+
 
 class TestHeadersControl:
     """_headers 请求构造控制：合并/覆盖/null 删除 + 加载校验 + 落库脱敏。"""

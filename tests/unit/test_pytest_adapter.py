@@ -124,6 +124,27 @@ class TestBuildConfig:
         assert cfg["env"]["AITE_FT_MODEL"] == "qwen2.5:3b"
         assert cfg["env"]["AITE_FT_API_KEY"] == "sk-x"
 
+    def test_gen_params_env_injection(self, monkeypatch):
+        """extra_args.gen_params 非空 → env AITE_FT_GEN_PARAMS（JSON）；缺省不注入键。"""
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-x")
+        cfg = PytestAdapter().build_config(make_request(
+            extra={"gen_params": {"temperature": 0.2, "stop": ["END"], "max_tokens": 64}}))
+        assert json.loads(cfg["env"]["AITE_FT_GEN_PARAMS"]) == {
+            "temperature": 0.2, "stop": ["END"], "max_tokens": 64}
+        assert "AITE_FT_GEN_PARAMS" not in PytestAdapter().build_config(make_request())["env"]
+
+    def test_gen_params_validation_rejects(self):
+        """非对象 / `_` 前缀控制键 / model+messages 保留键 / 非字符串键 → 起跑前报错。"""
+        with pytest.raises(ValueError, match="须为对象"):
+            PytestAdapter().build_config(make_request(extra={"gen_params": [1]}))
+        with pytest.raises(ValueError, match="下划线"):
+            PytestAdapter().build_config(make_request(
+                extra={"gen_params": {"_omit_messages": True}}))
+        with pytest.raises(ValueError, match="保留键"):
+            PytestAdapter().build_config(make_request(extra={"gen_params": {"model": "x"}}))
+        with pytest.raises(ValueError, match="字符串"):
+            PytestAdapter().build_config(make_request(extra={"gen_params": {1: "x"}}))
+
     def test_unknown_scenario_lists_available(self, tmp_path):
         root = _jsonl_root(tmp_path, {"s1": ["a"], "s2": ["b"]})
         with pytest.raises(ValueError) as ei:

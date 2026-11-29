@@ -57,7 +57,7 @@ suite raw，engine=evalscope）。`POST /api/v1/accuracy/tasks` body `{name?, sp
 |---|---|---|---|---|---|
 | `eval_batch_size` | ③ 并发数 | int | 引擎缺省 | 评测并发（生成+判官共用），用户标准 10 | ✅ |
 | `timeout_s` | ③ 最大运行时间 | float | 14400 | 整场子进程墙钟上限（aite 看门狗，秒） | ✅ |
-| `generation_config.*` | ④ 扩展参数 | 见下 | — | evalscope 原生 GenerateConfig，实测可用：`timeout`(单请求秒)/`max_tokens`/`temperature`/`top_p`/`top_k`/`seed`/`do_sample`/`frequency_penalty`/`presence_penalty`/`stop_seqs`；**thinking → `reasoning_effort`**（原生键名不同，前端 thinking 控件映射它） | ✅ |
+| `generation_config.*` | ④ 扩展参数 | 见下 | — | evalscope 原生 GenerateConfig，实测可用：`timeout`(单请求秒)/`max_tokens`/`temperature`/`top_p`/`top_k`/`seed`/`do_sample`/`frequency_penalty`/`presence_penalty`/`stop_seqs`；**thinking → `reasoning_effort`**（原生键名不同，前端 thinking 控件映射它）。2026-11-29 起卡④ = 28 参数银行分页面板（GenParamsPanel）：**面板 `stop` → `stop_seqs`**（逗号拆数组），其余键原名透传（GenerateConfig extra=allow 容忍未识别键，端点可能忽略）；非银行 gc 长尾编辑时收进高级 JSON `generation_config` 回传（同键覆盖面板） | ✅ |
 | `seed` | ② 随机种子 | int | — | TaskConfig.seed（抽样/乱序种子）；generation_config.seed 控制生成侧 | ✅ |
 | `dataset_args.<基准>.*` | ④ 高级 JSON | map | — | 按基准覆盖元数据字段，常用：`subset_list`(钉科目数组)、`review_timeout`(判分秒)、`few_shot_num`。**保护键会被拒**：evaluation_version/few_shot_mode/allowed_few_shot_nums | ✅ |
 | `python_exe` | 不暴露 | str | common.yaml 缺省 | evalscope 独立环境解释器，平台托管 | 🔒 后端托管 |

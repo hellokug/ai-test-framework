@@ -26,6 +26,8 @@ import type { ModelSource, PerfDataset, PerfThresholdRule, Task, TaskSpec, Targe
 import DrawerShell from "./DrawerShell.vue";
 import FormSection from "./FormSection.vue";
 import FormField from "./FormField.vue";
+import GenParamsPanel from "./GenParamsPanel.vue";
+import { PERF_BANK_SKIP_KEYS, collectGenParams, emptyGenValues, genValueToForm, isBankKey } from "../utils/genParams";
 
 /** 抽屉数据源最小面：Task（任务列表）与 PerfScript（脚本库快照）都满足——
  * fillSpec/提交链路只读 id/name/spec，不读 status 等任务态字段 */
@@ -75,17 +77,10 @@ const form = reactive({
   synCount: "",
   synLen: "",
   synOut: "",
-  // 扩展参数
-  temperature: "",
-  topP: "",
-  topK: "",
+  // 扩展参数（模型参数银行在独立 gen 记录，见下方 GenParamsPanel 绑定）
   seed: "",
-  minTokens: "",
-  freqPenalty: "",
-  repPenalty: "",
   queryTemplate: "",
   chatTemplate: "",
-  stop: "",
   tokenizerPath: "",
   customJson: "",
   // 阈值判定低代码规则行
@@ -114,6 +109,8 @@ const form = reactive({
   forceStopMinutes: "",
 });
 const custom = reactive({ baseUrl: "", modelName: "", keyEnv: "" });
+/** 模型参数银行（28 常用参数分页面板；显式 7 键 + 其余并入 custom_json，见 collectSpec） */
+const gen = ref<Record<string, string>>(emptyGenValues());
 
 const isEditState = computed(() => props.mode !== "new"); // edit/copy mount 时按源任务 spec 打底回填
 const isEdit = computed(() => props.mode === "edit");
@@ -217,17 +214,22 @@ function collectSpec(): { spec: TaskSpec; name: string } {
     const n = num(v, key, o);
     if (n !== undefined) perf[key] = n;
   };
-  optNum(form.temperature, "temperature", { int: false, min: 0 });
-  optNum(form.topP, "top_p", { int: false, min: 0, exclusive: true });
-  optNum(form.topK, "top_k");
+  // 模型参数银行（GenParamsPanel）：显式 7 键沿用原范围校验；其余已填键并入
+  // custom_json 兜底通道（evalscope-perf 展开为 CLI 旗标 / locust 并入请求体）
+  optNum(gen.value.temperature, "temperature", { int: false, min: 0 });
+  optNum(gen.value.top_p, "top_p", { int: false, min: 0, exclusive: true });
+  optNum(gen.value.top_k, "top_k");
   optNum(form.seed, "seed", { min: 0 });
-  optNum(form.minTokens, "min_tokens");
-  optNum(form.freqPenalty, "frequency_penalty", { int: false, min: -2 });
-  optNum(form.repPenalty, "repetition_penalty", { int: false, min: 0, exclusive: true });
+  const mnt = num(gen.value.min_new_tokens, "min_new_tokens");
+  if (mnt !== undefined) perf.min_tokens = mnt;
+  optNum(gen.value.frequency_penalty, "frequency_penalty", { int: false, min: -2 });
+  optNum(gen.value.repetition_penalty, "repetition_penalty", { int: false, min: 0, exclusive: true });
   if (form.queryTemplate.trim()) perf.query_template = form.queryTemplate.trim();
   if (form.chatTemplate) perf.apply_chat_template = form.chatTemplate === "true";
-  if (form.stop.trim()) perf.stop = form.stop.split(/[,，]/).map((s) => s.trim()).filter(Boolean);
+  if (gen.value.stop.trim()) perf.stop = gen.value.stop.split(/[,，]/).map((s) => s.trim()).filter(Boolean);
   if (form.tokenizerPath.trim()) perf.tokenizer_path = form.tokenizerPath.trim();
+  // 其余银行键并入 custom_json（用户手写 JSON 同键优先）；无手写 JSON 时银行键也可单独成兜底
+  const bankExtra = collectGenParams(gen.value, { skip: PERF_BANK_SKIP_KEYS });
   if (form.customJson.trim()) {
     let parsed: unknown;
     try {
@@ -238,7 +240,9 @@ function collectSpec(): { spec: TaskSpec; name: string } {
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       throw new Error("custom_json 须为 JSON 对象（键值兜底透传）");
     }
-    perf.custom_json = parsed;
+    perf.custom_json = { ...bankExtra, ...(parsed as Record<string, unknown>) };
+  } else if (Object.keys(bankExtra).length) {
+    perf.custom_json = bankExtra;
   }
 
   if (form.perfMode === "baseline") {
@@ -332,18 +336,31 @@ function fillSpec(t: PerfFormSource): void {
     form.maxTokens = Array.isArray(p.max_tokens) ? JSON.stringify(p.max_tokens) : p.max_tokens !== undefined ? String(p.max_tokens) : "";
   }
   const str = (v: unknown) => (v === undefined || v === null ? "" : Array.isArray(v) ? v.join(", ") : String(v));
-  form.temperature = str(p.temperature);
-  form.topP = str(p.top_p);
-  form.topK = str(p.top_k);
+  Object.assign(gen.value, emptyGenValues());
+  gen.value.temperature = str(p.temperature);
+  gen.value.top_p = str(p.top_p);
+  gen.value.top_k = str(p.top_k);
+  gen.value.min_new_tokens = str(p.min_tokens);
+  gen.value.frequency_penalty = str(p.frequency_penalty);
+  gen.value.repetition_penalty = str(p.repetition_penalty);
+  gen.value.stop = str(p.stop);
   form.seed = str(p.seed);
-  form.minTokens = str(p.min_tokens);
-  form.freqPenalty = str(p.frequency_penalty);
-  form.repPenalty = str(p.repetition_penalty);
   form.queryTemplate = str(p.query_template);
   form.chatTemplate = p.apply_chat_template == null ? "" : String(p.apply_chat_template);
-  form.stop = str(p.stop);
   form.tokenizerPath = str(p.tokenizer_path);
-  form.customJson = p.custom_json !== undefined ? JSON.stringify(p.custom_json) : "";
+  // custom_json 里属于面板通道的银行键抽回字段（重新提交按同键优先并回），其余留在 textarea
+  const cj = p.custom_json && typeof p.custom_json === "object" && !Array.isArray(p.custom_json)
+    ? ({ ...(p.custom_json as Record<string, unknown>) }) : null;
+  if (cj) {
+    const rest: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(cj)) {
+      if (isBankKey(k) && k !== "max_tokens") gen.value[k] = genValueToForm(v);
+      else rest[k] = v;
+    }
+    form.customJson = Object.keys(rest).length ? JSON.stringify(rest) : "";
+  } else {
+    form.customJson = "";
+  }
   // 阈值判定：列表形状（低代码规则）直接回填；旧 dict 数值形状按方向表副本
   // 推断 op 转 AND 规则行（近似同判：各指标独立达标 → 全部 AND）
   const mt = (spec.tools as Record<string, unknown> | undefined)?.metric_thresholds;
@@ -601,31 +618,23 @@ async function submit(runAfter = true): Promise<void> {
           </template>
         </FormSection>
 
-        <FormSection num="4" title="扩展参数" sub="逐行显式填写才透传（留空 = 端点缺省）">
-          <FormField q="采样温度 0~2，越高越随机" label="temperature">            <input v-model="form.temperature" class="in" style="max-width: 300px" />
-                    </FormField>
-          <FormField q="核采样概率质量 0~1（只保留累计概率前 top_p 的候选）" label="top_p">            <input v-model="form.topP" class="in" style="max-width: 300px" />
-                    </FormField>
-          <FormField q="top-k 采样候选数（整数）" label="top_k">            <input v-model="form.topK" class="in" style="max-width: 300px" />
-                    </FormField>
-          <FormField q="随机种子，固定后同负载结果可复现" label="seed">            <input v-model="form.seed" class="in" style="max-width: 300px" />
-                    </FormField>
-          <FormField q="最少生成 token 数（防短输出）" label="min_tokens">            <input v-model="form.minTokens" class="in" style="max-width: 300px" />
-                    </FormField>
-          <FormField q="频率惩罚 -2~2，越高越抑制已出现的 token" label="frequency_penalty">            <input v-model="form.freqPenalty" class="in" style="max-width: 300px" />
-                    </FormField>
-          <FormField q="重复惩罚 >1 抑制重复（常见 1.0~1.3）" label="repetition_penalty">            <input v-model="form.repPenalty" class="in" style="max-width: 300px" />
-                    </FormField>
-          <FormField q="是否套用端点对话模板（chat 与 completions 端点二选一）" label="apply_chat_template">            <select v-model="form.chatTemplate" class="in" style="max-width: 300px"><option value="">—</option><option value="true">true</option><option value="false">false</option></select>
-                    </FormField>
-          <FormField q="请求体 JSON 模板，messages 由负载填充，支持 @file 引用文件" label="query_template">            <input v-model="form.queryTemplate" class="in mono" placeholder="{prompt} 模板（可空）" style="max-width: 420px" />
-                    </FormField>
-          <FormField q="停止词，逗号分隔，命中即截断输出" label="stop">            <input v-model="form.stop" class="in" placeholder="逗号分隔（可空）" style="max-width: 300px" />
-                    </FormField>
-          <FormField q="分词器路径（按真实 token 数过滤输入长度）" label="tokenizer_path">            <input v-model="form.tokenizerPath" class="in mono" style="max-width: 420px" />
-                    </FormField>
-          <FormField q="兜底透传：evalscope-perf 按键展开为 CLI 参数（snake_case 键，如 {&quot;ignore_eos&quot;: true}，同键覆盖上方显式参数）；locust 合并进请求体 extra_body。可空" label="custom_json">            <textarea v-model="form.customJson" class="in mono" rows="2" spellcheck="false" placeholder='JSON 对象兜底，如 {"ignore_eos": true, "min_tokens": 8}' style="max-width: 420px" />
-                    </FormField>
+        <FormSection num="4" title="扩展参数" sub="模型参数银行（分页 10/页）+ 引擎专属 + custom_json 兜底">
+          <GenParamsPanel v-model="gen" :exclude-keys="['max_tokens']" />
+          <FormField q="随机种子，固定后同负载结果可复现" label="seed">
+            <input v-model="form.seed" class="in" style="max-width: 300px" />
+          </FormField>
+          <FormField q="是否套用端点对话模板（chat 与 completions 端点二选一）" label="apply_chat_template">
+            <select v-model="form.chatTemplate" class="in" style="max-width: 300px"><option value="">—</option><option value="true">true</option><option value="false">false</option></select>
+          </FormField>
+          <FormField q="请求体 JSON 模板，messages 由负载填充，支持 @file 引用文件" label="query_template">
+            <input v-model="form.queryTemplate" class="in mono" placeholder="{prompt} 模板（可空）" style="max-width: 420px" />
+          </FormField>
+          <FormField q="分词器路径（按真实 token 数过滤输入长度）" label="tokenizer_path">
+            <input v-model="form.tokenizerPath" class="in mono" style="max-width: 420px" />
+          </FormField>
+          <FormField q="兜底透传：面板未显式映射的银行键也并入此处（同键以手写 JSON 优先）；evalscope-perf 按键展开为 CLI 参数（snake_case 键，如 {&quot;ignore_eos&quot;: true}），locust 合并进请求体 extra_body。可空" label="custom_json">
+            <textarea v-model="form.customJson" class="in mono" rows="2" spellcheck="false" placeholder='JSON 对象兜底，如 {"ignore_eos": true, "min_tokens": 8}' style="max-width: 420px" />
+          </FormField>
         </FormSection>
 
         <FormSection num="5" sub="每项一行 · 枚举走筛选框">

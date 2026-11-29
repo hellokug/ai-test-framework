@@ -16,6 +16,8 @@ import ScenarioPicker, { type PickerSelection } from "./ScenarioPicker.vue";
 import DrawerShell from "./DrawerShell.vue";
 import FormSection from "./FormSection.vue";
 import FormField from "./FormField.vue";
+import GenParamsPanel from "./GenParamsPanel.vue";
+import { collectGenParams, emptyGenValues, genValueToForm, isBankKey } from "../utils/genParams";
 
 const props = defineProps<{
   mode: "new" | "edit" | "copy";
@@ -39,6 +41,8 @@ const form = reactive({
   timeout: "",
 });
 const custom = reactive({ baseUrl: "", modelName: "", keySel: "", keyEnv: "" });
+/** 模型参数银行（28 常用参数分页面板）→ tools.extra_args.gen_params（用例 params 优先） */
+const gen = ref<Record<string, string>>(emptyGenValues());
 
 /** 新建态：选择器对外选中集（scenes = all+part，cases = part 裸 id） */
 const pickerSel = ref<PickerSelection>({ scenes: [], cases: [] });
@@ -132,6 +136,16 @@ async function init(): Promise<void> {
   form.timeout = String(spec.extra?.timeout ?? "");
   editScenes.value = [...(spec.tools?.datasets || [])];
   casesText.value = (spec.tools?.cases || []).join("\n");
+  // 模型参数银行回填：gen_params 的 bank 键 → 面板；非 bank 长尾键留在原 spec（提交时合并保留）
+  Object.assign(gen.value, emptyGenValues());
+  const origExtra = (spec.tools as Record<string, unknown> | undefined)?.extra_args as
+    | Record<string, unknown>
+    | undefined;
+  if (origExtra && typeof origExtra.gen_params === "object" && origExtra.gen_params !== null) {
+    for (const [k, v] of Object.entries(origExtra.gen_params as Record<string, unknown>)) {
+      if (isBankKey(k)) gen.value[k] = genValueToForm(v);
+    }
+  }
   if (!modelSources.value.length && !form.modelKey) form.modelKey = "__custom__";
   prefillTarget(spec.target);
   if (!form.modelKey) form.modelKey = modelSources.value[0]?.key ?? "__custom__";
@@ -229,6 +243,9 @@ async function submit(runAfter: boolean): Promise<void> {
         datasets: scenes,
       };
       if (pickerSel.value.cases.length) tools.cases = pickerSel.value.cases;
+      // 任务级默认生成参数（用例 params 优先）；留空不产生键
+      const gp = collectGenParams(gen.value);
+      if (Object.keys(gp).length) tools.extra_args = { gen_params: gp };
       const spec: TaskSpec = {
         module: "functional",
         engine: "pytest",
@@ -269,6 +286,21 @@ async function submit(runAfter: boolean): Promise<void> {
         .filter(Boolean);
       if (cases.length) tools.cases = cases;
       else delete tools.cases;
+      // 参数银行：gen_params = 原 non-bank 长尾 + 面板已填（bank 键整组重建，清空即删除）
+      const origExtra = (orig.tools?.extra_args || {}) as Record<string, unknown>;
+      const gpTail: Record<string, unknown> = {};
+      const origGp = origExtra.gen_params;
+      if (origGp && typeof origGp === "object" && origGp !== null) {
+        for (const [k, v] of Object.entries(origGp as Record<string, unknown>)) {
+          if (!isBankKey(k)) gpTail[k] = v;
+        }
+      }
+      const gp = { ...gpTail, ...collectGenParams(gen.value) };
+      const nextExtra: Record<string, unknown> = { ...origExtra };
+      if (Object.keys(gp).length) nextExtra.gen_params = gp;
+      else delete nextExtra.gen_params;
+      if (Object.keys(nextExtra).length) tools.extra_args = nextExtra;
+      else delete tools.extra_args;
       spec.tools = tools;
       if (timeout) spec.extra = { ...(orig.extra || {}), timeout: Number(timeout) };
       else if (orig.extra && orig.extra.timeout !== undefined) {
@@ -385,6 +417,9 @@ async function submit(runAfter: boolean): Promise<void> {
                 <small class="faint">每行一条，不带场景前缀；留空 = 场景全量</small></template>              <textarea v-model="casesText" class="in" rows="4" placeholder="如 greet_basic&#10;role_follow" />
                         </FormField>
           </template>
+        </FormSection>
+        <FormSection num="3" title="扩展参数" sub="任务级默认模型参数（28 项分页）· 逐行显式填写才透传（留空 = 端点缺省）· 用例 params 优先">
+          <GenParamsPanel v-model="gen" />
         </FormSection>
       </div>
       <div class="d-foot">

@@ -3,9 +3,10 @@ import { computed, ref } from "vue";
 import { clampPage, pageMarks, totalPages } from "../composables/usePager";
 
 // sizes：每页档位（不含「全部」=0，组件固定附带）；unit：计数单位文案（列表页「条」，日志面板「行」）
+// allowAll=false 隐藏「全部」档（表单面板等有每页上限语义的场景，如参数银行 10/20/30/50）
 const props = withDefaults(
-  defineProps<{ total: number; page: number; pageSize: number; sizes?: number[]; unit?: string }>(),
-  { sizes: () => [15, 30, 50], unit: "条" },
+  defineProps<{ total: number; page: number; pageSize: number; sizes?: number[]; unit?: string; allowAll?: boolean }>(),
+  { sizes: () => [15, 30, 50], unit: "条", allowAll: true },
 );
 const emit = defineEmits<{ "update:page": [p: number]; "update:pageSize": [s: number] }>();
 
@@ -56,9 +57,9 @@ function doJump(): void {
       </div>
       <span class="pginfo">页</span>
     </template>
-    <select v-model.number="sizeModel" class="in pgsel" title="每页行数；「全部」一页铺完不翻页">
+    <select v-model.number="sizeModel" class="in pgsel" :title="allowAll ? '每页行数；「全部」一页铺完不翻页' : '每页行数'">
       <option v-for="s in sizes" :key="s" :value="s">{{ s }} {{ unit }}/页</option>
-      <option :value="0">全部</option>
+      <option v-if="allowAll" :value="0">全部</option>
     </select>
   </div>
 </template>
