@@ -118,6 +118,9 @@ token、单工具请求占比、最慢的调用和撑大上下文的输出。
   往接近 80 行上限的函数（build_config 等）加代码前先跑
   `scripts/audit_func_len.py` 看余量（或直接抽模块级助手），超限返工要拆函数
   + 重跑单测（2026-11-29 build_config 加 timeout 推导推过线为此返工一轮）。
+  **新解析函数先黑盒单跑再进集成**（2026-11-29）：写完先用 `python -c` 单喂
+  2～3 个样例验输出形状再写夹具/集成测试——err_types log 解析的哨兵 flush
+  bug 黑盒定位 1 轮即中，盲跑集成多滚 2 轮。
 - **后端 REST 前缀**（2026-11-21）：aite serve 全部路由挂在 `/api/v1` 下（app.py 唯一
   include_router 前缀），httpx/curl 冒烟直接写 `/api/v1/...`，别用 `/api/...` 猜——404 空转一轮。
 - **并行编辑**（2026-11-11）：互不依赖的**不同文件** Edit/Write 同一轮并行发出（2026-11-11
@@ -282,6 +285,21 @@ tests/integration/test_accuracy_assets_api.py -q`；功能资产层 →
   （DB started_at 是 UTC naive）。超时白跑三死法：看门狗误杀（本次）、serve 重启
   打断（014238c 优雅停机已修）、上游 sqlite commit 挂（exit=1，截断收集兜底）。
   测试 `tests/unit/test_perf_adapter.py` TestBuildConfig（timeout 推导回归在此）。
+- **压测失败详情表（2026-11-29，err_groups 口径）**：perf 侧
+  `aite/tools/perf_adapter.py` `_err_groups_from_log`（logs/perf.log 按时间戳头
+  聚组 ERROR 记录取异常末行，aite 标记行按记录边界，预检行排除）+
+  `_attach_err_groups`（collect/rebuild/partial 三路径根级 err_groups；「0」桶
+  未覆盖余数补「上游未记录错误内容」占位行、resp_codes 非 0/200 桶补响应体
+  占位行）→ locust 侧模板 try/except 采集失败行（error=「HTTP <码>: 响应体
+  片段」或异常文本）+ `LocustAdapter._err_groups` 逐请求分组 → 共享归一
+  `perf_common.normalize_error_text/group_errors`（request_id/uuid/长 hex/URL
+  剥离，同类报错一行，ERR_TEXT_CAP=120）→ timeseries 根级
+  `err_groups: [{code,text,count}]`（version 5，web_service `!=5` 触发旧产物
+  自愈；ts_cache v3）→ 前端 PerfTaskDetailPage 总览统计卡失败详情表
+  （错误码|条数|错误内容，failRows 直连 ts.err_groups）+ types.ts
+  PerfTimeseries.err_groups → 测试 test_perf_common
+  TestNormalizeErrorText/TestGroupErrors、test_perf_adapter
+  TestZeroCodeErrTypes、test_locust_adapter test_err_groups_with_body。
 - **perf 详情统计矩阵（2026-11-26）**：PerfTaskDetailPage「统计结果」卡 = 原整体统计条
   + overall 精简表合并，一列一指标、行固定 值/阈值/结果；列模型 STAT_COLS 经
   useColModel 注册 tableId `perf-detail-stats`（⚙ 显隐/拖宽/恢复默认全复用
