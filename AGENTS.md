@@ -123,6 +123,11 @@ token、单工具请求占比、最慢的调用和撑大上下文的输出。
   **新解析函数先黑盒单跑再进集成**（2026-11-29）：写完先用 `python -c` 单喂
   2～3 个样例验输出形状再写夹具/集成测试——err_types log 解析的哨兵 flush
   bug 黑盒定位 1 轮即中，盲跑集成多滚 2 轮。
+- **集成夹具与子进程日志**（2026-11-28 踩，2026-11-30 自查补录）：集成测试种「活数据」
+  （running 种子等）必须在 TestClient 进入（启动收敛 close_interrupted_runs 跑完）之后——
+  先种后 create_app 会把种子标成 error、状态门全 404 假失败一轮；流式日志类测试的子进程
+  一律带 `-u`（stdout 指向文件走 8KB 块缓冲，杀树前已产出行丢失、断言空文件）——生产
+  pytest 子进程 argv 已加 `-u` 保场景日志逐行可见。
 - **后端 REST 前缀**（2026-11-21）：aite serve 全部路由挂在 `/api/v1` 下（app.py 唯一
   include_router 前缀），httpx/curl 冒烟直接写 `/api/v1/...`，别用 `/api/...` 猜——404 空转一轮。
 - **并行编辑**（2026-11-11）：互不依赖的**不同文件** Edit/Write 同一轮并行发出（2026-11-11
@@ -410,6 +415,12 @@ class 之外的 v-if / v-else-if / v-else / style 逐一点名识别再搬，漏
   拦不住，中文注释与代码混排的大块 new_string 连踩 3 次（连小 Write 也 1 次）——
   改法：拆成 ≤10 行小块编辑（代码为主、注释短），落盘后立即 `py_compile` +
   ruff 机械校验，别指望一次成型。
+- **浏览器/杀进程环境三坑**（2026-11-28 踩，2026-11-30 自查补录）：①起 dev/IAB 前先
+  `curl --max-time 5 http://127.0.0.1:<端口>/api` 探后端是否真回包——TCP LISTEN ≠ 服务
+  可用，挂死后端拖垮 playwright 桥全超时、reload 换 tab 都救不回；②`taskkill //F` 超时
+  杀不掉残留 node 进程时换 `powershell Stop-Process -Id <pid> -Force`（2026-11-28 实测
+  有效）；③浏览器环境问题设 2 次重试上限——交互已有 vitest 挂载测试覆盖就放弃视觉
+  抽查、如实报告，别在环境上空转 10 分钟。
 
 ## 静态稿（web-ui/mockups/v1）
 
