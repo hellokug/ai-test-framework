@@ -139,6 +139,11 @@ token、单工具请求占比、最慢的调用和撑大上下文的输出。
   会把历史记录覆盖掉。
 - **线上卡死诊断**（2026-11-29）：先 `curl --max-time 10` 打 `/api/v1/health` 定性——
   全接口挂 = 进程/环境级问题，别对每条候选接口各烧 30s（本轮 3 条 × 30s 白等 90s）。
+  **本机关端口 connect 挂起特性**（2026-11-30）：对未监听端口 connect 不秒拒而是挂到
+  超时（约 1s+，疑似安全软件对回环 SYN 的处理），探活失败时「拒绝」与「慢」不可凭
+  connect 报错类型定性；服务没起时的探活失败先与「单独起同一服务」对照（standalone
+  一轮 + 最小复现装置一轮即可定性），探活等待上限留足余量（start_all.py 已 60s），
+  并行会话高压期首启失败优先怀疑瞬时饥饿，别急着改代码。
   低内存（换页抖动）机器上重型 perf 计数器命令（Get-CimInstance PerfOS/PerfProc）会被
   换页拖到超时转后台，进程画像优先用 `Get-Process` 轻采样（CPU/PM 差分 + IO 计数器差分），
   内存定性看 `Win32_OperatingSystem` 的 FreePhysicalMemory + vmmemWSL/引擎进程 PM 排行。
