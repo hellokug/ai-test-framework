@@ -117,7 +117,9 @@ token、单工具请求占比、最慢的调用和撑大上下文的输出。
   别靠脑内 usage 清单——2026-11-25 PerfFormDrawer 删 isEdit 名漏了 3 处引用，门禁红一轮返工约 3 分钟。
   往接近 80 行上限的函数（build_config 等）加代码前先跑
   `scripts/audit_func_len.py` 看余量（或直接抽模块级助手），超限返工要拆函数
-  + 重跑单测（2026-11-29 build_config 加 timeout 推导推过线为此返工一轮）。
+  + 重跑单测（2026-11-29 build_config 加 timeout 推导推过线为此返工一轮）。**Edit 连续 2 次匹配失败即转脚本**
+（2026-11-29 实测：Edit 对含多重括号的行连配 4 次失配（原因未明），转 python 按行号+字符 assert
+修即成——别在 Edit 上三连试错空转）。
   **新解析函数先黑盒单跑再进集成**（2026-11-29）：写完先用 `python -c` 单喂
   2～3 个样例验输出形状再写夹具/集成测试——err_types log 解析的哨兵 flush
   bug 黑盒定位 1 轮即中，盲跑集成多滚 2 轮。
@@ -260,7 +262,12 @@ tests/integration/test_accuracy_assets_api.py -q`；功能资产层 →
   兜底；压力行式枚举走筛选框；阈值判定低代码规则行 [!]/指标 datalist/op/值/行间连接符，
   连接符 select 在下行行首绑上一行 join；爬坡 SLA 判据行同格式但无 not/join、多行隐含
   AND → `ramp.sla`/`rate.sla` 列表形状，后端 perf_common.resolve_sla 兼容旧
-  {指标: 阈值} dict 回填，PerfTaskDetailPage 渲染双形状兼容）+ 指标清单与规则行模型
+  {指标: 阈值} dict 回填，PerfTaskDetailPage 渲染双形状兼容；**引擎×能力门禁（2026-11-29）**：
+  probe 模式与爬坡 SLA 判据仅 evalscope-perf——抽屉 modesFor 按引擎过滤 + onEngine 切换
+  回落 + ramp/probe 分支提交守卫（文案与后端同源）；后端 `aite/service/perf_tasks.py`
+  PerfDomainTaskKit create/update 前置 `_validate_engine_capabilities`（perf_common 同源
+  两函数 → TaskValidationError→422；测试 tests/unit/test_perf_task_kit.py）——保存即报，
+  别存进 spec 等 run 才炸）+ 指标清单与规则行模型
   `src/utils/perfMetrics.ts`（LOWER_IS_BETTER 前端副本——与后端 perf_common 漂移会
   把旧 dict 回填方向搞反，改任一侧搜另一侧同步）→ spec 形状 types.ts
   `PerfThresholdRule` → 后端解析 `aite/tools/__init__.py` parse_tool_suite（
