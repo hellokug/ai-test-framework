@@ -1,0 +1,2 @@
+# Windows 仓库：shell 脚本必须 LF——防 core.autocrlf 检出成 CRLF 后 bash 报 '\r' 无法执行
+*.sh text eol=lf
