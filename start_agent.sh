@@ -13,6 +13,15 @@ LABELS="${LABELS:-}"
 INTERVAL="${INTERVAL:-5.0}"
 TIMEOUT="${TIMEOUT:-60}"
 
+resolve_py() {
+    # 解释器探测：PYTHON 显式覆盖 > Linux venv > Windows venv > python3 > python
+    [ -n "${PYTHON:-}" ] && { printf '%s\n' "$PYTHON"; return; }
+    [ -x ".venv/bin/python" ] && { printf '%s\n' ".venv/bin/python"; return; }
+    [ -x ".venv/Scripts/python.exe" ] && { printf '%s\n' ".venv/Scripts/python.exe"; return; }
+    command -v python3 >/dev/null 2>&1 && { printf '%s\n' "python3"; return; }
+    printf '%s\n' "python"
+}
+
 # master 未就绪时 AgentClient._register 直接崩（无重试），先轮询健康口
 deadline=$(( $(date +%s) + TIMEOUT ))
 ok=0
@@ -25,7 +34,8 @@ if [ "$ok" != 1 ]; then
     exit 1
 fi
 
-cmd=(.venv/Scripts/python.exe -m aite.cli.main agent serve --master "$MASTER" --name "$NAME" --interval "$INTERVAL")
+PY="$(resolve_py)"
+cmd=("$PY" -m aite.cli.main agent serve --master "$MASTER" --name "$NAME" --interval "$INTERVAL")
 [ -n "$LABELS" ] && cmd+=(--labels "$LABELS")
 echo "[run] ${cmd[*]}"
 # RISK: exec 让 python 接管本 shell——Ctrl+C 直达 agent，退出码原样透传
