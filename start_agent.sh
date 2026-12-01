@@ -14,8 +14,12 @@ INTERVAL="${INTERVAL:-5.0}"
 TIMEOUT="${TIMEOUT:-60}"
 
 resolve_py() {
-    # 解释器探测：PYTHON 显式覆盖 > Linux venv > Windows venv > python3 > python
+    # 解释器探测：PYTHON 覆盖 > 已激活 conda > Linux venv > Windows venv > python3 > python
     [ -n "${PYTHON:-}" ] && { printf '%s\n' "$PYTHON"; return; }
+    if [ -n "${CONDA_PREFIX:-}" ]; then
+        [ -x "$CONDA_PREFIX/bin/python" ] && { printf '%s\n' "$CONDA_PREFIX/bin/python"; return; }
+        [ -x "$CONDA_PREFIX/python.exe" ] && { printf '%s\n' "$CONDA_PREFIX/python.exe"; return; }
+    fi
     [ -x ".venv/bin/python" ] && { printf '%s\n' ".venv/bin/python"; return; }
     [ -x ".venv/Scripts/python.exe" ] && { printf '%s\n' ".venv/Scripts/python.exe"; return; }
     command -v python3 >/dev/null 2>&1 && { printf '%s\n' "python3"; return; }

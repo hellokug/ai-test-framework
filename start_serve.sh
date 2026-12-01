@@ -3,15 +3,19 @@
 # 用法：见下方各段注释；执行机另起 ./start_agent.sh。
 set -u
 cd "$(dirname "$0")"   # RISK: 切仓库根，./aite.db ./logs ./reports 跟随启动 CWD
-HOST="${HOST:-127.0.0.1}"
+HOST="${HOST:-0.0.0.0}"   # RISK: 缺省对外暴露（云服务器即开即用）；仅本机用 HOST=127.0.0.1
 PORT="${PORT:-8300}"
 DB="${DB:-}"
 WEB="${WEB:-1}"
 WEB_PORT="${WEB_PORT:-5173}"
 
 resolve_py() {
-    # 解释器探测：PYTHON 显式覆盖 > Linux venv > Windows venv > python3 > python
+    # 解释器探测：PYTHON 覆盖 > 已激活 conda > Linux venv > Windows venv > python3 > python
     [ -n "${PYTHON:-}" ] && { printf '%s\n' "$PYTHON"; return; }
+    if [ -n "${CONDA_PREFIX:-}" ]; then
+        [ -x "$CONDA_PREFIX/bin/python" ] && { printf '%s\n' "$CONDA_PREFIX/bin/python"; return; }
+        [ -x "$CONDA_PREFIX/python.exe" ] && { printf '%s\n' "$CONDA_PREFIX/python.exe"; return; }
+    fi
     [ -x ".venv/bin/python" ] && { printf '%s\n' ".venv/bin/python"; return; }
     [ -x ".venv/Scripts/python.exe" ] && { printf '%s\n' ".venv/Scripts/python.exe"; return; }
     command -v python3 >/dev/null 2>&1 && { printf '%s\n' "python3"; return; }
