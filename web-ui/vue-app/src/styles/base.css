@@ -399,11 +399,26 @@ h1.dh { display: flex; align-items: center; gap: 12px; }
 .p-row { display: flex; align-items: flex-start; gap: 14px; margin-bottom: 10px; }
 .p-row:last-child { margin-bottom: 0; }
 .p-label {
-  width: 110px; flex: none; font-size: 12px; color: var(--tx2); padding-top: 6px;
+  width: 120px; flex: none; font-size: 12px; color: var(--tx2); padding-top: 6px;
   line-height: 1.5;
 }
 .p-label small { display: block; font-weight: 400; }
 .req { color: var(--bad); font-style: normal; margin-left: 2px; }
+/* 表单字段行内「?」悬浮说明徽标（FormField q prop + 三域表单单源，勿下沉到 scoped） */
+.q {
+  cursor: help; font-style: normal; flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 14px; height: 14px; margin-left: 4px; vertical-align: -1.5px;
+  border: 1px solid var(--line2); border-radius: 50%;
+  font-size: 10px; line-height: 1; color: var(--tx3);
+  transition: color 0.15s, border-color 0.15s;
+}
+.q:hover { color: var(--ac); border-color: var(--ac); }
+/* 扩展参数区（GenParamsPanel 28 项英文键 + 性能专属键）：放宽标签列禁折行，避免长键名挤掉问号或撞输入件 */
+.genparams .p-label,
+.form-sec:has(.genparams) > .p-row > .p-label {
+  width: 178px; white-space: nowrap;
+}
 .subpane {
   border-left: 2px solid color-mix(in srgb, var(--ac) 35%, transparent);
   margin: 4px 0 10px 6px; padding: 10px 0 2px 16px;

@@ -6,6 +6,8 @@
  * 无头卡片）、EmptyState（colspan=表格空行 / 缺省 div 空态）、DataTable（th 按列模型、
  * td 顺序跟 visibleCols、tdClass、owner 缺省、acts 包裹 click.stop、行点击 open、
  * 空行跨全列、拖拽手柄按 noResize）。 */
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { mount } from "@vue/test-utils";
 import DrawerShell from "../DrawerShell.vue";
@@ -108,6 +110,13 @@ describe("FormField 挂载", () => {
     const none = mount(FormField, { slots: { default: '<span class="probe-y">y</span>' } });
     expect(none.find(".p-label").exists()).toBe(false);
     expect(none.find(".probe-y").exists()).toBe(true);
+  });
+
+  it("问号圆标 .q 与扩展参数标签列宽定义在全局单源 base.css（不退回 scoped 漏生效）", () => {
+    const css = readFileSync(resolve(__dirname, "../../styles/base.css"), "utf-8");
+    expect(css).toMatch(/^\.q\s*\{[\s\S]*?border-radius:\s*50%[\s\S]*?font-style:\s*normal/m);
+    expect(css).toMatch(/^\.q:hover\s*\{/m);
+    expect(css).toContain(".genparams .p-label");
   });
 });
 
