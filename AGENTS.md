@@ -102,6 +102,9 @@ token、单工具请求占比、最慢的调用和撑大上下文的输出。
   **常驻进程验证一律后台起**（2026-12-01）：start_serve/start_agent 这类不退出的脚本
   放前台 Bash 验证必吃超时截断（本轮白跑 30s + 收尾孤儿/清理 2 轮），先 run_in_background
   拉起、下一轮探活断言、收尾按 PID 精确清（Stop-Process，别误伤 owner 常驻实例）。
+  TaskStop 树杀**会漏 exec 换身的子进程**（脚本 exec python 后 PID 易主，两轮实测）——
+  收尾必按命令行核对归属（Get-CimInstance Win32_Process 查 cmdline 再 Stop-Process）；
+  后台任务拉起后立即查一次进程数（本会话恢复会双开同一命令，连续两轮遭遇），别等收尾才发现。
 - **探索交给子代理**：要 5 次以上只读调用才答得出的问题（逆向第三方代码、全库搜寻），
   派 Explore 子代理去做，主会话只收结论：子代理在小上下文里跑得快，过程输出也不进主会话。
 - **找文件**：按名字找用 `rg --files -g '<模式>'` 或 `git ls-files`，二者跳过 `.venv`；
