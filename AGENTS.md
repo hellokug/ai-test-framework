@@ -105,6 +105,9 @@ token、单工具请求占比、最慢的调用和撑大上下文的输出。
   TaskStop 树杀**会漏 exec 换身的子进程**（脚本 exec python 后 PID 易主，两轮实测）——
   收尾必按命令行核对归属（Get-CimInstance Win32_Process 查 cmdline 再 Stop-Process）；
   后台任务拉起后立即查一次进程数（本会话恢复会双开同一命令，连续两轮遭遇），别等收尾才发现。
+  探活先 `netstat` 见 LISTENING 再 curl，别按固定 sleep 排——vite/npm 冷启动窗口实测
+  44s+（低内存机 esbuild 预打包），curl 打未监听端口会吃满超时拖垮整轮（2026-12-01 实测
+  一轮探活拖满 2 分钟工具超时）。
 - **探索交给子代理**：要 5 次以上只读调用才答得出的问题（逆向第三方代码、全库搜寻），
   派 Explore 子代理去做，主会话只收结论：子代理在小上下文里跑得快，过程输出也不进主会话。
 - **找文件**：按名字找用 `rg --files -g '<模式>'` 或 `git ls-files`，二者跳过 `.venv`；
